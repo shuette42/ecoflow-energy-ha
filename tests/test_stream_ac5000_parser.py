@@ -1020,10 +1020,15 @@ class TestCaptureReplay:
         assert result["batt_charge_from_grid_w"] == expected
 
     def test_grid_charge_is_absent_without_the_flow_block(self) -> None:
-        frame = _load(FIXTURES / "es21_frames_masked.json")[0]
-        result = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+        frames = _load(FIXTURES / "es21_frames_masked.json")
+        result = parse_stream_ac5000_message(bytes.fromhex(frames[0]["hex"]))
         assert result is not None
         assert "batt_charge_from_grid_w" not in result
+
+        # Frame 3 carries the flow block: the same capture does yield the key.
+        with_flow = parse_stream_ac5000_message(bytes.fromhex(frames[3]["hex"]))
+        assert with_flow is not None
+        assert with_flow["batt_charge_from_grid_w"] == 0.0
 
     def test_a_real_two_task_frame_reports_both_tasks(self) -> None:
         """The 2026-08-03 22:21:59 get_reply, two app-created tasks in one f40.

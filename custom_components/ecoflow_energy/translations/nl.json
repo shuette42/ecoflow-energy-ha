@@ -394,7 +394,7 @@
         "name": "Laadenergie batterij"
       },
       "batt_charge_from_grid_energy_kwh": {
-        "name": "Batterijlaadenergie uit net"
+        "name": "Laadenergie batterij uit net"
       },
       "batt_discharge_energy_kwh": {
         "name": "Ontlaadenergie batterij"

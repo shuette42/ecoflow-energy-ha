@@ -180,9 +180,13 @@ class TestStreamAC5000EntitySet:
             "max_grid_output_power_w",
         } <= keys
 
-    @pytest.mark.parametrize("restored", [None, 1.23], ids=["fresh", "restored"])
+    @pytest.mark.parametrize(
+        ("restored", "restore_first"),
+        [(None, False), (1.23, False), (1.23, True)],
+        ids=["fresh", "restored", "restored_before_first_frame"],
+    )
     async def test_grid_charge_energy_from_flow_frames(
-        self, hass: HomeAssistant, restored: float | None
+        self, hass: HomeAssistant, restored: float | None, restore_first: bool
     ) -> None:
         key = "batt_charge_from_grid_energy_kwh"
         coordinator, created = await _setup_with_coordinator(hass)
@@ -210,10 +214,7 @@ class TestStreamAC5000EntitySet:
             ):
                 coordinator._apply_data(parsed)
 
-        apply_frame(0, 1000.0)
-        assert key not in coordinator._device_data
-
-        if restored is not None:
+        async def restore() -> None:
             sensor.hass = hass
             sensor.entity_id = "sensor.stream_ac5000_battery_charge_energy_from_grid"
             mock_restore_cache_with_extra_data(
@@ -228,10 +229,25 @@ class TestStreamAC5000EntitySet:
             await sensor.async_added_to_hass()
             assert sensor.native_value == restored
 
+        if restore_first:
+            # Lost state file: the entity restores into an empty integrator.
+            await restore()
+            with patch.object(sensor, "async_write_ha_state"):
+                apply_frame(0, 1000.0)
+            assert coordinator._device_data[key] >= restored
+            assert sensor.native_value == coordinator._device_data[key]
+            return
+
+        apply_frame(0, 1000.0)
+        assert key not in coordinator._device_data
+
+        if restored is not None:
+            await restore()
+
         with patch.object(sensor, "async_write_ha_state"):
-            apply_frame(10, 1005.0)
+            apply_frame(10, 1300.0)
         total = coordinator._device_data[key]
-        assert total >= (0.0 if restored is None else restored)
+        assert total == pytest.approx(0.05 if restored is None else 1.28, abs=0.01)
         assert sensor.native_value == total
 
     async def test_accessory_sensors_are_absent_until_reported(
