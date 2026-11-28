@@ -25,6 +25,7 @@ from ecoflow_energy.ecoflow.frame_capture import (
     _NO_COMMAND,
     _anchored_string_fields,
     _encrypted_regions,
+    _lan_address_fields,
     _vehicle_id_fields,
     _xor,
     sanitize_frame,
@@ -50,6 +51,14 @@ _MAC = re.compile(r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}")
 # longer, and the shortest identifier anyone has ever pasted into a fixture was
 # a 32 character UUID, which the pattern above catches on its own.
 _RUN = re.compile(r"[0-9A-Za-z]{12,}")
+
+# A network address written as text. Looser than a sanitizer needs to be on
+# purpose (no octet bounds, nothing asked of the byte after), so an address it
+# leaves behind turns this gate red. Applied to frame bytes only: a fixture
+# note may carry a version string of the same shape.
+_ADDRESS_TEXT = re.compile(
+    rb"(?<![0-9])(?<![0-9]\.)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!\.[0-9])"
+)
 
 # Plaintext under a keyed region that a wire run may stand for without being
 # an identifier: a masked serial with at most one foreign byte on either side,
@@ -177,6 +186,35 @@ def _vehicle_id_findings(raw: bytes) -> list[str]:
     return findings
 
 
+def _lan_address_findings(raw: bytes) -> list[str]:
+    """Unmasked network addresses in a frame, on the wire and under the mask.
+
+    A number counts where the product's walker finds one. Text counts anywhere
+    in the frame bytes, except `0.0.0.0`, which names no host. A finding names
+    the length, never the value.
+    """
+    views = [(raw, _lan_address_fields(raw), "")]
+    for region in _encrypted_regions(raw):
+        if region.key is None:
+            continue
+        inner = _xor(raw[region.start : region.end], region.key)
+        spans = _lan_address_fields(inner, region.cmd or _NO_COMMAND)
+        views.append((inner, spans, " under the mask"))
+    findings: list[str] = []
+    for data, spans, where in views:
+        findings.extend(
+            f"unmasked numeric address{where}, len {end - start}"
+            for start, end in spans
+        )
+        findings.extend(
+            f"unmasked address text{where}, len {len(text)}"
+            for text in _ADDRESS_TEXT.findall(data)
+            # The unset address, also as read into a digit byte behind it.
+            if not text.startswith(b"0.0.0.0")
+        )
+    return findings
+
+
 def _leaks(raw: bytes) -> list[str]:
     """Every identifier a masked frame should no longer carry, as messages.
 
@@ -186,8 +224,8 @@ def _leaks(raw: bytes) -> list[str]:
     the frame text, an unmasked identifier run, the same three checks again on
     every region an `enc_type == 1` header XOR-hides (PLAN-128), and a
     neighbour's name or short id sitting beside its own serial
-    (`_anchored_string_fields`, PLAN-133, ADR-025), and a wallbox vehicle id
-    (`_vehicle_id_findings`).
+    (`_anchored_string_fields`, PLAN-133, ADR-025), a wallbox vehicle id
+    (`_vehicle_id_findings`), and a network address (`_lan_address_findings`).
     """
     findings: list[str] = []
     text = raw.decode("latin1")
@@ -281,6 +319,7 @@ def _leaks(raw: bytes) -> list[str]:
             )
 
     findings.extend(_vehicle_id_findings(raw))
+    findings.extend(_lan_address_findings(raw))
     return findings
 
 
@@ -769,6 +808,127 @@ def test_the_gate_is_quiet_on_the_no_vehicle_sentinel() -> None:
     assert _leaks(frame) == []
 
 
+def _address(*octets: int) -> int:
+    """An address as the device sends it in a number: first octet in the low byte."""
+    return int.from_bytes(bytes(octets), "little")
+
+
+def _command_frame(cmd: tuple[int, int], pdata: bytes, key: int | None) -> bytes:
+    """One header naming `cmd`, plain or with `pdata` under the XOR key."""
+    if key is None:
+        return _plain_header_frame(cmd, pdata)
+    header = (
+        encode_field_varint(6, 1)
+        + encode_field_varint(8, cmd[0])
+        + encode_field_varint(9, cmd[1])
+        + encode_field_varint(14, key)
+        + encode_field_bytes(1, _xor(pdata, key))
+    )
+    return encode_field_bytes(1, header)
+
+
+@pytest.mark.parametrize(
+    ("value", "size", "key", "where"),
+    [
+        (_address(10, 0, 0, 1), 4, None, ""),
+        (_address(10, 0, 0, 1), 4, 0x41, " under the mask"),
+        # A last octet of 128 or more arrives as a negative int32, in ten bytes.
+        (_address(10, 0, 0, 200) - 2**32, 10, None, ""),
+    ],
+)
+def test_the_gate_sees_a_numeric_lan_address(
+    value: int, size: int, key: int | None, where: str
+) -> None:
+    """Positive control: a made-up private address at a registered place."""
+    frame = _command_frame((2, 1), encode_field_varint(29, value), key)
+    expected = f"unmasked numeric address{where}, len {size}"
+    assert _lan_address_findings(frame) == [expected]
+    assert expected in _leaks(frame)
+    assert _leaks(sanitize_frame(frame, [])) == []
+
+
+@pytest.mark.parametrize(("key", "where"), [(None, ""), (0x41, " under the mask")])
+def test_the_gate_sees_a_lan_address_text(key: int | None, where: str) -> None:
+    """Positive control: a documentation address in a text field."""
+    text = ".".join(("192", "0", "2", "7")).encode()
+    pdata = encode_field_bytes(75, encode_field_bytes(2, text))
+    frame = _command_frame((254, 39), pdata, key)
+    expected = f"unmasked address text{where}, len 9"
+    assert _lan_address_findings(frame) == [expected]
+    assert expected in _leaks(frame)
+    assert _leaks(sanitize_frame(frame, [])) == []
+
+
+@pytest.mark.parametrize(
+    ("cmd", "number", "value"),
+    [
+        # First octet 10, the others 0: a small value, ruled out by the last octet.
+        ((2, 1), 29, _address(10, 0, 0, 0)),
+        # A large value outside every accepted range (a documentation address).
+        ((2, 1), 29, _address(192, 0, 2, 7)),
+        # A registered path shape under another command.
+        ((2, 2), 29, _address(10, 0, 0, 1)),
+        ((254, 21), 1641, _address(10, 0, 0, 1)),
+    ],
+)
+def test_the_gate_is_quiet_on_a_number_that_is_no_lan_address(
+    cmd: tuple[int, int], number: int, value: int
+) -> None:
+    """Negative control: the place and the value both have to match."""
+    frame = _command_frame(cmd, encode_field_varint(number, value), None)
+    assert _lan_address_findings(frame) == []
+    assert sanitize_frame(frame, []) == frame
+
+
+def test_the_gate_is_quiet_on_the_unset_address_text() -> None:
+    """Negative control: `0.0.0.0` says the unit had no address and stays."""
+    pdata = encode_field_bytes(75, encode_field_bytes(2, b"0.0.0.0"))
+    frame = _command_frame((254, 39), pdata, None)
+    assert b"0.0.0.0" in frame
+    assert _lan_address_findings(frame) == []
+    assert sanitize_frame(frame, []) == frame
+
+
+def test_the_gate_reports_an_address_the_field_pass_would_have_masked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A digit tag after the field hides the address from the shape pass alone."""
+    text = ".".join(("192", "0", "2", "99")).encode()
+    after = encode_field_varint(6, 1)
+    pdata = encode_field_bytes(75, encode_field_bytes(2, text) + after)
+    frame = _command_frame((254, 39), pdata, None)
+    assert _leaks(sanitize_frame(frame, [])) == []
+
+    monkeypatch.setattr(frame_capture, "_mask_address_fields", lambda raw: raw)
+    findings = _leaks(sanitize_frame(frame, []))
+    assert [f for f in findings if f.startswith("unmasked address text")]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(b"see .", b" now"), (b"host ", b". next")],
+    ids=["dot_before", "dot_after"],
+)
+def test_the_gate_sees_an_address_beside_a_dot(before: bytes, after: bytes) -> None:
+    address = ".".join(("192", "0", "2", "7")).encode()
+    frame = before + address + after
+    assert _lan_address_findings(frame) == ["unmasked address text, len 9"]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # A field holding the unset address, then the tag of field 6, a digit.
+        encode_field_bytes(2, b"0.0.0.0") + encode_field_varint(6, 1),
+        b"version " + ".".join("12345").encode() + b" ",
+    ],
+    ids=["unset_before_a_digit_tag", "five_numbers"],
+)
+def test_the_gate_is_quiet_on_what_the_product_keeps(frame: bytes) -> None:
+    assert sanitize_frame(frame, []) == frame
+    assert _lan_address_findings(frame) == []
+
+
 # A frame shorter than this has no room for a header and an id beside it.
 _HEX_LITERAL_FLOOR = 16
 
@@ -856,3 +1016,22 @@ def test_no_hex_literal_in_a_test_source_carries_a_vehicle_id() -> None:
     assert len(literals) >= 20, len(literals)
     dirty = {where: f for where, raw in literals if (f := _vehicle_id_findings(raw))}
     assert dirty == {}, dirty
+
+
+def test_no_hex_literal_in_a_test_source_carries_a_lan_address() -> None:
+    literals = _hex_literals()
+    assert len(literals) >= 20, len(literals)
+    dirty = {where: f for where, raw in literals if (f := _lan_address_findings(raw))}
+    assert dirty == {}, dirty
+
+
+def test_the_lan_address_check_of_the_test_sources_can_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive control: one made-up dirty frame among the real literals."""
+    pdata = encode_field_varint(29, _address(10, 0, 0, 1))
+    planted = ("planted literal", _command_frame((2, 1), pdata, None))
+    literals = [*_hex_literals(), planted]
+    monkeypatch.setitem(globals(), "_hex_literals", lambda: literals)
+    with pytest.raises(AssertionError, match="planted literal"):
+        test_no_hex_literal_in_a_test_source_carries_a_lan_address()

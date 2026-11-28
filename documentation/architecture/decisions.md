@@ -1320,6 +1320,8 @@ Three structural numbers decide the shape. 535 frames carry more than one header
 
 *Addendum 2026-11-26 (ADR-036):* the wallbox vehicle id pass joins the list in `_plain_passes`, right after the anchored pass and before the serial pass. It is the one pass that needs to know which command a payload belongs to, so the region loop in `sanitize_frame` hands it the command the header names (`_EncRegion.cmd`).
 
+*Addendum 2026-11-29 (ADR-037):* two network address passes join the list in `_plain_passes`: the text pass directly after the MAC pass and before the anchored pass, the numeric pass right after the wallbox vehicle id pass and before the serial pass, with the region's command handed in the same way.
+
 ---
 
 ### Addendum 2026-09-11: a masked region survives a second pass unchanged
@@ -2018,3 +2020,63 @@ Home Assistant 2026.9 added a shared Modbus connection to its `modbus` integrati
 2. Lower the floor of the anchored pass (ADR-025) from eight characters. Rejected: it reaches 48 of the 299 fields, and at a floor of three it also masks 85 other short strings on file.
 3. Mark the field in the parser's routing table. Rejected: the capture also records commands no parser is registered for, and a second registration of the same distinction would drift.
 4. Decode with the generated message classes and blank the two fields. Rejected: not every one of the seven commands has a message definition in the integration, and a frame is most worth keeping when it does not decode.
+
+---
+
+## ADR-037: The unit's network address in a recorded frame is masked by its shape as text and by its place as a number; private and link-local ranges only for the number; `0.0.0.0` stays; frames only
+
+**Status:** Accepted. Amends ADR-023 (two passes join the list), ADR-035 (the text pass follows the MAC pass) and ADR-036 (one walker, two tables).
+**Date:** 2026-11-29
+
+**Context:** A unit reports its own address in the home network, and some reports carry the gateway too. Both reached the raw frames of the diagnostics capture unmasked. Counted over the unique protobuf frames of the tracked fixtures and the local captures, on the wire and under the XOR key:
+
+| Place | Form | Frames tracked / local |
+|---|---|---|
+| 254/22 field 1641, the unit address | varint, 4 or 5 bytes, 192.168/16 | 3 / 528 |
+| 254/22 field 1641 | varint, 5 bytes, 10/8 | 0 / 28 |
+| 254/22 field 1642, the gateway | varint, 4 or 5 bytes, 192.168/16 | 3 / 528 |
+| 254/22 field 1642 | varint, 4 bytes, 10/8 | 0 / 28 |
+| 2/1 field 29, the Smart Plug heartbeat | varint, 4, 5 or 10 bytes, 192.168/16 | 0 / 305 |
+| 254/39 field 75.2 | text of 14 characters | 0 / 4 |
+| 254/39 field 75.2 | the text `0.0.0.0` | 0 / 4 |
+
+Of the 305 Smart Plug values, 262 take 10 bytes: a last octet of 128 or more makes the number a negative int32, sign-extended to 64 bits. Field 29 under command 2/1 also appears in frames of other device families, because `cmd_func` 2 is shared; every value there is below 2^24 (11 tracked and 92 local frames). No value in 172.16/12, 169.254/16 or 100.64/10 is on file. All 1423 address-sized values at the registered places fall in 192.168/16 or 10/8. A looser text pattern (any four groups of one to three digits joined by dots, `0.0.0.0` excluded) finds the same four 254/39 frames and nothing else.
+
+The two forms differ the way ADR-035 and ADR-036 differ. Text is its own boundary and goes by shape. A number has no shape of its own and goes by place plus value.
+
+**Decision:**
+1. Text, by shape, `_IPV4_TEXT`: four numbers from 0 to 255 joined by dots, with no digit next to it and no digit one dot away, on either side, so an address that ends a sentence is masked and a run of five numbers stays. An address that is the whole value of a field, with or without a final dot, is found first by the length byte in front of it and masked to exactly that length; the shape pass then runs for free text, JSON included. The whole match goes to `X`, dots included. Kept dots would leave short `X` groups that can read as a serial-shaped run under an XOR key, and a second pass would then corrupt the field (ADR-035 decision 2). No place row is added for field 75.2: another family or a JSON frame can carry the same text, and a second registration of one value would drift.
+2. `0.0.0.0` stays. It names no host and says the unit had no address at that moment, which a connectivity diagnosis needs, as the "no vehicle" value does in ADR-036 decision 2. Every other quad is masked, loopback and broadcast included.
+3. The text pass, the length step and then the shape step, runs directly after the MAC pass and before the anchored pass. An address of 15 characters is written as 15 `X`, which are serial-shaped and anchor their message. A pass that ran after the anchored one would leave a neighbouring string for a second `sanitize_frame` (ADR-035 decision 4). A test pins the order with such an address beside a 14-character name.
+4. Number, by place, one table `_LAN_ADDRESS_PATHS`: 254/22 fields 1641 and 1642, and 2/1 field 29. A value qualifies only if it is a varint that fits 32 bits, or a sign-extended negative int32, whose four octets (first octet in the low byte) have a non-zero last octet and start in 10/8, 172.16/12, 192.168/16 or 169.254/16. A non-zero last octet rules out every value below 2^24, which covers every other reading on file at these places. 172.16/12 is the third private range and 169.254/16 is what a unit picks without DHCP; neither is on file. The gateway is masked under the same rule, because with the unit address it gives the layout of the home network.
+5. Same-length filler: `X` cannot sit in a varint, so `n` value bytes become `n - 1` bytes of `0x80` and one `0x00`, an over-long zero. The integration's varint reader, the protobuf runtime's reader and a generated message class read it as 0 and continue at the same offset; tests cover all three. A second pass reads 0 and finds no address.
+6. One walker. The field walk of ADR-036 now takes a table and a value check, and the wallbox vehicle id and the numeric address are two tables over it. The numeric pass runs right after the vehicle id pass and before the serial pass, so the walk still reads every tag. Plain headers, XOR-masked regions and the single-header payload fallback are read exactly as in ADR-036 decision 3.
+7. Frames only. `sanitize_frame` runs on the capture copy, never on the path that parses a frame, and no entity is built on these fields. The text of the download's data section is not widened by this decision.
+8. The fixture gate imports `_lan_address_fields` for the number and uses a looser text pattern (no upper bound of 255, digits allowed to follow, a match that starts with `0.0.0.0` excused) on frame bytes, never on a fixture's notes. It also reads the hex literals of the test sources. One tracked fixture carried the number form, in three frames; it was regenerated through `sanitize_frame` with only the bytes of those fields written back (27 bytes, none outside an address field).
+
+**Measured:** the corpus sweep of ADR-016, run before and after over the tracked fixtures, the local captures and one further diagnostics download: output identical, readings changed 0. The 254/22 payload of a recorded frame with made-up addresses put back, and a synthetic Smart Plug frame with a 10-byte value, re-keyed under every key from 1 to 255, are masked and unchanged by a second pass.
+
+**Trade-offs:**
+- (+) The address and the gateway are masked as numbers at the registered places, and a text address as a whole field or in free text, plain or under an XOR key, apart from the limits below
+- (+) Length preserved, and in the frames measured the field layout and every reading survive
+- (-) An address at the end of a longer string, directly followed by a tag byte that is a digit (field 6 or 7), is read by its shape alone. Where the last number can grow by that digit the tag is masked with it and the frame no longer reads from there; where it cannot, the address stays and the fixture gate turns red. An address that is a whole field is read by its length and is not affected. An address followed by a dot at the end of such a string stays before a digit tag, and the gate does not report it. No frame on file carries an address inside a longer string
+- (-) In free text other than JSON, a control byte from 7 to 16 directly before an address can be read as a length, and then the last one or two digits stay. JSON cannot produce this, because it escapes control characters in strings
+- (-) An address of 13 or 14 characters inside free text in an XOR-masked region can change bytes on a second `sanitize_frame` under some keys. The address stays masked (the second pass can write the filler straight onto the wire, which reads as another repeated character under the key) and no byte outside the region moves. A whole-field address is stable. The integration masks a frame once; no frame on file carries such text
+- (-) The `X` run can join the bytes after it. Where upper-case tag bytes and digit values follow an address field, the later serial-shaped pass can read them as one run and mask them too, as can happen after the MAC mask. With made-up frames, an address field of 9, 11, 12 or 13 characters followed by varint fields 9, 10 and 11 holding digit bytes loses 5 bytes past the address. The one field measured with text is followed by the tag of field 3
+- (-) A version written as four dotted numbers, with or without a leading letter, has the shape of an address and is masked. No tracked fixture holds one
+- (-) A text of 15 characters or more, a final dot included, becomes an `X` run that anchors its message, so an identifier-shaped string beside it is masked too; a shorter one leaves that string
+- (-) An address written with zero-padded numbers, such as `010` for ten, is not recognised. No frame on file writes one, and accepting it would widen the shape towards version strings
+- (-) A public address at a registered place is not masked. None is on file
+- (-) The two frame shapes ADR-036 lists as unread keep the numeric address too
+- (-) A value of another family at 2/1 field 29 that happens to fall in an accepted range would be zeroed. 10/8 is the widest of them, 1 in 256 of the values of 2^24 and above; every such value on file from another family is smaller
+- (-) PowerStream is not registered: no PowerStream protobuf command is registered in the integration and no frame is on file. It is one table line when a frame arrives
+- (-) Frames recorded before the update are not re-masked: they live in memory until the restart that installs it
+- (-) Downloads already published and the repository history keep what they held. One tracked fixture carried the number form and is regenerated with this change
+
+**Alternatives considered:**
+1. Keep the dots and mask only the digits. Rejected: not stable under every XOR key (decision 1).
+2. Mask the text by its place in 254/39 as well, or only there. Rejected: the shape already covers it, and place alone misses the same text elsewhere.
+3. Mask every varint at a registered path, whatever its value. Rejected: it would zero the small readings other families send at 2/1 field 29.
+4. Accept 100.64/10 as well. Rejected: nothing on file, it is a provider range rather than a home network, and about 1 in 1024 large values would match by chance.
+5. Register 254/22 field 1644. Rejected: none of its values on file is in an accepted range or has the shape of a netmask, and its meaning is unknown.
+6. Remove the field, or write a shorter zero. Rejected: it moves every later offset and changes the enclosing lengths.
