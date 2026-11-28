@@ -8,7 +8,7 @@ Full list of all entities created for the STREAM AC 5000.
 
 **This is not the Stream entity set.** Despite the shared product name, an `ES22` speaks a different protocol from the BK-series Stream devices: it sends none of their telemetry messages and describes power as a flow matrix rather than as individual readings. It therefore has its own device type, parser and entity list. See [Stream](stream.md) for the BK series.
 
-**Totals:** 68 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
+**Totals:** 70 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow STREAM AC 5000 > Entities** (click the filter icon and show disabled entities).
 
@@ -27,6 +27,8 @@ Full list of all entities created for the STREAM AC 5000.
 | BMS SoC | % | diagnostic | disabled | Pack-level SoC, straight from the BMS, and also this unit's own rather than the system figure. It runs slightly above Battery SOC (Precise) directly above it. The two names are easy to confuse |
 | Battery SoH | % | - | enabled | State of health |
 | Battery Cycles | - | - | enabled | Charge cycles the BMS has counted for this unit's pack. It tracks the lifetime energy through the pack divided by its capacity |
+| Expansion Battery 1 SOC | % | - | *accessory* | Created when the unit reports the expansion battery's state of charge. 0% is a valid reading |
+| Expansion Battery 1 Temp | °C | - | *accessory* | Created when the unit reports the expansion battery's temperature. 0 °C is a valid reading |
 | Battery Power | W | - | enabled | Signed battery power (positive = charging, negative = discharging), derived from the flows the device reports, including the charge from its own PV strings where it has them and from a Smart Meter Dual CT (`ES81`) solar clamp. With units linked this is the system figure, the sum across them |
 | Unit Battery Power | W | diagnostic | disabled | This unit's own share of the battery power above, positive = charging, negative = discharging. On a single unit it repeats that reading, which is why it is off by default. This is the figure the app shows under the unit's name |
 | Unit Battery Charge Power | W | diagnostic | disabled | This unit's own charging power (always >= 0), split from Unit Battery Power |
@@ -34,6 +36,8 @@ Full list of all entities created for the STREAM AC 5000.
 | Battery Charge Power | W | - | enabled | Charging power (always >= 0). It is split from Battery Power, so with units linked it is the group figure: this unit plus every linked unit, such as a STREAM Ultra X. This unit's own share is Unit Battery Charge Power above |
 | Battery Discharge Power | W | - | enabled | Discharging power (always >= 0). The group figure with units linked, like Battery Charge Power above. This unit's own share is Unit Battery Discharge Power |
 | Battery Charge/Discharge State | - | diagnostic | disabled | `standby`, `charging` or `discharging` |
+
+Battery Temp, the capacity readings, Battery Cycles, Battery SoH and the cell readings describe the unit's own battery.
 
 **Battery Power counts the flows, not the pack.** It is the figure the app's flow chart shows, and the unit's own consumption is not one of those flows. On one owner's unit the pack supplied a steady 45 to 61 W while the unit stood idle, and Battery Power showed little or none of it. At the backup reserve the same unit reported part of that consumption as a charge from the grid: for a minute Battery Power read 26 to 45 W charging, and in the one report that carried both readings it read 45 W charging while the pack was discharging at about 61 W. Battery Current, under Battery Diagnostics, shows the pack's real direction, but only for this unit's own pack: with units linked, Battery Power is the sum across them, so compare the two only while the linked unit's battery is idle. Battery Charge Energy and Battery Discharge Energy are integrated from Battery Power and carry the same gap. A load on the AC socket was not part of it: at the reserve the socket ran from the grid, and apart from a brief rise in the second a load of about 100 W was plugged in, the pack drew no more than before.
 

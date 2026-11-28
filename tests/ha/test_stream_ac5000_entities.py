@@ -75,8 +75,7 @@ ES22_DEVICE: dict[str, Any] = {
     "online": 1,
 }
 
-# Only reported by a unit with PV wired to the EcoFlow itself, or with an
-# EcoFlow P1 meter instead of a single-total meter such as a Tibber Pulse.
+# Only reported by a unit with wired PV, a per-phase meter or an expansion pack.
 ACCESSORY_KEYS = {
     "solar_w",
     "pv_total_w",
@@ -94,6 +93,8 @@ ACCESSORY_KEYS = {
     "grid_phase_a_current_a",
     "grid_phase_b_current_a",
     "grid_phase_c_current_a",
+    "expansion_batt_1_soc_pct",
+    "expansion_batt_1_temp_c",
 }
 
 
@@ -266,6 +267,15 @@ class TestStreamAC5000EntitySet:
         # Still nothing for the meter variant this unit does not have.
         assert "grid_phase_a_active_power_w" not in keys
 
+    @pytest.mark.parametrize(
+        "key", ["expansion_batt_1_soc_pct", "expansion_batt_1_temp_c"]
+    )
+    async def test_expansion_sensor_is_created_for_a_zero_reading(
+        self, hass: HomeAssistant, key: str
+    ) -> None:
+        keys = await _setup_keys(hass, sensor_setup, reported={key: 0})
+        assert key in keys
+
     async def test_the_clamp_counter_waits_for_the_clamp(
         self, hass: HomeAssistant
     ) -> None:
@@ -398,7 +408,7 @@ class TestStreamAC5000Definitions:
         # since AC Grid Connection Power (`f50.1.7`), 65 since Scheduled Tasks
         # (#681).
         # 66 since Third-Party Solar Energy for the Dual CT solar clamp (#596).
-        assert len(STREAMAC5000_SENSORS) == 68
+        assert len(STREAMAC5000_SENSORS) == 70
         # 8 since the Dual CT solar clamp counter (#596).
         assert len(STREAMAC5000_POWER_TO_ENERGY) == 9
 

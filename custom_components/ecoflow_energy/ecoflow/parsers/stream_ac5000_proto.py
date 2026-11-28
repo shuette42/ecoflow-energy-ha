@@ -53,14 +53,16 @@ Data shape:
   (issue #401), so the block is decoded one entry at a time and handed to
   the coordinator keyed by serial: see `_decode_pv_entry`.
 
+The own-pack BMS keys come only from ``32/50`` with ``num`` 0. Expansion
+SoC comes only from ``f38.1[1].1`` and expansion temperature only from
+``32/50`` with ``num`` 1 (#751). Each key has one source, so the two packs
+cannot overwrite each other's readings. The first ``f38.1`` entry,
+``f38.1.3`` and ``f44`` publish no readings.
+
 Not mapped: ``f50.1.4`` latches at rest (see the field map) and only lends
-its sign to the unsigned per-unit ``f54.1.4``; ``f38.1`` and
-``f44`` repeat pack readings `32/50` already carries, and mapping both
-makes the keys flap; ``f38.1.3``/``f44.2`` look like a cycle count but
-read 497, 499 and 1311 within minutes; ``f33.9`` sat at 600 throughout and
-is not the scheduled charge power, which reads back on ``f40.1.8.3.3``;
-``50/2`` thresholds do not track the app limits and ``53/77`` is a
-constant.
+its sign to the unsigned per-unit ``f54.1.4``. The scheduled charge power
+reads back on ``f40.1.8.3.3`` while ``f33.9`` sat at 600 throughout.
+``50/2`` thresholds do not track the app limits and ``53/77`` is a constant.
 """
 
 from __future__ import annotations
@@ -83,6 +85,10 @@ _FLOAT_ZERO_EPS = 1e-6
 
 # The telemetry command that carries the per-unit block below.
 _CMD_TELEMETRY = (254, 39)
+_BMS_HEARTBEAT = (32, 50)
+_BMS_PACK_NUM_FIELD = 1
+_EXPANSION_TEMP_FIELD = 9
+_MAX_EXPANSION_PACK = 1  # Only pack 1 has an app reading to compare (#751).
 # `f54` holds one `.1` entry per linked unit: `.1` the unit serial, `.2` its
 # state of charge in percent, `.4` its battery power in half-watts.
 _UNIT_BLOCK_FIELD = 54
@@ -123,6 +129,9 @@ _HALF_WATT = 0.5
 # `33.405` holding 4.43e-185.
 _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
     (254, 39): {
+        # Pack summaries in wire order. Only the expansion SoC is published.
+        "38.1.1": ("_pack_soc_pct", _TYPE_INT, 1),
+        "38.1.8": ("_pack_field_8", _TYPE_INT, 1),
         # --- node totals (half-watt) ---
         "11.1": ("home_w", _TYPE_FLOAT, _HALF_WATT),
         "11.5": ("soc_pct", _TYPE_INT, 1),
@@ -287,7 +296,7 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
         # `f11.3` is the same MPPT total in half-watts (203 / 173 / 34 / 28 /
         # 308 against 195.91 / 174.48 / 34.24 / 28.52 / 310.96 in the same
         # frames) and stays unmapped for that reason: two wire fields feeding
-        # one key makes it flap, the way `f38.1` and `f44` do against 32/50.
+        # one key would make it flap.
         "50.1.3": ("pv_total_w", _TYPE_FLOAT, 1),
         "50.1.9": ("pv1_w", _TYPE_FLOAT, 1),
         "50.1.10": ("pv2_w", _TYPE_FLOAT, 1),
@@ -409,7 +418,7 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
     },
     # Field numbers and key names match the (32, 50) block in
     # `stream_proto.py`: it is the same BMS heartbeat.
-    (32, 50): {
+    _BMS_HEARTBEAT: {
         "7": ("_batt_voltage_mv", _TYPE_INT, 1),
         "8": ("_bms_current_ma", _TYPE_INT, 1),
         "9": ("batt_temp_c", _TYPE_INT, 1),
@@ -420,8 +429,8 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
         # reads from the same message. It agrees with the lifetime charge
         # counter `50` over the full capacity `13`: 1,472,930 / 314,000 mAh =
         # 4.7 against 4 on an ES22, 14,166,121 / 100,000 = 141.7 against 141
-        # on the Stream Ultra beside it. Unlike `f38.1.3`/`f44.2` above it
-        # holds still within a capture.
+        # on the Stream Ultra beside it. It holds still within a capture,
+        # unlike `f38.1.3` and `f44.2`.
         "14": ("bms_cycles", _TYPE_INT, 1),
         "15": ("bms_soh_pct", _TYPE_INT, 1),
         "16": ("batt_max_cell_vol_mv", _TYPE_INT, 1),
@@ -583,7 +592,7 @@ _TASK_ZERO_FILL_PATHS: tuple[str, ...] = (
 # was the neighbour's, so unit 0166 published 0085's four strings and its
 # total, and 0085, whose own connection carries the block empty, got none.
 _REPEATED_GROUPS: dict[tuple[int, int], dict[str, str]] = {
-    (254, 39): {"40.1": "_task_blocks", "50.1": "_pv_blocks"},
+    (254, 39): {"38.1": "_pack_blocks", "40.1": "_task_blocks", "50.1": "_pv_blocks"},
 }
 
 # kind -> the container that carries that kind's power. What a task does is
@@ -676,6 +685,9 @@ _TASK_ZERO_FILL_KEYS = _zero_fill_keys((254, 39), _TASK_ZERO_FILL_PATHS)
 # out of the compiled tree rather than compiled again, so it cannot drift.
 _TASK_TREE: dict[int, Any] = _ES22_TREE[(254, 39)][40][1]
 _TASK_PREFIX = "40.1."
+
+_PACK_TREE: dict[int, Any] = _ES22_TREE[_CMD_TELEMETRY][38][1]
+_PACK_PREFIX = "38.1."
 
 # The same for one `f50.1` entry.
 _PV_ZERO_FILL_KEYS = _zero_fill_keys((254, 39), _PV_ZERO_FILL_PATHS)
@@ -1379,6 +1391,28 @@ def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
     return fields
 
 
+def _bms_pack_num(fields: list[tuple[int, int, bytes]]) -> int:
+    """Read the pack number, defaulting to the own pack when it is absent."""
+    for number, wire_type, raw in fields:
+        if number == _BMS_PACK_NUM_FIELD and wire_type == 0:
+            value = _decode_scalar(0, raw, _TYPE_INT)
+            return value if isinstance(value, int) else 0
+    return 0
+
+
+def _read_expansion_heartbeat(
+    fields: list[tuple[int, int, bytes]], num: int
+) -> dict[str, int]:
+    if not 1 <= num <= _MAX_EXPANSION_PACK:
+        return {}
+    for number, wire_type, raw in fields:
+        if number == _EXPANSION_TEMP_FIELD and wire_type == 0:
+            value = _decode_scalar(0, raw, _TYPE_INT)
+            if isinstance(value, int):
+                return {f"expansion_batt_{num}_temp_c": value}
+    return {}
+
+
 def _serial_text(value: bytes) -> str | None:
     """The unit serial a per-unit entry is stamped with, or None.
 
@@ -1499,10 +1533,21 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
             tree = _ES22_TREE.get(cmd_key)
             if tree is None:
                 continue
+            expansion: dict[str, int] | None = None
             for pdata in _pdata_candidates(header):
                 decoded: dict[str, Any] = {}
                 seen_groups: set[str] = set()
                 try:
+                    if cmd_key == _BMS_HEARTBEAT:
+                        fields = _iter_fields(pdata)
+                        num = _bms_pack_num(fields)
+                        if num != 0:
+                            # XOR can look like a valid expansion heartbeat.
+                            # Keep it in reserve while checking the plaintext
+                            # candidate for readings from the own pack.
+                            if expansion is None:
+                                expansion = _read_expansion_heartbeat(fields, num)
+                            continue
                     _walk(
                         pdata,
                         tree,
@@ -1511,10 +1556,11 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         repeated=_REPEATED_GROUPS.get(cmd_key),
                     )
                 except (IndexError, ValueError):
-                    # Only a payload that is not valid protobuf falls through
-                    # to the next candidate. A clean decode ends the attempt,
-                    # empty or not.
+                    # An invalid payload falls through to the next candidate.
                     continue
+                if expansion is not None and not decoded:
+                    break
+                expansion = None
                 for group, defaults in _ZERO_FILL_KEYS.get(cmd_key, {}).items():
                     if group not in seen_groups:
                         continue
@@ -1532,6 +1578,18 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                             by_serial[serial] = entry
                     if by_serial:
                         decoded[UNIT_PV_BY_SN_KEY] = by_serial
+                pack_blocks = decoded.pop("_pack_blocks", [])
+                for i, block in enumerate(pack_blocks[1 : _MAX_EXPANSION_PACK + 1], 1):
+                    pack: dict[str, Any] = {}
+                    try:
+                        _walk(block, _PACK_TREE, pack, set(), _PACK_PREFIX)
+                    except (IndexError, ValueError):
+                        continue
+                    # The older Dual CT capture (#596) also has two entries.
+                    # Its second entry always has .8 = 1, a shape without an
+                    # expansion reading confirmed in the app.
+                    if "_pack_soc_pct" in pack and pack.get("_pack_field_8") != 1:
+                        decoded[f"expansion_batt_{i}_soc_pct"] = pack["_pack_soc_pct"]
                 if cmd_key == _CMD_TELEMETRY:
                     try:
                         unit_entries = _read_unit_entries(pdata)
@@ -1546,6 +1604,8 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         decoded[_UNIT_DIRECTION_BY_SN_KEY] = unit_directions
                 merged.update(decoded)
                 break
+            if expansion:
+                merged.update(expansion)
             # A decode error is contained to the message that caused it: the
             # remaining headers of a bundle still contribute.
     except Exception:
