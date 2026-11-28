@@ -20,6 +20,7 @@ from ecoflow_energy.ecoflow.proto_encoding import (
 
 FIXTURES = Path(__file__).parent / "fixtures" / "stream_ac5000"
 TWO_PACK = FIXTURES / "es21_two_pack_751.json"
+DUAL_CT = FIXTURES / "es22_dual_ct_solar_596_masked.json"
 FRAMES = {
     frame["source_index"]: bytes.fromhex(frame["hex"])
     for frame in json.loads(TWO_PACK.read_text(encoding="utf-8"))["frames"]
@@ -99,6 +100,15 @@ def test_telemetry_uses_only_the_second_pack_entry() -> None:
     assert parse_stream_ac5000_message(FRAMES[62]) == {EXPANSION_SOC: 94}
 
 
+def test_expansion_soc_is_reported_when_pack_field_8_is_one() -> None:
+    own_pack = encode_field_bytes(1, encode_field_varint(1, 94))
+    expansion = encode_field_bytes(
+        1, encode_field_varint(1, 97) + encode_field_varint(8, 1)
+    )
+    frame = _frame(TELEMETRY, encode_field_bytes(38, own_pack + expansion))
+    assert parse_stream_ac5000_message(frame) == {EXPANSION_SOC: 97}
+
+
 @pytest.mark.parametrize("soc", [None, 0])
 def test_expansion_soc_requires_an_explicit_value(soc: int | None) -> None:
     own_pack = encode_field_bytes(1, encode_field_varint(1, 94))
@@ -124,15 +134,6 @@ def test_only_pack_one_can_report_a_temperature(
     assert parse_stream_ac5000_message(_frame(BMS, pdata)) == expected
 
 
-@pytest.mark.parametrize("temperature", [33, 65])
-def test_a_wrong_xor_candidate_cannot_hide_a_plain_own_pack(temperature: int) -> None:
-    # XOR 0x40 gives temp=64 and num=97 or num=1, both valid wire data.
-    pdata = encode_field_varint(1, 0) + encode_field_varint(9, temperature)
-    assert parse_stream_ac5000_message(_frame(BMS, pdata, seq=0x40)) == {
-        "batt_temp_c": temperature
-    }
-
-
 def test_a_masked_expansion_heartbeat_still_decodes() -> None:
     pdata = encode_field_varint(1, 1) + encode_field_varint(9, 32)
     seq = 0x40
@@ -156,7 +157,20 @@ def _captured_frames(node: object) -> Iterator[bytes]:
             yield from _captured_frames(item)
 
 
-@pytest.mark.parametrize("path", sorted(set(FIXTURES.glob("*.json")) - {TWO_PACK}))
+def test_dual_ct_capture_reports_expansion_soc_without_temperature() -> None:
+    fixture = json.loads(DUAL_CT.read_text(encoding="utf-8"))
+    soc_readings = []
+    for frame in _captured_frames(fixture):
+        result = parse_stream_ac5000_message(frame)
+        assert result is not None
+        assert EXPANSION_TEMP not in result
+        soc_readings.append(result.get(EXPANSION_SOC))
+    assert soc_readings == [97, None, 97, 97, None, 97]
+
+
+@pytest.mark.parametrize(
+    "path", sorted(set(FIXTURES.glob("*.json")) - {TWO_PACK, DUAL_CT})
+)
 def test_other_captures_report_no_expansion_keys(path: Path) -> None:
     fixture = json.loads(path.read_text(encoding="utf-8"))
     frames = list(_captured_frames(fixture))

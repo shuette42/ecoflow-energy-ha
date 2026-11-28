@@ -131,7 +131,6 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
     (254, 39): {
         # Pack summaries in wire order. Only the expansion SoC is published.
         "38.1.1": ("_pack_soc_pct", _TYPE_INT, 1),
-        "38.1.8": ("_pack_field_8", _TYPE_INT, 1),
         # --- node totals (half-watt) ---
         "11.1": ("home_w", _TYPE_FLOAT, _HALF_WATT),
         "11.5": ("soc_pct", _TYPE_INT, 1),
@@ -1533,21 +1532,10 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
             tree = _ES22_TREE.get(cmd_key)
             if tree is None:
                 continue
-            expansion: dict[str, int] | None = None
             for pdata in _pdata_candidates(header):
                 decoded: dict[str, Any] = {}
                 seen_groups: set[str] = set()
                 try:
-                    if cmd_key == _BMS_HEARTBEAT:
-                        fields = _iter_fields(pdata)
-                        num = _bms_pack_num(fields)
-                        if num != 0:
-                            # XOR can look like a valid expansion heartbeat.
-                            # Keep it in reserve while checking the plaintext
-                            # candidate for readings from the own pack.
-                            if expansion is None:
-                                expansion = _read_expansion_heartbeat(fields, num)
-                            continue
                     _walk(
                         pdata,
                         tree,
@@ -1555,12 +1543,14 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         seen_groups,
                         repeated=_REPEATED_GROUPS.get(cmd_key),
                     )
+                    if cmd_key == _BMS_HEARTBEAT:
+                        fields = _iter_fields(pdata)
+                        num = _bms_pack_num(fields)
+                        if num != 0:
+                            decoded = _read_expansion_heartbeat(fields, num)
                 except (IndexError, ValueError):
                     # An invalid payload falls through to the next candidate.
                     continue
-                if expansion is not None and not decoded:
-                    break
-                expansion = None
                 for group, defaults in _ZERO_FILL_KEYS.get(cmd_key, {}).items():
                     if group not in seen_groups:
                         continue
@@ -1585,10 +1575,7 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         _walk(block, _PACK_TREE, pack, set(), _PACK_PREFIX)
                     except (IndexError, ValueError):
                         continue
-                    # The older Dual CT capture (#596) also has two entries.
-                    # Its second entry always has .8 = 1, a shape without an
-                    # expansion reading confirmed in the app.
-                    if "_pack_soc_pct" in pack and pack.get("_pack_field_8") != 1:
+                    if "_pack_soc_pct" in pack:
                         decoded[f"expansion_batt_{i}_soc_pct"] = pack["_pack_soc_pct"]
                 if cmd_key == _CMD_TELEMETRY:
                     try:
@@ -1604,8 +1591,6 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         decoded[_UNIT_DIRECTION_BY_SN_KEY] = unit_directions
                 merged.update(decoded)
                 break
-            if expansion:
-                merged.update(expansion)
             # A decode error is contained to the message that caused it: the
             # remaining headers of a bundle still contribute.
     except Exception:

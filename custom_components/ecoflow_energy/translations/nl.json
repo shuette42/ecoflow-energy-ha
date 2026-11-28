@@ -743,6 +743,12 @@
       "batt_temp_c": {
         "name": "Batterijtemperatuur"
       },
+      "expansion_batt_1_soc_pct": {
+        "name": "Uitbreidingsbatterij 1 SOC"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Uitbreidingsbatterij 1 temperatuur"
+      },
       "inv_out_temp_c": {
         "name": "Omvormertemperatuur"
       },

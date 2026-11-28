@@ -743,6 +743,12 @@
       "batt_temp_c": {
         "name": "Battery Temp"
       },
+      "expansion_batt_1_soc_pct": {
+        "name": "Expansion Battery 1 SOC"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Expansion Battery 1 Temp"
+      },
       "inv_out_temp_c": {
         "name": "Inverter Temp"
       },

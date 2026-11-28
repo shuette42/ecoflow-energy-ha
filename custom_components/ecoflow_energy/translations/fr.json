@@ -743,6 +743,12 @@
       "batt_temp_c": {
         "name": "Temp. batterie"
       },
+      "expansion_batt_1_soc_pct": {
+        "name": "SOC batterie d'extension 1"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Temp. batterie d'extension 1"
+      },
       "inv_out_temp_c": {
         "name": "Temp. onduleur"
       },

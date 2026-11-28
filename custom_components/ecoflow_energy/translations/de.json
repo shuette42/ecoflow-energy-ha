@@ -743,6 +743,12 @@
       "batt_temp_c": {
         "name": "Batterietemperatur"
       },
+      "expansion_batt_1_soc_pct": {
+        "name": "Batterieladezustand Erweiterungsbatterie 1"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Batterietemperatur Erweiterungsbatterie 1"
+      },
       "inv_out_temp_c": {
         "name": "Wechselrichtertemperatur"
       },
