@@ -165,7 +165,7 @@ def test_expansion_soc_is_reported_when_pack_field_8_is_one() -> None:
 
 
 @pytest.mark.parametrize("soc", [None, 0])
-def test_expansion_soc_requires_an_explicit_value(soc: int | None) -> None:
+def test_expansion_entry_without_capacity_needs_a_soc(soc: int | None) -> None:
     own_pack = encode_field_bytes(1, encode_field_varint(1, 94))
     expansion = encode_field_bytes(
         1, b"" if soc is None else encode_field_varint(1, soc)
