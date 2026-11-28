@@ -294,6 +294,9 @@
       "home_from_grid_w": {
         "name": "Hausverbrauch aus Netz"
       },
+      "batt_charge_from_grid_w": {
+        "name": "Batterieladung aus Netz"
+      },
       "ac_outlet_1_w": {
         "name": "AC-Ausgang 1 Leistung"
       },
@@ -389,6 +392,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Batterieladeenergie"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Batterieladeenergie aus Netz"
       },
       "batt_discharge_energy_kwh": {
         "name": "Batterieentladeenergie"

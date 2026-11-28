@@ -1290,6 +1290,7 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
         # Leaving it out costs a PV owner the whole solar charge: battery power
         # would read zero while the pack fills.
         into = float(grid_to_batt)
+        result["batt_charge_from_grid_w"] = float(grid_to_batt)
         if isinstance(solar_to_batt, (int, float)):
             into += float(solar_to_batt)
         if isinstance(solar_2_to_batt, (int, float)):

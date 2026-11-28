@@ -294,6 +294,9 @@
       "home_from_grid_w": {
         "name": "Casa dalla rete"
       },
+      "batt_charge_from_grid_w": {
+        "name": "Carica batteria dalla rete"
+      },
       "ac_outlet_1_w": {
         "name": "Potenza presa AC 1"
       },
@@ -389,6 +392,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Energia di carica batteria"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Energia di carica batteria dalla rete"
       },
       "batt_discharge_energy_kwh": {
         "name": "Energia di scarica batteria"

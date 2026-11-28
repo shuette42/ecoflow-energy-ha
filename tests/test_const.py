@@ -839,6 +839,49 @@ class TestStreamEntities:
                 )
 
 
+class TestStreamAC5000GridCharge:
+    def test_counter_is_only_integrated_for_stream_ac_5000(self) -> None:
+        from ecoflow_energy import const
+
+        power_key = "batt_charge_from_grid_w"
+        energy_key = "batt_charge_from_grid_energy_kwh"
+        assert const.STREAMAC5000_POWER_TO_ENERGY[power_key] == energy_key
+        for name, mapping in vars(const).items():
+            if (
+                name.endswith("_POWER_TO_ENERGY")
+                and name != "STREAMAC5000_POWER_TO_ENERGY"
+            ):
+                assert energy_key not in mapping.values(), name
+            if name.endswith("_ENERGY_FROM_API"):
+                assert energy_key not in {target for _, target in mapping}, name
+
+    def test_sensor_definitions(self) -> None:
+        from ecoflow_energy.const import STREAMAC5000_SENSORS
+
+        sensors = {sensor.key: sensor for sensor in STREAMAC5000_SENSORS}
+        power = sensors["batt_charge_from_grid_w"]
+        assert power.name == "Battery Charge From Grid"
+        assert power.unit == "W"
+        assert power.device_class == "power"
+        assert power.state_class == "measurement"
+        assert power.entity_category == "diagnostic"
+        assert power.disabled_by_default is True
+        assert power.icon == "mdi:battery-charging-outline"
+        assert power.suggested_display_precision == 0
+        assert power.accessory is False
+
+        energy = sensors["batt_charge_from_grid_energy_kwh"]
+        assert energy.name == "Battery Charge Energy From Grid"
+        assert energy.unit == "kWh"
+        assert energy.device_class == "energy"
+        assert energy.state_class == "total_increasing"
+        assert energy.entity_category is None
+        assert energy.disabled_by_default is False
+        assert energy.icon == "mdi:transmission-tower-import"
+        assert energy.suggested_display_precision == 2
+        assert energy.accessory is False
+
+
 class TestDelta3Energy:
     """Delta 3 Energy Dashboard sensors are integrated from live power keys."""
 

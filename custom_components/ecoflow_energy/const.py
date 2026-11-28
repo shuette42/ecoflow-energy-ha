@@ -5317,6 +5317,17 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         suggested_display_precision=0,
         disabled_by_default=True,
     ),
+    EcoFlowSensorDef(
+        "batt_charge_from_grid_w",
+        "Battery Charge From Grid",
+        "W",
+        "power",
+        "measurement",
+        "mdi:battery-charging-outline",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
     # Solar to home, from the MPPT edge `f12.1` plus the Dual CT solar edge
     # `f12.14` (#596). The parser zero-fills it on every unit, so the entity
     # waits for a non-zero reading: a unit without
@@ -5794,6 +5805,15 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         "energy",
         "total_increasing",
         "mdi:battery-charging",
+        suggested_display_precision=2,
+    ),
+    EcoFlowSensorDef(
+        "batt_charge_from_grid_energy_kwh",
+        "Battery Charge Energy From Grid",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:transmission-tower-import",
         suggested_display_precision=2,
     ),
     EcoFlowSensorDef(
@@ -10841,6 +10861,8 @@ STREAMAC5000_POWER_TO_ENERGY: dict[str, str] = {
     # counts up. See the note on the sensor list.
     "home_w": "home_energy_kwh",
     "batt_charge_power_w": "batt_charge_energy_kwh",
+    # Grid charge comes from its own flow edge (`f12.7`).
+    "batt_charge_from_grid_w": "batt_charge_from_grid_energy_kwh",
     "batt_discharge_power_w": "batt_discharge_energy_kwh",
     "unit_batt_charge_power_w": "unit_batt_charge_energy_kwh",
     "unit_batt_discharge_power_w": "unit_batt_discharge_energy_kwh",

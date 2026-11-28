@@ -294,6 +294,9 @@
       "home_from_grid_w": {
         "name": "Home From Grid"
       },
+      "batt_charge_from_grid_w": {
+        "name": "Battery Charge From Grid"
+      },
       "ac_outlet_1_w": {
         "name": "AC Outlet 1 Power"
       },
@@ -389,6 +392,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Battery Charge Energy"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Battery Charge Energy From Grid"
       },
       "batt_discharge_energy_kwh": {
         "name": "Battery Discharge Energy"
