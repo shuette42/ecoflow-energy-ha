@@ -8739,28 +8739,57 @@ class TestStreamQuotaRouting:
 
         assert coordinator._device_data["batt_voltage_v"] == 19.519
 
-    @pytest.mark.parametrize(
-        ("entry_fixture", "voltage"),
-        [("standard_config_entry", 19.519), ("enhanced_config_entry", None)],
+    # Pack 0 readings and the feed-in limit, as both JSON routes carry them.
+    _PROTO_SHARED_QUOTA = (
+        '"num": 0, "temp": 25, "vol": 19519, "remainCap": 12847, '
+        '"fullCap": 100000, "maxCellVol": 3255, '
+        '"feedGridModePowLimit": 1200, "powGetPvSum": 819'
     )
-    async def test_get_reply_pack_readings_are_standard_mode_only(
+    _PROTO_SHARED_READINGS = {
+        "batt_temp_c": 25.0,
+        "batt_voltage_v": 19.519,
+        "batt_remain_cap_mah": 12847,
+        "batt_full_cap_mah": 100000,
+        "batt_max_cell_vol_mv": 3255,
+        "feed_grid_power_limit_w": 1200.0,
+    }
+
+    @pytest.mark.parametrize(
+        ("topic", "payload"),
+        [
+            (
+                "/app/U1/SN001/thing/property/get_reply",
+                '{"data": {"quotaMap": {' + _PROTO_SHARED_QUOTA + "}}}",
+            ),
+            ("/open/cert/SN001/quota", '{"params": {' + _PROTO_SHARED_QUOTA + "}}"),
+        ],
+        ids=["get_reply", "quota"],
+    )
+    @pytest.mark.parametrize(
+        ("entry_fixture", "expect_readings"),
+        [("standard_config_entry", True), ("enhanced_config_entry", False)],
+        ids=["standard", "enhanced"],
+    )
+    async def test_json_pack_and_feed_in_readings_are_standard_mode_only(
         self,
         hass: HomeAssistant,
         request: pytest.FixtureRequest,
+        topic: str,
+        payload: str,
         entry_fixture: str,
-        voltage: float | None,
+        expect_readings: bool,
     ) -> None:
-        """Enhanced Mode reads the pack from protobuf, not from this reply."""
+        """Enhanced Mode reads these from protobuf, never from JSON (#702)."""
         coordinator = self._coordinator(hass, request.getfixturevalue(entry_fixture))
 
-        parsed = coordinator._parse_message(
-            "/app/U1/SN001/thing/property/get_reply",
-            b'{"data": {"quotaMap": {"num": 0, "vol": 19519, "powGetPvSum": 819}}}',
-        )
+        parsed = coordinator._parse_message(topic, payload.encode())
 
         assert parsed is not None
         assert parsed["solar_w"] == 819.0
-        assert parsed.get("batt_voltage_v") == voltage
+        shared = {
+            key: parsed[key] for key in self._PROTO_SHARED_READINGS if key in parsed
+        }
+        assert shared == (self._PROTO_SHARED_READINGS if expect_readings else {})
 
     async def test_enhanced_quota_push_records_nothing(
         self,

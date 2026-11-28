@@ -85,12 +85,18 @@ STREAM_HTTP_FIELD_MAP: dict[str, str] = {
     "powGetSchuko1": "ac_outlet_1_w",
     "powGetSchuko2": "ac_outlet_2_w",
     "gridConnectionPower": "ac_grid_connection_power_w",
-    "feedGridModePowLimit": "feed_grid_power_limit_w",
     # --- Voltage (V), current (A), frequency (Hz) ---
     "plugInInfoPvVol": "pv_voltage_v",
     "gridConnectionVol": "ac_voltage_v",
     "gridConnectionAmp": "ac_current_a",
     "gridConnectionFreq": "ac_frequency_hz",
+}
+
+# Readings Enhanced Mode takes from protobuf (the feed-in limit is field
+# 521 there), so a JSON payload fills them in Standard Mode only. Same unit
+# and no scaling, as in the map above.
+_STREAM_PROTO_SHARED_FIELD_MAP: dict[str, str] = {
+    "feedGridModePowLimit": "feed_grid_power_limit_w",
 }
 
 # The battery fields describe the pack identified by `num` in this payload.
@@ -144,6 +150,7 @@ _FEED_IN_MODE_TO_ENABLED: dict[int, bool] = {2: True, 1: False}
 _STREAM_READ_KEYS: frozenset[str] = frozenset(
     (
         *STREAM_HTTP_FIELD_MAP,
+        *_STREAM_PROTO_SHARED_FIELD_MAP,
         *_STREAM_BATTERY_FIELD_MAP,
         *STREAM_HTTP_INT_FIELD_MAP,
         *STREAM_HTTP_RELAY_MAP,
@@ -301,13 +308,14 @@ def _numeric(value: Any) -> float | None:
     return None
 
 
-def parse_stream_quota(raw: dict, *, pack_readings: bool = True) -> dict[str, Any]:
+def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, Any]:
     """Parse a Stream JSON quota payload into flat sensor keys.
 
     Both MQTT pushes and HTTP quota responses use the same field maps.
     The signed battery power also yields separate charge and discharge
-    readings, matching the protobuf parser. `pack_readings=False` skips
-    the pack readings where another path already supplies them.
+    readings, matching the protobuf parser. `proto_readings=False` skips
+    the five pack readings and the feed-in limit, which Enhanced Mode
+    reads from protobuf, so each keeps one source per mode.
     """
     if not isinstance(raw, dict):
         return {}
@@ -321,8 +329,14 @@ def parse_stream_quota(raw: dict, *, pack_readings: bool = True) -> dict[str, An
         if value is not None:
             result[sensor_key] = value
 
+    if proto_readings:
+        for quota_key, sensor_key in _STREAM_PROTO_SHARED_FIELD_MAP.items():
+            value = _numeric(raw.get(quota_key))
+            if value is not None:
+                result[sensor_key] = value
+
     num = raw.get("num")
-    if pack_readings and type(num) is int and num == 0:
+    if proto_readings and type(num) is int and num == 0:
         for quota_key, sensor_key in _STREAM_BATTERY_FIELD_MAP.items():
             value = _numeric(raw.get(quota_key))
             if value is None:
