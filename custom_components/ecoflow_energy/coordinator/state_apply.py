@@ -1200,6 +1200,20 @@ class StateApplyMixin(_Base):
         if key not in self._energy_integrator_keys:
             return
         self._energy_integrator.restore_total(key, total_kwh)
+        # A frame applied before this sensor was added (an accessory counter
+        # waits for its first reading) may already have published the stale
+        # file total. Republish the raised total, so the first state Home
+        # Assistant writes is never below the restored one (#596).
+        published = self._device_data.get(key)
+        total = self._energy_integrator.get_total(key)
+        if (
+            isinstance(published, (int, float))
+            and total is not None
+            and round(total, 2) > published
+        ):
+            self._device_data[key] = round(total, 2)
+            if self.data is not None and key in self.data:
+                self.data[key] = round(total, 2)
 
     @property
     def _energy_integrator_keys(self) -> set[str]:
@@ -1360,6 +1374,16 @@ class StateApplyMixin(_Base):
             power_w = parsed.get(power_key)
             if power_w is not None:
                 total = self._energy_integrator.integrate(energy_key, abs(power_w))
+                # Never 0.0 as the first published total: Home Assistant
+                # reads a later 0.0 on a total_increasing sensor as a meter
+                # reset, and an accessory counter would be created on it
+                # (#596). The counter appears once it reaches 0.01 kWh.
+                if (
+                    total is not None
+                    and round(total, 2) <= 0
+                    and energy_key not in self._device_data
+                ):
+                    continue
             elif energy_key in parsed:
                 # F5 (plan-051-052-energy-guards review): the energy key can
                 # arrive without its power key (e.g.

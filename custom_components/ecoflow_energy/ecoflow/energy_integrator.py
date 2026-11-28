@@ -364,14 +364,7 @@ class EnergyIntegrator:
             self._dirty = False
 
     def get_total(self, metric: str) -> float | None:
-        """Return current total for a metric, or None.
-
-        Loads the state file first, like `integrate`: a caller asking before
-        the first reading after a restart must see the persisted total, not
-        an empty state (#596 keeps a night zero only for a known counter).
-        """
-        if not self._loaded:
-            self.load_state()
+        """Return current total for a metric, or None."""
         if metric in self._state:
             return self._state[metric][0]
         return None

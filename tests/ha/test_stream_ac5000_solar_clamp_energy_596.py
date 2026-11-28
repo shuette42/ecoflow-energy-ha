@@ -11,16 +11,22 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.core import HomeAssistant, State
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+)
 
+from custom_components.ecoflow_energy.const import DOMAIN
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
 from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
     parse_stream_ac5000_message,
 )
+from custom_components.ecoflow_energy.sensor import async_setup_entry as sensor_setup
 
+from .conftest import add_entities_collector
 from .test_stream_ac5000_entities import ES22_DEVICE
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "stream_ac5000"
@@ -131,15 +137,80 @@ class TestSolarClampEnergy:
         assert CLAMP not in coordinator._device_data
         assert COUNTER not in coordinator._device_data
 
+    async def test_the_first_total_is_never_zero(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        frames = [
+            # 100 W for 2 s is 0.000056 kWh, which rounds to 0.0.
+            (1000.0, {CLAMP: 100.0}),
+            (1002.0, {CLAMP: 100.0}),
+            # A gap past seven minutes reseeds at the same 0.0.
+            (1500.0, {CLAMP: 100.0}),
+            # The mean of 100 W and 3600 W for 60 s takes it to 0.03.
+            (1560.0, {CLAMP: 3600.0}),
+        ]
+        _, totals = _run(hass, enhanced_config_entry, frames)
+        assert totals == [None, None, None, 0.03]
+
     async def test_a_restart_at_night_brings_the_counter_back(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
     ) -> None:
-        day = [(1000.0, {CLAMP: 3600.0}), (1060.0, {CLAMP: 3600.0})]
-        before, _ = _run(hass, enhanced_config_entry, day)
-        await hass.async_add_executor_job(before._energy_integrator.flush)
-
-        # A fresh coordinator whose first frame is the night zero.
-        night = [(5000.0, {CLAMP: 0.0, "solar_w": 0.0})]
-        after, totals = _run(hass, enhanced_config_entry, night, added=True)
-        assert totals == [0.06]
+        after, created = await _restart_at_night(hass, enhanced_config_entry)
+        assert after._device_data[COUNTER] == 0.06
         assert after._device_data[CLAMP] == 0.0
+        assert _counters(created)
+
+    async def test_a_restart_never_publishes_below_the_restored_total(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        # The file holds 0.06 (written before the last flush), Home Assistant
+        # restores 0.10: the first state written must not dip to 0.06.
+        entity_id = "sensor.es22_third_party_solar_energy"
+        mock_restore_cache_with_extra_data(
+            hass,
+            [
+                (
+                    State(entity_id, "0.1"),
+                    {"native_value": 0.1, "native_unit_of_measurement": "kWh"},
+                )
+            ],
+        )
+        after, created = await _restart_at_night(hass, enhanced_config_entry)
+        (sensor,) = _counters(created)
+        sensor.hass = hass
+        sensor.entity_id = entity_id
+        await sensor.async_added_to_hass()
+        assert sensor.native_value == 0.1
+        assert after._device_data[COUNTER] == 0.1
+
+
+def _counters(created: list[Any]) -> list[Any]:
+    """The solar counter sensors among the created entities."""
+    return [
+        e
+        for e in created
+        if getattr(getattr(e, "_definition", None), "key", None) == COUNTER
+    ]
+
+
+async def _restart_at_night(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> tuple[EcoFlowDeviceCoordinator, list[Any]]:
+    """Count 0.06 kWh by day, then restart through setup into a night frame."""
+    day = [(1000.0, {CLAMP: 3600.0}), (1060.0, {CLAMP: 3600.0})]
+    before, _ = _run(hass, entry, day)
+    await hass.async_add_executor_job(before._energy_integrator.flush)
+
+    after = EcoFlowDeviceCoordinator(hass, entry, ES22_DEVICE)
+    # Only the transport is stubbed: the state file preload runs for real.
+    with patch.object(after, "_setup_app_auth", AsyncMock()):
+        await after.async_setup()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {ES22_DEVICE["sn"]: after}
+    created: list[Any] = []
+    await sensor_setup(hass, entry, add_entities_collector(created))
+    # No reading yet, so the accessory counter waits for one.
+    assert not _counters(created)
+
+    with patch(INTEGRATOR_CLOCK, return_value=5000.0):
+        after._apply_data({CLAMP: 0.0, "solar_w": 0.0})
+    return after, created

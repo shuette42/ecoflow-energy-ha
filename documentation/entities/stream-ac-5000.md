@@ -146,7 +146,7 @@ All eight are integrated from a power reading, so they only ever count up.
 | Grid Import Energy | kWh | - | enabled | Lifetime energy drawn from the grid |
 | Grid Export Energy | kWh | - | enabled | Lifetime energy fed into the grid |
 | Home Energy | kWh | diagnostic | disabled | Lifetime house consumption |
-| Third-Party Solar Energy | kWh | - | *accessory* | Lifetime solar measured by the solar clamp of a Smart Meter Dual CT (`ES81`). Created only on a unit that reports that clamp, so a unit without one never gets it. It counts the clamp's own reading, never the inferred Third-Party Solar Power figure, and reads no further at night once the clamp reports nothing |
+| Third-Party Solar Energy | kWh | - | *accessory* | Lifetime solar measured by the solar clamp of a Smart Meter Dual CT (`ES81`). Created only on a unit that reports that clamp, so a unit without one never gets it. It counts the clamp's own reading, never the inferred Third-Party Solar Power figure, and reads no further at night once the clamp reports nothing. A clamp removed later leaves the counter in place, reading no further, because a report without the clamp looks the same as a report at night |
 
 **Linked units in the Energy Dashboard: use one set, never both.** With a STREAM Ultra X (or another unit) linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy already contain the Ultra X. Adding them next to the Ultra X's own Battery Charge Energy and Battery Discharge Energy counts the Ultra X twice. Pick one of the two:
 
@@ -155,7 +155,9 @@ All eight are integrated from a power reading, so they only ever count up.
 
 In one owner's data the two sets differed by about 5 percent, in either direction. The same applies to the power readings: Battery Charge Power is the group, Unit Battery Charge Power is this unit's share, so while both units charge the group value is higher than what the app shows under the STREAM AC 5000's own name. The Ultra X's Unit Battery counters exist in Enhanced Mode only.
 
-There is deliberately no Solar Energy counter, see the note below.
+**Linked units sharing one solar clamp: add one counter per clamp.** Third-Party Solar Energy counts the clamp on the unit that reports it. If more than one linked unit shows this counter for the same physical clamp, add only one of them to the Energy Dashboard, otherwise the same production counts twice.
+
+Third-Party Solar Power and the PV strings deliberately have no counter of their own, see the note below. Third-Party Solar Energy above counts only the clamp's measurement.
 
 ## Binary Sensors
 
