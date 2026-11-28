@@ -292,6 +292,9 @@ _SN_PREFIX_MAP = {
     # AC input passed through to a ~70 W load, a phone on USB-C) and to a
     # 7-cell pack. Read-only on the same terms as the RIVER 3.
     "R631": DEVICE_TYPE_DELTA3,
+    # RIVER 3 Plus Wireless (#704). Its own recording shows the same
+    # 254/21, 32/2 and 32/50 frames. Read-only on the RIVER 3 terms.
+    "R635": DEVICE_TYPE_DELTA3,
     # RIVER 2 Max (#585), routed on its own recording: one unit in Enhanced
     # Mode pushes the Delta 2 JSON, dotted `pd.`, `inv.` and `bms_bmsStatus.`
     # keys on `/app/device/property/{sn}` and the same keys in a latestQuotas
@@ -451,6 +454,7 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     # RIVER 3 family, each on its own recording (#296).
     "R655": "RIVER 3",
     "R631": "RIVER 3 Plus",
+    "R635": "RIVER 3 Plus Wireless",
     # The app API reports an empty product name for it (#585).
     "R611": "RIVER 2 Max",
     "BK01": "Stream Micro",

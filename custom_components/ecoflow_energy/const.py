@@ -6197,7 +6197,7 @@ DELTA3_PORT_PRIORITY_KEYS: frozenset[str] = frozenset(
 # Serial prefix -> entity keys that variant never produces. A prefix absent
 # from this table gets the full entity list of its device type. The `R655`
 # entry is added further down, next to the Delta 3 definition lists it is
-# computed from, and `R631` shares it.
+# computed from, and `R631` and `R635` share it.
 _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     "BK01": STREAM_MICRO_EXCLUDED_KEYS,
     "BK02": STREAM_MICRO_EXCLUDED_KEYS,
@@ -7448,6 +7448,10 @@ _SN_PREFIX_EXCLUDED_KEYS["R655"] = _delta3_names_outside(
 # not; they stay off so the family keeps one set. Like the RIVER 3 it holds no
 # write, so whatever is decided for the family above applies to both.
 _SN_PREFIX_EXCLUDED_KEYS["R631"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
+# RIVER 3 Plus Wireless (#704) charged at about 600 W AC in its recording,
+# which backs a subset of the R631 readings. The extra battery's 32/50 report
+# (num 1) is dropped as on the R631.
+_SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 
 # RIVER 2 Max (`R611`) reads and never writes (#585). One unit recorded in
 # Enhanced Mode, 08:25-08:55 local time on 2026-10-18, with the owner's

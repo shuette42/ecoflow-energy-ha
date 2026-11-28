@@ -68,6 +68,7 @@
 | **Smart Home Panel 2** | `HD31` | Enhanced only | 9 + 2 per circuit, 1 per storage channel | none, read-only | - | ~2 s |
 | **RIVER 3** | `R655` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~20-30 s when idle |
 | **RIVER 3 Plus** | `R631` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~5 s under load |
+| **RIVER 3 Plus Wireless** | `R635` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~2 s while charging |
 | **RIVER 2 Max** | `R611` | Enhanced (Standard untested) | 13 | none, read-only | 2 | ~1.5 s |
 
 > **Connection.** Standard Mode reads through the IoT Developer API with your access and secret key. Enhanced Mode signs in with the EcoFlow account and receives pushes at the faster rate. **Enhanced only** means the integration reads the device over the EcoFlow account sign-in alone. Standard Mode shows nothing for it. Where the serial prefix cannot be linked to a Developer API key, Standard Mode reports error 1006 and the entities stay unavailable. The starred PowerOcean prefixes are in that position. That is an EcoFlow API limitation, not a configuration problem. `HC31` has only been recorded in Enhanced Mode. Standard Mode is untested on it. Controls marked Enhanced exist only with the account sign-in. The Energy Dashboard column counts the sensors made for it. Optional ones are disabled by default and depend on the installation. See the device notes below and the [Energy Dashboard](#energy-dashboard) section.
@@ -221,7 +222,7 @@ Already running a different EcoFlow integration? It can stay installed while you
 |:---|:---|:---|:---|
 | **Connection** | EcoFlow cloud (HTTPS polling + MQTT) | EcoFlow cloud (WSS MQTT) | Your network, Modbus/TCP, no cloud |
 | **Credentials** | Access Key + Secret Key ([Developer Portal](https://developer.ecoflow.com)) | EcoFlow email + password (same as mobile app) | None. EcoFlow support must enable Modbus on the inverter first |
-| **Devices** | All except the Enhanced-only serials (`J327`, `J32D`, `J32E`, `R371`, `R372`, `R373`, `R374`, `HJ3C`, `BK01`, `BK21`, `ES81`, `ES21`, `ES22`, `HZ31`, `S02F`, `AC71`, `C371`, `C374`, `C376`, `RE11`, `RE17`, `RE41`, `RE42`, `RE43`, `HR61`, `HR51`, `Y711`, `HD31`, `R655`, `R631`). `R611` is untested in Standard Mode | All supported devices | Three-phase PowerOcean only |
+| **Devices** | All except the Enhanced-only serials (`J327`, `J32D`, `J32E`, `R371`, `R372`, `R373`, `R374`, `HJ3C`, `BK01`, `BK21`, `ES81`, `ES21`, `ES22`, `HZ31`, `S02F`, `AC71`, `C371`, `C374`, `C376`, `RE11`, `RE17`, `RE41`, `RE42`, `RE43`, `HR61`, `HR51`, `Y711`, `HD31`, `R655`, `R631`, `R635`). `R611` is untested in Standard Mode | All supported devices | Three-phase PowerOcean only |
 | **Update rate** | ~30 s HTTP polling (+ MQTT push for Delta/Smart Plug) | ~2-4 s real-time via WSS MQTT | ~2 s polling |
 | **Delta 2 Max / Smart Plug controls** | All switches and numbers | All switches and numbers | Not applicable |
 | **Delta 3 controls** | Switches and most numbers; the screen and idle shutdowns and the AC charge power need Enhanced Mode | All switches, numbers and selects | Not applicable |
