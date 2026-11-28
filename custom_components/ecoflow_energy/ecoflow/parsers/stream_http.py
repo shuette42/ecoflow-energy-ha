@@ -301,12 +301,13 @@ def _numeric(value: Any) -> float | None:
     return None
 
 
-def parse_stream_quota(raw: dict) -> dict[str, Any]:
+def parse_stream_quota(raw: dict, *, pack_readings: bool = True) -> dict[str, Any]:
     """Parse a Stream JSON quota payload into flat sensor keys.
 
     Both MQTT pushes and HTTP quota responses use the same field maps.
     The signed battery power also yields separate charge and discharge
-    readings, matching the protobuf parser.
+    readings, matching the protobuf parser. `pack_readings=False` skips
+    the pack readings where another path already supplies them.
     """
     if not isinstance(raw, dict):
         return {}
@@ -321,11 +322,17 @@ def parse_stream_quota(raw: dict) -> dict[str, Any]:
             result[sensor_key] = value
 
     num = raw.get("num")
-    if type(num) is int and num == 0:
+    if pack_readings and type(num) is int and num == 0:
         for quota_key, sensor_key in _STREAM_BATTERY_FIELD_MAP.items():
             value = _numeric(raw.get(quota_key))
-            if value is not None:
-                result[sensor_key] = value / 1000 if quota_key == "vol" else value
+            if value is None:
+                continue
+            if quota_key == "vol":
+                result[sensor_key] = value / 1000
+            elif quota_key == "temp":
+                result[sensor_key] = value
+            else:
+                result[sensor_key] = int(round(value))
 
     for quota_key, sensor_key in STREAM_HTTP_INT_FIELD_MAP.items():
         if quota_key not in raw:

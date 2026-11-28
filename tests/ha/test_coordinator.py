@@ -8724,6 +8724,44 @@ class TestStreamQuotaRouting:
         assert coordinator._device_data["solar_w"] == 819.0
         assert {key: coordinator._device_data[key] for key in previous} == previous
 
+    async def test_quota_push_applies_pack_voltage(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        parsed = coordinator._parse_message(
+            "/open/cert/SN001/quota", b'{"params": {"num": 0, "vol": 19519}}'
+        )
+        assert parsed is not None
+        coordinator._apply_data(parsed)
+
+        assert coordinator._device_data["batt_voltage_v"] == 19.519
+
+    @pytest.mark.parametrize(
+        ("entry_fixture", "voltage"),
+        [("standard_config_entry", 19.519), ("enhanced_config_entry", None)],
+    )
+    async def test_get_reply_pack_readings_are_standard_mode_only(
+        self,
+        hass: HomeAssistant,
+        request: pytest.FixtureRequest,
+        entry_fixture: str,
+        voltage: float | None,
+    ) -> None:
+        """Enhanced Mode reads the pack from protobuf, not from this reply."""
+        coordinator = self._coordinator(hass, request.getfixturevalue(entry_fixture))
+
+        parsed = coordinator._parse_message(
+            "/app/U1/SN001/thing/property/get_reply",
+            b'{"data": {"quotaMap": {"num": 0, "vol": 19519, "powGetPvSum": 819}}}',
+        )
+
+        assert parsed is not None
+        assert parsed["solar_w"] == 819.0
+        assert parsed.get("batt_voltage_v") == voltage
+
     async def test_enhanced_quota_push_records_nothing(
         self,
         hass: HomeAssistant,

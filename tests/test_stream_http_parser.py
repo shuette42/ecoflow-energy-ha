@@ -132,6 +132,14 @@ class TestStandardModeReadings:
             "batt_full_cap_mah": 100000,
             "batt_max_cell_vol_mv": 3255,
         }
+        # `==` alone would accept 12847.0 for 12847.
+        assert type(result["batt_voltage_v"]) is float
+        for key in (
+            "batt_remain_cap_mah",
+            "batt_full_cap_mah",
+            "batt_max_cell_vol_mv",
+        ):
+            assert type(result[key]) is int, key
 
     @pytest.mark.parametrize("num", [1, False, 0.0, "0", None])
     def test_other_pack_indices_are_ignored(self, num: object) -> None:

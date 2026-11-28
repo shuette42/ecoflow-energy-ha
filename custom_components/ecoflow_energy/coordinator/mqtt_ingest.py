@@ -628,7 +628,10 @@ class MqttIngestMixin(_Base):
                     if self.device_type == DEVICE_TYPE_POWEROCEAN:
                         return parse_powerocean_http_quota(quota_map)
                     if self.device_type == DEVICE_TYPE_STREAM:
-                        parsed = parse_stream_quota(quota_map)
+                        # Enhanced Mode reads the pack from protobuf only.
+                        parsed = parse_stream_quota(
+                            quota_map, pack_readings=not self._enhanced_mode
+                        )
                         return parsed if parsed else None
                     return quota_map
             except (json.JSONDecodeError, UnicodeDecodeError):
