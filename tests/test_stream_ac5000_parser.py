@@ -2602,3 +2602,40 @@ def test_ac_power_closes_the_unit_balance(path: Path, entries: int) -> None:
         checked += 1
     # Pinned per recording, so a walker that stops early fails here.
     assert checked == entries
+
+
+class TestSolarClampCounterSource:
+    """Issue #596: the clamp node alone feeds the Third-Party Solar Energy
+    counter, filled with 0 W whenever `f11` arrives and absent otherwise."""
+
+    def test_the_clamp_reading_is_field_8_alone(self) -> None:
+        clamp = {ts: p["solar_clamp_w"] for ts, p in _dual_ct_frames() if "home_w" in p}
+        assert clamp == {
+            "15:19:48": pytest.approx(86.0),
+            "15:20:18": pytest.approx(66.0),
+            "15:21:18": pytest.approx(49.0),
+            "15:21:36": pytest.approx(46.0),
+            "15:23:48": pytest.approx(36.0),
+        }
+
+    def test_an_f11_frame_without_field_8_reads_zero(self) -> None:
+        # A clampless unit in daylight: `f11.9` carries solar, `.8` is absent,
+        # which is also what a clamp unit sends at night.
+        seen = 0
+        for frame in _load(ES21_PV):
+            parsed = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+            if parsed is None or "solar_w" not in parsed:
+                continue
+            assert parsed["solar_clamp_w"] == 0.0, frame["ts_iso"]
+            seen += 1
+        assert seen
+
+    def test_a_frame_without_f11_carries_no_clamp_reading(self) -> None:
+        seen = 0
+        for frame in _load(PUSHES):
+            parsed = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+            if parsed is None or "solar_w" in parsed or "batt_w" not in parsed:
+                continue
+            assert "solar_clamp_w" not in parsed, frame["ts_iso"]
+            seen += 1
+        assert seen

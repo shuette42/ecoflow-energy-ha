@@ -36,6 +36,7 @@ from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_SETTINGS_KEY,
 )
 from ..ecoflow.parsers.stream_ac5000_proto import (
+    SOLAR_CLAMP_POWER_KEY,
     UNIT_POWER_BY_SN_KEY,
     UNIT_PV_BY_SN_KEY,
     UNIT_PV_ENTRY_SOC_KEY,
@@ -894,6 +895,23 @@ class StateApplyMixin(_Base):
 
         if self.device_type == DEVICE_TYPE_SMARTPLUG:
             self._hold_plug_current_while_off(parsed)
+
+        # STREAM AC 5000 only (#596): the clamp key exists in no other
+        # device's parser or power map. The parser fills the Dual CT solar
+        # clamp reading with 0 W whenever `f11` arrives: the night zero on a
+        # unit with a clamp, and nothing at all on a unit without one. The
+        # zero is kept only once the clamp's counter is known to the
+        # integrator, which is from the first non-zero reading on and survives
+        # a restart through the integrator state, so a unit with no clamp gets
+        # neither the key nor the counter.
+        clamp_energy_key = self._power_to_energy.get(SOLAR_CLAMP_POWER_KEY)
+        if (
+            self.device_type == DEVICE_TYPE_STREAM_AC5000
+            and clamp_energy_key is not None
+            and parsed.get(SOLAR_CLAMP_POWER_KEY) == 0
+            and self._energy_integrator.get_total(clamp_energy_key) is None
+        ):
+            parsed.pop(SOLAR_CLAMP_POWER_KEY)
 
         self._note_value_change(parsed)
 

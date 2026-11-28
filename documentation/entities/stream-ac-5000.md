@@ -8,7 +8,7 @@ Full list of all entities created for the STREAM AC 5000.
 
 **This is not the Stream entity set.** Despite the shared product name, an `ES22` speaks a different protocol from the BK-series Stream devices: it sends none of their telemetry messages and describes power as a flow matrix rather than as individual readings. It therefore has its own device type, parser and entity list. See [Stream](stream.md) for the BK series.
 
-**Totals:** 65 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
+**Totals:** 66 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow STREAM AC 5000 > Entities** (click the filter icon and show disabled entities).
 
@@ -135,7 +135,7 @@ Each schedule task the unit holds gets its own switch, named **Scheduled Charge 
 
 ## Sensors - Energy Dashboard
 
-All seven are integrated from the matching power reading, so they only ever count up.
+All eight are integrated from a power reading, so they only ever count up.
 
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
@@ -146,6 +146,7 @@ All seven are integrated from the matching power reading, so they only ever coun
 | Grid Import Energy | kWh | - | enabled | Lifetime energy drawn from the grid |
 | Grid Export Energy | kWh | - | enabled | Lifetime energy fed into the grid |
 | Home Energy | kWh | diagnostic | disabled | Lifetime house consumption |
+| Third-Party Solar Energy | kWh | - | *accessory* | Lifetime solar measured by the solar clamp of a Smart Meter Dual CT (`ES81`). Created only on a unit that reports that clamp, so a unit without one never gets it. It counts the clamp's own reading, never the inferred Third-Party Solar Power figure, and reads no further at night once the clamp reports nothing |
 
 **Linked units in the Energy Dashboard: use one set, never both.** With a STREAM Ultra X (or another unit) linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy already contain the Ultra X. Adding them next to the Ultra X's own Battery Charge Energy and Battery Discharge Energy counts the Ultra X twice. Pick one of the two:
 
@@ -236,7 +237,7 @@ Max Charge SoC and Min Discharge SoC are one setting on the wire, so changing ei
 ## Notes
 
 - **Grid import and export come from the flow matrix, not from the meter.** The device reports the grid split as separate paths, so both counters are non-negative by construction, which is what the Energy Dashboard needs. Grid Power carries the signed meter reading alongside them.
-- **Third-party solar can appear on a unit with no PV wired to the EcoFlow.** The device derives this figure from the house flows, and the app shows it too, under "Other" in its solar breakdown. It is reported here as the device reports it. On an installation whose PV is a separate system this figure is the EcoFlow's inference, not a measurement of that system, unless a Smart Meter Dual CT (`ES81`) measures that system with its solar clamp, in which case the figure comes from the clamp. That is also why there is no lifetime Solar Energy counter: a counter of that kind only ever goes up and cannot be corrected later, so an inferred figure would permanently credit the Energy Dashboard with production that never happened. Third-Party Solar Power carries the same information without that risk.
+- **Third-party solar can appear on a unit with no PV wired to the EcoFlow.** The device derives this figure from the house flows, and the app shows it too, under "Other" in its solar breakdown. It is reported here as the device reports it. On an installation whose PV is a separate system this figure is the EcoFlow's inference, not a measurement of that system, unless a Smart Meter Dual CT (`ES81`) measures that system with its solar clamp, in which case the figure comes from the clamp. That is also why Third-Party Solar Power has no lifetime counter of its own: a counter of that kind only ever goes up and cannot be corrected later, so an inferred figure would permanently credit the Energy Dashboard with production that never happened. The one solar counter, Third-Party Solar Energy, counts only the clamp's measurement and exists only on a unit with that clamp.
 - **Cycle count is not reported.** One field looks like one but was observed at 497, 499 and 1311 within minutes, so it is left out rather than exposed as a counter that would read as a meter reset.
 - **The schedule arrives whole.** Every task list the device sends carries all its tasks, an empty one included, so a task deleted in the app takes its readings to unknown with the next list. Until the first list after a start has arrived, a power write is refused as "not ready" for a moment instead of guessing what the schedule holds.
 - **A task set to zero watts reports zero, not nothing.** Zero is a real setpoint on this device rather than an absence, and the wire format leaves a zero out altogether, so a task parked at 0 W arrives with its settings block and no power inside it. It is read back as the zero it is. That matters more than it sounds: the power reading is what says a task of that kind exists at all, so a task whose power went missing would never be replaced and a later setpoint would land on top of it.

@@ -92,6 +92,10 @@ _UNIT_POWER_FIELD = 4
 _UNIT_POWER_SCALE = 0.5
 # Key the coordinator consumes and removes: the serial decides which unit a
 # reading belongs to, and only the coordinator knows which serial it is.
+# The Dual CT solar clamp node (`f11.8`, #596) on its own, kept beside the
+# `solar_w` sum it also feeds so its energy counter integrates only the
+# measured figure.
+SOLAR_CLAMP_POWER_KEY = "solar_clamp_w"
 UNIT_POWER_BY_SN_KEY = "_unit_batt_w_by_sn"
 # `f54.1.4` is a magnitude: a unit discharging 7 W reads 14, the same as one
 # charging 7 W. The direction comes from the same message only; see
@@ -460,9 +464,15 @@ _ZERO_FILL_PATHS: dict[tuple[int, int], tuple[str, ...]] = {
     # still what "disabled" looks like on the wire.
     (254, 39): (
         # `.9` also carries the night zero for the second solar node `.8`
-        # (#596): `_finalize` only adds `.8` to `solar_w`, so `.8` needs no
-        # fill of its own. The same holds for `12.14` against `12.1` below.
+        # inside `solar_w` (#596). The same holds for `12.14` against `12.1`
+        # below.
         "11.9",
+        # `.8` is filled as well because it also feeds the clamp's own energy
+        # counter (`solar_clamp_w`, #596): proto3 drops the float 0 at night,
+        # and unfilled the counter would keep adding the last daylight watts.
+        # A unit with no solar clamp gets the same 0 W; the coordinator drops
+        # it there until the unit has reported the clamp once.
+        "11.8",
         # Issue #458: on the unit with a load on the socket all 6 frames that
         # carry `f11` carry `.7`, and the idle unit sends it in none of its 5.
         # Filled so the reading falls to 0 when the load is unplugged instead
@@ -1221,6 +1231,11 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
         result.get("solar_w"), (int, float)
     ):
         result["solar_w"] = float(result["solar_w"]) + float(solar_node_2)
+    # The clamp node on its own is the measured figure, so it is the one the
+    # Third-Party Solar Energy counter integrates; `solar_w` is never
+    # integrated on this device.
+    if isinstance(solar_node_2, (int, float)):
+        result[SOLAR_CLAMP_POWER_KEY] = float(solar_node_2)
     solar_2_to_home = result.pop("_solar_2_to_home_w", None)
     if isinstance(solar_2_to_home, (int, float)) and isinstance(
         result.get("home_from_solar_w"), (int, float)

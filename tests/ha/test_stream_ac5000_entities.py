@@ -47,6 +47,9 @@ from custom_components.ecoflow_energy.ecoflow.const import (
     get_device_name,
     get_device_type,
 )
+from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
+    SOLAR_CLAMP_POWER_KEY,
+)
 from custom_components.ecoflow_energy.entity import reading_reported
 from custom_components.ecoflow_energy.number import async_setup_entry as number_setup
 from custom_components.ecoflow_energy.select import async_setup_entry as select_setup
@@ -189,6 +192,22 @@ class TestStreamAC5000EntitySet:
         # Still nothing for the meter variant this unit does not have.
         assert "grid_phase_a_active_power_w" not in keys
 
+    async def test_the_clamp_counter_waits_for_the_clamp(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Issue #596: a unit with no Dual CT solar clamp reports third-party
+        solar too, and must not gain the clamp's energy counter from it."""
+        clampless = await _setup_keys(hass, sensor_setup, reported={"solar_w": 81.0})
+        assert "third_party_solar_energy_kwh" not in clampless
+
+    async def test_the_clamp_counter_appears_once_it_has_a_total(
+        self, hass: HomeAssistant
+    ) -> None:
+        keys = await _setup_keys(
+            hass, sensor_setup, reported={"third_party_solar_energy_kwh": 0.07}
+        )
+        assert "third_party_solar_energy_kwh" in keys
+
     async def test_solar_is_labelled_as_the_third_party_figure(
         self, hass: HomeAssistant
     ) -> None:
@@ -304,8 +323,10 @@ class TestStreamAC5000Definitions:
         # charge/discharge split and the two kWh counters integrating it, 64
         # since AC Grid Connection Power (`f50.1.7`), 65 since Scheduled Tasks
         # (#681).
-        assert len(STREAMAC5000_SENSORS) == 65
-        assert len(STREAMAC5000_POWER_TO_ENERGY) == 7
+        # 66 since Third-Party Solar Energy for the Dual CT solar clamp (#596).
+        assert len(STREAMAC5000_SENSORS) == 66
+        # 8 since the Dual CT solar clamp counter (#596).
+        assert len(STREAMAC5000_POWER_TO_ENERGY) == 8
 
     def test_the_pv_strings_wait_for_a_non_zero_reading(self) -> None:
         """The `f50.1` group arrives on every unit of the family, PV or not.
@@ -342,7 +363,9 @@ class TestStreamAC5000Definitions:
     def test_energy_counters_have_a_source_and_a_sensor(self) -> None:
         keys = {s.key for s in STREAMAC5000_SENSORS}
         for power_key, energy_key in STREAMAC5000_POWER_TO_ENERGY.items():
-            assert power_key in keys, power_key
+            # The clamp node has no power entity: on a clamp unit
+            # `solar_w` already shows the same watts (#596).
+            assert power_key in keys or power_key == SOLAR_CLAMP_POWER_KEY, power_key
             assert energy_key in keys, energy_key
 
     def test_energy_counters_are_total_increasing(self) -> None:
@@ -355,6 +378,10 @@ class TestStreamAC5000Definitions:
         one without the other would create a counter that can never move."""
         by_key = {s.key: s for s in STREAMAC5000_SENSORS}
         for power_key, energy_key in STREAMAC5000_POWER_TO_ENERGY.items():
+            if power_key not in by_key:
+                # A counter without a power entity gates on its own total.
+                assert by_key[energy_key].accessory, energy_key
+                continue
             assert by_key[energy_key].accessory == by_key[power_key].accessory, (
                 energy_key
             )

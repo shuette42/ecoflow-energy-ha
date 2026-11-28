@@ -5858,12 +5858,26 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         suggested_display_precision=2,
         disabled_by_default=True,
     ),
-    # No solar energy counter. This device derives its solar figure from the
-    # house flows and reports one on a unit with no PV wired to it at all, so
+    # No counter for `solar_w`. This device derives that figure from the house
+    # flows and reports one on a unit with no PV wired to it at all, so
     # integrating it would credit the Energy Dashboard with production that
     # never happened. A total_increasing counter only goes up and cannot be
-    # corrected afterwards, while the instantaneous `solar_w` reading carries
-    # the same information and can simply be ignored.
+    # corrected afterwards.
+    #
+    # The one solar counter integrates the Smart Meter Dual CT solar clamp
+    # (`f11.8`, #596) instead, which is a measurement. Its power key has no
+    # entity of its own: on a clamp unit `solar_w` already shows the same
+    # watts. Accessory-gated, so a unit with no clamp never gets it.
+    EcoFlowSensorDef(
+        "third_party_solar_energy_kwh",
+        "Third-Party Solar Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:solar-power",
+        suggested_display_precision=2,
+        accessory=True,
+    ),
 ]
 
 STREAMAC5000_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
@@ -10834,6 +10848,9 @@ STREAMAC5000_POWER_TO_ENERGY: dict[str, str] = {
     # export each get an honest counter instead of one signed total.
     "grid_import_power_w": "grid_import_energy_kwh",
     "grid_export_power_w": "grid_export_energy_kwh",
+    # The Dual CT solar clamp node alone (#596), never the inferred `solar_w`.
+    # The key has no sensor of its own, see the counter's definition.
+    "solar_clamp_w": "third_party_solar_energy_kwh",
 }
 
 STREAMAC5000_ENERGY_FROM_API: list[tuple[str, str]] = []
