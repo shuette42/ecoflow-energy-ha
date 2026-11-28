@@ -595,6 +595,15 @@ class TestRiver3PlusWirelessRecording:
         assert parsed["bms_design_cap_mah"] == 12800
 
     def test_extra_battery_frame_produces_no_keys(self) -> None:
+        # The frame still decodes as the second pack's battery heartbeat, so
+        # the empty result below comes from the drop and not from a decode miss.
+        (result,) = decode_proto_runtime_headers(
+            bytes.fromhex(_R635[18]["hex"]), device_type=DEVICE_TYPE_DELTA3
+        )
+        assert result.mapped["_is_delta3_bms_heartbeat"] is True
+        assert result.mapped["num"] == 1
+        assert result.mapped["design_cap"] == 25600
+
         _, parsed, _ = _replay("U0", [_R635[18]])
 
         assert parsed == {}
@@ -604,6 +613,4 @@ class TestRiver3PlusWirelessRecording:
         _, plus, _ = _replay("U0", _R631)
 
         assert wireless
-        # Parsed keys, not produced values: the idle R631 run reports the
-        # charge time key as None, the charging R635 run gives it a value.
         assert wireless.keys() <= plus.keys()

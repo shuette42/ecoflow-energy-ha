@@ -451,7 +451,7 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     "P322": "DELTA 3 Classic",
     # Same empty product name from the app API as the base model above.
     "P351": "DELTA 3 Plus",
-    # RIVER 3 family, each on its own recording (#296).
+    # RIVER 3 family, each on its own recording (#296, R635: #704).
     "R655": "RIVER 3",
     "R631": "RIVER 3 Plus",
     "R635": "RIVER 3 Plus Wireless",

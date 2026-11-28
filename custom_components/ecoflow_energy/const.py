@@ -7446,7 +7446,8 @@ _SN_PREFIX_EXCLUDED_KEYS["R655"] = _delta3_names_outside(
 # and the AC output only ever read on, so the off value comes from the RIVER 3
 # run. It also sends the two lifetime battery energy counters the RIVER 3 does
 # not; they stay off so the family keeps one set. Like the RIVER 3 it holds no
-# write, so whatever is decided for the family above applies to both.
+# write, so whatever is decided above for the RIVER 3 (#296, R635: #704)
+# applies to the whole family.
 _SN_PREFIX_EXCLUDED_KEYS["R631"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # RIVER 3 Plus Wireless (#704) charged at about 600 W AC in its recording,
 # which backs a subset of the R631 readings. The extra battery's 32/50 report
