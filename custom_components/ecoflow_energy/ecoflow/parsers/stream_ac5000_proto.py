@@ -54,10 +54,10 @@ Data shape:
   the coordinator keyed by serial: see `_decode_pv_entry`.
 
 The own-pack BMS keys come only from ``32/50`` with ``num`` 0. Expansion
-SoC comes only from ``f38.1[1].1`` and expansion temperature only from
-``32/50`` with ``num`` 1 (#751). Each key has one source, so the two packs
-cannot overwrite each other's readings. The first ``f38.1`` entry,
-``f38.1.3`` and ``f44`` publish no readings.
+SoC comes from ``f38.1[1].1`` and defaults to zero when the entry carries
+capacity in ``.5`` and omits SoC. Expansion temperature comes only from
+``32/50`` with ``num`` 1 (#751). The first ``f38.1`` entry, ``f38.1.3``
+and ``f44`` publish no readings.
 
 Not mapped: ``f50.1.4`` latches at rest (see the field map) and only lends
 its sign to the unsigned per-unit ``f54.1.4``. The scheduled charge power
@@ -131,6 +131,7 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
     (254, 39): {
         # Pack summaries in wire order. Only the expansion SoC is published.
         "38.1.1": ("_pack_soc_pct", _TYPE_INT, 1),
+        "38.1.5": ("_pack_capacity_wh", _TYPE_INT, 1),
         # --- node totals (half-watt) ---
         "11.1": ("home_w", _TYPE_FLOAT, _HALF_WATT),
         "11.5": ("soc_pct", _TYPE_INT, 1),
@@ -1392,7 +1393,7 @@ def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
 
 def _bms_pack_num(fields: list[tuple[int, int, bytes]]) -> int:
     """Read the pack number, defaulting to the own pack when it is absent."""
-    for number, wire_type, raw in fields:
+    for number, wire_type, raw in reversed(fields):
         if number == _BMS_PACK_NUM_FIELD and wire_type == 0:
             value = _decode_scalar(0, raw, _TYPE_INT)
             return value if isinstance(value, int) else 0
@@ -1404,7 +1405,7 @@ def _read_expansion_heartbeat(
 ) -> dict[str, int]:
     if not 1 <= num <= _MAX_EXPANSION_PACK:
         return {}
-    for number, wire_type, raw in fields:
+    for number, wire_type, raw in reversed(fields):
         if number == _EXPANSION_TEMP_FIELD and wire_type == 0:
             value = _decode_scalar(0, raw, _TYPE_INT)
             if isinstance(value, int):
@@ -1575,8 +1576,9 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         _walk(block, _PACK_TREE, pack, set(), _PACK_PREFIX)
                     except (IndexError, ValueError):
                         continue
-                    if "_pack_soc_pct" in pack:
-                        decoded[f"expansion_batt_{i}_soc_pct"] = pack["_pack_soc_pct"]
+                    if "_pack_soc_pct" in pack or "_pack_capacity_wh" in pack:
+                        soc = pack.get("_pack_soc_pct", 0)
+                        decoded[f"expansion_batt_{i}_soc_pct"] = soc
                 if cmd_key == _CMD_TELEMETRY:
                     try:
                         unit_entries = _read_unit_entries(pdata)

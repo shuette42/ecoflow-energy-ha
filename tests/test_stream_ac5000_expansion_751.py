@@ -21,6 +21,7 @@ from ecoflow_energy.ecoflow.proto_encoding import (
 FIXTURES = Path(__file__).parent / "fixtures" / "stream_ac5000"
 TWO_PACK = FIXTURES / "es21_two_pack_751.json"
 DUAL_CT = FIXTURES / "es22_dual_ct_solar_596_masked.json"
+GRID_INPUT = FIXTURES / "es22_grid_input_readback_masked.json"
 FRAMES = {
     frame["source_index"]: bytes.fromhex(frame["hex"])
     for frame in json.loads(TWO_PACK.read_text(encoding="utf-8"))["frames"]
@@ -51,6 +52,25 @@ def _bms_payload(index: int, *omit: int) -> bytes:
         else encode_varint((number << 3) | wire_type) + raw
         for number, wire_type, raw in _iter_fields(bytes.fromhex(header["pdata"]))
         if number not in omit
+    )
+
+
+def _pack_entries(frame: bytes) -> list[bytes]:
+    headers, _ = decode_header_message(frame)
+    return [
+        entry
+        for header in headers
+        if (header["cmd_func"], header["cmd_id"]) == TELEMETRY
+        for number, wire_type, block in _iter_fields(bytes.fromhex(header["pdata"]))
+        if (number, wire_type) == (38, 2)
+        for number, wire_type, entry in _iter_fields(block)
+        if (number, wire_type) == (1, 2)
+    ]
+
+
+def _pack_block(*entries: bytes) -> bytes:
+    return encode_field_bytes(
+        38, b"".join(encode_field_bytes(1, entry) for entry in entries)
     )
 
 
@@ -89,6 +109,16 @@ def test_expansion_heartbeat_reports_only_its_temperature() -> None:
     assert parse_stream_ac5000_message(FRAMES[59]) == {EXPANSION_TEMP: 32}
 
 
+def test_expansion_heartbeat_uses_the_last_temperature() -> None:
+    pdata = _bms_payload(59) + encode_field_varint(9, 37)
+    assert parse_stream_ac5000_message(_frame(BMS, pdata)) == {EXPANSION_TEMP: 37}
+
+
+def test_heartbeat_uses_the_last_pack_number() -> None:
+    pdata = _bms_payload(59) + encode_field_varint(1, 2)
+    assert parse_stream_ac5000_message(_frame(BMS, pdata)) is None
+
+
 def test_heartbeat_without_num_describes_the_own_pack() -> None:
     expected = parse_stream_ac5000_message(FRAMES[61])
     assert expected is not None
@@ -98,6 +128,31 @@ def test_heartbeat_without_num_describes_the_own_pack() -> None:
 
 def test_telemetry_uses_only_the_second_pack_entry() -> None:
     assert parse_stream_ac5000_message(FRAMES[62]) == {EXPANSION_SOC: 94}
+
+
+def test_expansion_soc_is_zero_when_the_pack_reports_capacity_without_soc() -> None:
+    fixture = json.loads(GRID_INPUT.read_text(encoding="utf-8"))
+    (zero_soc_pack,) = _pack_entries(bytes.fromhex(fixture["frames"][0]["hex"]))
+    own_pack, _ = _pack_entries(FRAMES[62])
+    frame = _frame(TELEMETRY, _pack_block(own_pack, zero_soc_pack))
+    assert parse_stream_ac5000_message(frame) == {EXPANSION_SOC: 0}
+
+
+def test_telemetry_ignores_a_third_pack_entry() -> None:
+    block = _pack_block(*(encode_field_varint(1, soc) for soc in (93, 94, 95)))
+    assert parse_stream_ac5000_message(_frame(TELEMETRY, block)) == {EXPANSION_SOC: 94}
+
+
+def test_malformed_expansion_entry_preserves_other_telemetry() -> None:
+    own_pack = encode_field_varint(1, 94)
+    malformed_pack = encode_field_varint(1, 42) + b"\x08"  # Tag without a value.
+    telemetry = encode_field_bytes(11, encode_field_varint(5, 73))
+    result = parse_stream_ac5000_message(
+        _frame(TELEMETRY, _pack_block(own_pack, malformed_pack) + telemetry)
+    )
+    assert result is not None
+    assert result["soc_pct"] == 73
+    assert not any(key.startswith("expansion_batt_") for key in result)
 
 
 def test_expansion_soc_is_reported_when_pack_field_8_is_one() -> None:
