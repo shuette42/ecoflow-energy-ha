@@ -31,8 +31,8 @@ Full list of all entities created for Stream devices.
 | Unit Battery Power | W | - | enabled | This unit's own battery, positive = charging, negative = discharging. Measured at the battery (DC side) and updated about once a minute, so it includes the unit's own consumption and can differ from Battery Power by tens of watts. On linked units each unit shows its own battery, not the group. **Enhanced Mode only.** |
 | Unit Battery Charge Power | W | - | enabled | Charging power of this unit's battery (always >= 0), split from Unit Battery Power. **Enhanced Mode only.** |
 | Unit Battery Discharge Power | W | - | enabled | Discharging power of this unit's battery (always >= 0), split from Unit Battery Power. **Enhanced Mode only.** |
-| Battery Voltage | V | - | enabled | Pack voltage. Enhanced Mode only: Standard Mode does not provide it |
-| Battery Temp | C | - | enabled | Battery temperature. Enhanced Mode only: Standard Mode does not provide it |
+| Battery Voltage | V | - | enabled | Pack voltage |
+| Battery Temp | C | - | enabled | Battery temperature |
 | Backup Reserve | % | diagnostic | enabled | Current reserve level. On the Stream AC Pro (`BK31`) it mirrors the Backup Reserve number; the other models show the value only. The value is also reported in Standard Mode |
 | Battery Charge/Discharge State | - | diagnostic | disabled | `standby`, `charging` or `discharging`. It is derived from Battery Power, so on a linked unit that does not report Battery Power it keeps its last value or stays empty |
 
@@ -91,8 +91,8 @@ Full list of all entities created for Stream devices.
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
 | Design Capacity | mAh | diagnostic | disabled | Nominal pack capacity |
-| Remaining Capacity | mAh | - | disabled | Remaining capacity. Enhanced Mode only: Standard Mode does not provide it |
-| Full Capacity | mAh | - | disabled | Full charge capacity. Enhanced Mode only: Standard Mode does not provide it |
+| Remaining Capacity | mAh | - | disabled | Remaining capacity |
+| Full Capacity | mAh | - | disabled | Full charge capacity |
 | Max Cell Temp / Min Cell Temp | C | diagnostic | disabled | Cell temperature range |
 | Max MOSFET Temp | C | diagnostic | disabled | MOSFET temperature |
 | Max Cell Voltage / Min Cell Voltage | mV | diagnostic | disabled | Cell voltage range |
@@ -160,6 +160,7 @@ The LED control reproduces the hardware-confirmed app ConfigWrite field `384` wi
 - Home, grid and total solar values depend on an EcoFlow-compatible meter being paired in the app. Without one they may be absent or misleading, so they ship as disabled diagnostics.
 - The Standard Mode values are read as plain watts. If a power reading looks off by a constant factor compared to the EcoFlow app, please report it with a diagnostics download so the scaling can be corrected.
 - In Standard Mode, AC Grid Connection Power and the AC Outlet 1 State and AC Outlet 2 State sensors come from the regular poll. AC Voltage, AC Current, AC Frequency and AC Outlet 2 Power are filled only when the unit sends them, which the regular poll of a Stream AC Pro, Ultra and Ultra X has not been seen to do. On a STREAM Ultra and a STREAM AC Pro in Standard Mode, an owner still saw AC Voltage and AC Frequency with values on both units and AC Outlet 2 Power on the Ultra, while AC Current stayed unknown on both. AC Grid Connection Power is the unit's own figure in Standard Mode, so on the leading unit of linked units it can differ from what Enhanced Mode shows.
+- In Standard Mode, Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage are filled when the device sends readings for pack 0. Feed-in Power Limit is filled whenever the device reports it. These updates were observed in Developer API pushes from a STREAM Max (`BK41`).
 - Switching a device between Standard and Enhanced Mode does not duplicate entities, since both paths produce the same entity keys.
 
 ---
