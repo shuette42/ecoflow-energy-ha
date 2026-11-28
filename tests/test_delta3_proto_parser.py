@@ -530,6 +530,25 @@ class TestAcChargePowerLimit:
         # this device a Delta 3 rather than a new device class.
         assert "cms_batt_soc" in parsed or "soc_pct" in parsed
 
+    def test_real_capture_from_a_delta_3_classic(self) -> None:
+        """Decode a P322 status message from the owner's diagnostics (#747)."""
+        import json
+
+        fixture = (
+            Path(__file__).parent / "fixtures" / "delta3" / "p322_status_frame.json"
+        )
+        frame = bytes.fromhex(json.loads(fixture.read_text())["frame_hex"])
+
+        result = decode_proto_runtime_frame(frame, device_type=DEVICE_TYPE_DELTA3)
+        parsed = parse_delta3_display_property(
+            {k: v for k, v in result.mapped.items() if not k.startswith("_")}
+        )
+
+        assert result.mapped["_is_delta3_display"] is True
+        assert parsed["cms_batt_soc"] == 83
+        assert parsed["ac_in_w"] == 0
+        assert parsed["ac_charge_power_limit_w"] == 500
+
 
 class TestAcChargeMode:
     """Field 124 of the status frame, the read-back for the charge mode.
