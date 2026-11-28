@@ -647,6 +647,11 @@ class TestES81SharedSmartMeter:
         restored: list[Any] = []
         await sensor_setup(hass, entry, add_entities_collector(restored))
         assert not counters.keys() & restarted.data.keys()
+        assert counters.keys() <= {
+            entity._definition.key
+            for entity in restored
+            if hasattr(entity, "_definition")
+        }
         for entity in restored:
             if (
                 not hasattr(entity, "_definition")

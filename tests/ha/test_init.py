@@ -500,7 +500,7 @@ class TestUnsupportedDeviceSkip:
         ("sn", "device_type", "label"),
         [
             ("BK21TEST00000001", "smart_meter", "Smart Meter"),
-            ("ES81TEST00000001", "smart_meter", "Smart Meter"),
+            ("ES81TEST00000001", "unknown", "Smart Meter"),
             ("ES22TEST00000001", "stream_ac5000", "STREAM AC 5000"),
             ("HD31TEST00000001", "smart_home_panel_2", "Smart Home Panel 2"),
         ],
