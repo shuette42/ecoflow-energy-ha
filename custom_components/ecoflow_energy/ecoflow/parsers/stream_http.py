@@ -60,6 +60,8 @@ Field notes:
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Any
 
 from .stream_proto import SOC_FALLBACK_KEY
@@ -107,6 +109,11 @@ STREAM_HTTP_INT_FIELD_MAP: dict[str, str] = {
     "cmsBattSoc": "soc_pct",
     "soc": "unit_soc_pct",
     "soh": "bms_soh_pct",
+    # The reserve the unit keeps, the same value the protobuf path reads as
+    # field 102 (the app's Backup Reserve). Present in every Stream Standard
+    # quota seen so far (BK31, BK41, BK61); the spelling `Reverse` is the
+    # device's own.
+    "backupReverseSoc": "backup_reserve_pct",
 }
 
 
@@ -117,6 +124,142 @@ STREAM_HTTP_INT_FIELD_MAP: dict[str, str] = {
 STREAM_FEED_IN_MODE_KEY = "feedGridMode"
 STREAM_FEED_IN_STATE_KEY = "feed_in_control_enabled"
 _FEED_IN_MODE_TO_ENABLED: dict[int, bool] = {2: True, 1: False}
+
+
+# Every quota key `parse_stream_quota` reads. Anything else in a push is
+# dropped there, and `unmapped_stream_quota_keys` names it instead.
+_STREAM_READ_KEYS: frozenset[str] = frozenset(
+    (
+        *STREAM_HTTP_FIELD_MAP,
+        *STREAM_HTTP_INT_FIELD_MAP,
+        *STREAM_HTTP_RELAY_MAP,
+        STREAM_FEED_IN_MODE_KEY,
+    )
+)
+# A key is reported by name only, and only when it looks like a field name:
+# a letter first, at most 64 characters, no spaces or punctuation beyond `_`
+# and `.`, at most two dots, no run of four digits. A run of eight upper-case
+# letters and digits, or of eight lower-case letters and digits with a digit
+# in it, is serial shaped (EcoFlow serials are 16 such characters) and never
+# a camelCase field name.
+_KEY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+_DIGIT_RUN = re.compile(r"[0-9]{4,}")
+_UPPER_RUN = re.compile(r"[A-Z0-9]{8,}")
+_LOWER_RUN = re.compile(r"[a-z0-9]{8,}")
+UNMAPPED_KEYS_PER_CALL_MAX = 64
+
+
+def _reportable_key_name(key: str) -> bool:
+    """Return True when a key may be shown by name in a diagnostics download."""
+    if not _KEY_NAME.fullmatch(key) or key.count(".") > 2:
+        return False
+    if _DIGIT_RUN.search(key) or _UPPER_RUN.search(key):
+        return False
+    return not any(
+        any(char.isdigit() for char in run) for run in _LOWER_RUN.findall(key)
+    )
+
+
+def unmapped_stream_quota_keys(raw: Any) -> tuple[list[str], list[str]]:
+    """Return the top-level keys of a Stream quota the parser does not read.
+
+    The first list holds at most 64 names that look like field names, sorted.
+    The second holds every other unread key: a name that looks like a serial
+    or not like a field name, and any name past the 64. That one is for
+    counting only and never leaves the process.
+    """
+    if not isinstance(raw, dict):
+        return [], []
+    names: list[str] = []
+    withheld: list[str] = []
+    for key in raw:
+        if not isinstance(key, str) or key in _STREAM_READ_KEYS:
+            continue
+        if len(names) < UNMAPPED_KEYS_PER_CALL_MAX and _reportable_key_name(key):
+            names.append(key)
+        else:
+            withheld.append(key)
+    names.sort()
+    return names, withheld
+
+
+# Push keys whose values the diagnostics download shows (#702). A fixed list
+# of field names, read only and mapped to no sensor: it lets a Standard Mode
+# download show the value, unit and pack index of the battery and grid keys
+# before any of them is mapped. A fixed name cannot carry a serial, which is
+# why `bmsSn` is not on it.
+STREAM_PUSH_PEEK_KEYS: tuple[str, ...] = (
+    "vol",
+    "temp",
+    "amp",
+    "remainCap",
+    "fullCap",
+    "designCap",
+    "cycles",
+    "cycleSoh",
+    "maxCellTemp",
+    "minCellTemp",
+    "maxCellVol",
+    "minCellVol",
+    "bmsMaxCellTemp",
+    "cellVol",
+    "cellTemp",
+    "num",
+    "f32ShowSoc",
+    "gridConnectionSta",
+    "gridConnectionAmp",
+    "invIl1Rms",
+    "feedGridModePowLimit",
+)
+PEEK_STRING_MAX = 32
+PEEK_LIST_HEAD = 4
+
+
+def _is_number(value: Any) -> bool:
+    """Return True for a finite int or float that is not a bool."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
+
+
+def _peek_value(value: Any) -> Any:
+    """Return a value as the peek shows it, or None to drop it.
+
+    Numbers, bools and strings up to 32 characters pass as they are. A list
+    becomes its length plus its first four finite numbers. NaN, infinity and
+    anything else are dropped.
+    """
+    if isinstance(value, bool) or _is_number(value):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= PEEK_STRING_MAX else None
+    if isinstance(value, list):
+        head = [item for item in value[:PEEK_LIST_HEAD] if _is_number(item)]
+        return {"len": len(value), "head": head}
+    return None
+
+
+def peek_stream_quota_values(raw: Any) -> tuple[dict[str, Any], bool, int | None]:
+    """Return the allow-listed values of a Stream quota push, for diagnostics.
+
+    Returns the present `STREAM_PUSH_PEEK_KEYS` with their shown values,
+    whether `soh` sat in the same payload (the BMS heartbeat it comes from),
+    and the payload's integer `num`, or None. `raw` is the payload the parser
+    reads, already taken out of `param`/`params`.
+    """
+    if not isinstance(raw, dict):
+        return {}, False, None
+    values: dict[str, Any] = {}
+    for key in STREAM_PUSH_PEEK_KEYS:
+        if key not in raw:
+            continue
+        shown = _peek_value(raw[key])
+        if shown is not None:
+            values[key] = shown
+    num = raw.get("num")
+    if isinstance(num, bool) or not isinstance(num, int):
+        num = None
+    return values, "soh" in raw, num
 
 
 def _feed_in_enabled(value: Any) -> bool | None:

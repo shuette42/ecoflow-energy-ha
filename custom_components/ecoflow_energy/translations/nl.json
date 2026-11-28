@@ -468,6 +468,9 @@
       "mppt_pv4_power_w": {
         "name": "Vermogen PV-string 4"
       },
+      "mppt_pv5_power_w": {
+        "name": "Vermogen PV-string 5"
+      },
       "mppt_pv4_voltage_v": {
         "name": "Spanning PV-string 4"
       },
@@ -1660,6 +1663,9 @@
       "scheduled_charge_soc_target": {
         "name": "Doel-SoC gepland laden"
       },
+      "scheduled_tasks": {
+        "name": "Geplande taken"
+      },
       "ev_charge_power_w": {
         "name": "Laadvermogen laadpaal"
       },
@@ -1680,6 +1686,9 @@
       },
       "ev_vehicle_id": {
         "name": "Voertuig laadpaal"
+      },
+      "ev_scheduled_tasks": {
+        "name": "Laadschema laadpaal"
       },
       "ev_charge_status": {
         "name": "Laadstatus laadpaal",
@@ -2823,6 +2832,42 @@
       },
       "other_vehicle_energy": {
         "name": "Energie voltooide laadsessies laadpaal (niet toegewezen)"
+      },
+      "battery_pack_soc_pct": {
+        "name": "Batterijpack SOC"
+      },
+      "inverter_ac_l1_voltage_v": {
+        "name": "Spanning omvormer L1"
+      },
+      "inverter_ac_l1_current_a": {
+        "name": "Stroom omvormer L1"
+      },
+      "inverter_ac_l1_power_w": {
+        "name": "Vermogen omvormer L1"
+      },
+      "inverter_ac_l2_voltage_v": {
+        "name": "Spanning omvormer L2"
+      },
+      "inverter_ac_l2_current_a": {
+        "name": "Stroom omvormer L2"
+      },
+      "inverter_ac_l2_power_w": {
+        "name": "Vermogen omvormer L2"
+      },
+      "device_temperature_1_c": {
+        "name": "Apparaattemperatuur 1"
+      },
+      "device_temperature_2_c": {
+        "name": "Apparaattemperatuur 2"
+      },
+      "device_temperature_3_c": {
+        "name": "Apparaattemperatuur 3"
+      },
+      "device_temperature_4_c": {
+        "name": "Apparaattemperatuur 4"
+      },
+      "device_temperature_5_c": {
+        "name": "Apparaattemperatuur 5"
       }
     },
     "binary_sensor": {
@@ -2842,10 +2887,10 @@
         "name": "Relais"
       },
       "ac_outlet_1_enabled": {
-        "name": "AC-stopcontact 1"
+        "name": "AC-stopcontact 1 status"
       },
       "ac_outlet_2_enabled": {
-        "name": "AC-stopcontact 2"
+        "name": "AC-stopcontact 2 status"
       },
       "afci_fault_ch1": {
         "name": "AFCI-storing string 1"
@@ -3110,6 +3155,12 @@
       }
     },
     "switch": {
+      "scheduled_charge_task": {
+        "name": "Geplande laadtaak {slot}"
+      },
+      "scheduled_discharge_task": {
+        "name": "Geplande ontlaadtaak {slot}"
+      },
       "ac_switch": {
         "name": "AC-uitgang"
       },
@@ -3136,6 +3187,9 @@
       },
       "ac_out_switch": {
         "name": "AC-uitgang"
+      },
+      "usb_out_switch": {
+        "name": "USB-uitgang"
       },
       "ac2_out_switch": {
         "name": "AC-uitgang 2"
@@ -3961,8 +4015,8 @@
     "powerglow_target_temp_range": {
       "message": "Het verwarmingselement accepteert een doeltemperatuur tussen {min} en {max} °C."
     },
-    "powerglow_write_in_progress": {
-      "message": "Een eerdere opdracht wacht nog op bevestiging door het verwarmingselement. Probeer het opnieuw zodra die is bevestigd."
+    "accessory_write_in_progress": {
+      "message": "Een eerdere opdracht wacht nog op bevestiging door het apparaat. Probeer het opnieuw zodra die is bevestigd."
     },
     "powerpulse_action_in_progress": {
       "message": "Een eerdere opdracht wacht nog op bevestiging door de laadpaal. Probeer het opnieuw zodra die is bevestigd."
@@ -4048,6 +4102,9 @@
     "powerpulse_phase_setting_needs_powerocean": {
       "message": "De fase-instelling kan alleen worden ingesteld via een PowerOcean op hetzelfde account; dit item heeft er geen."
     },
+    "powerpulse_setting_not_supported": {
+      "message": "Dit wallboxmodel accepteert deze instelling nog niet vanuit Home Assistant; er is niets verzonden."
+    },
     "powerpulse_phase_setting_not_confirmed": {
       "message": "De laadpaal heeft de nieuwe fase-instelling niet binnen de toegestane tijd gemeld. Laatst gemelde instelling: {reported}."
     },
@@ -4077,6 +4134,18 @@
     },
     "battery_command_failed": {
       "message": "Het apparaat heeft de batterijopdracht niet bevestigd. Controleer de verbinding en probeer het opnieuw."
+    },
+    "wallbox_not_confirmed": {
+      "message": "De laadpaal heeft de nieuwe instelling niet binnen de toegestane tijd gemeld. De bediening toont wat hij wel meldt."
+    },
+    "wallbox_not_delivered": {
+      "message": "De opdracht voor de laadpaal kon niet worden verzonden."
+    },
+    "wallbox_not_reported": {
+      "message": "De PowerOcean heeft de laadpaal nog niet gemeld. Wacht op de volgende melding."
+    },
+    "wallbox_offline": {
+      "message": "De verbinding van de PowerOcean is niet actief, dus de opdracht voor de laadpaal kan niet worden verzonden."
     }
   }
 }

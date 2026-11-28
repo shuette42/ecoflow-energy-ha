@@ -89,6 +89,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _power_to_energy: dict[str, str]
     _firmware: dict[str, dict[str, Any]]
     _schedule_armed_latch: dict[str, tuple[bool, float]]
+    _schedule_armed_identity: dict[str, tuple[str, Any]]
     _shutdown_complete: asyncio.Event
     _shutdown_task: asyncio.Task[None] | None
     _keepalive_unsub: asyncio.TimerHandle | None
@@ -99,8 +100,10 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _last_smartplug_get_all_ts: float
     _unit_batt_unsigned: bool
     _last_unit_batt_get_all_ts: float
+    _last_shp2_battery_refresh_ts: float
     _last_mqtt_event_ts: float
     _last_flush_ts: float
+    _last_applied_keys: frozenset[str]
     _surplus_sync_record: SurplusSyncRecord | None
     _dev_soc_352_seen: bool
     _dev_soc_352_unapplied: int
@@ -162,13 +165,31 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
 
     def _ocean2_reject_write(self, write: _Ocean2Write) -> None: ...
 
-    def latch_schedule_armed(self, state_key: str, armed: bool) -> None: ...
+    def latch_schedule_armed(
+        self,
+        state_key: str,
+        armed: bool,
+        *,
+        hold_s: float = ...,
+        held_identity: tuple[str, Any] | None = None,
+    ) -> None: ...
 
     def clear_schedule_armed_latch(self, state_key: str) -> None: ...
 
     def record_unknown_proto_fields(
         self, cmd_key: str, fields: dict[int, Any]
     ) -> None: ...
+
+    def _note_stream_push_unmapped_keys(
+        self, names: list[str], withheld: list[str]
+    ) -> None: ...
+
+    def _note_stream_push_peek(
+        self, values: dict[str, Any], with_soh: bool, num: int | None
+    ) -> None: ...
+
+    @property
+    def stream_push_unmapped_keys_full(self) -> bool: ...
 
     def _note_value_change(self, parsed: dict[str, Any]) -> None: ...
 
@@ -184,6 +205,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
         relayed_settings: bool = False,
     ) -> None: ...
 
+    def _resolve_bare_share_report(self, parsed: dict[str, Any]) -> bool: ...
     def _resolve_soc(self, parsed: dict[str, Any]) -> None: ...
     def _resolve_battery_only_remaining_time(self, parsed: dict[str, Any]) -> None: ...
 

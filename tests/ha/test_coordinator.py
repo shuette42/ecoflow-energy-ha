@@ -26,6 +26,7 @@ from custom_components.ecoflow_energy.const import (
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_POWEROCEAN,
+    DEVICE_TYPE_SMART_HOME_PANEL_2,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
     HARD_UNAVAILABLE_S,
@@ -37,6 +38,7 @@ from custom_components.ecoflow_energy.const import (
     RAW_FRAME_LOG_PER_KEY_MAX,
     RAW_FRAME_MAX_BYTES,
     RAW_FRAME_PER_KEY_MAX,
+    SHP2_BATTERY_REFRESH_S,
     SMARTPLUG_GET_ALL_KEEPALIVE_S,
     SMARTPLUG_SOFT_UNAVAILABLE_S,
     SMARTPLUG_STALE_THRESHOLD_S,
@@ -5154,6 +5156,103 @@ class TestQuotasPoll:
         coordinator._quotas_unsub = None
 
 
+class TestShp2BatteryRefresh:
+    """Smart Home Panel 2 asks for a full state on the quotas poll (#754)."""
+
+    @staticmethod
+    def _poll(
+        hass: HomeAssistant,
+        device: dict[str, Any],
+        last_ts: float,
+        now: float,
+    ) -> tuple[EcoFlowDeviceCoordinator, MagicMock, MagicMock]:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "test_password",
+                CONF_USER_ID: "user123",
+                CONF_DEVICES: [device],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, device)
+        mqtt = MagicMock()
+        mqtt.is_connected.return_value = True
+        coordinator._mqtt_client = mqtt
+        coordinator._last_shp2_battery_refresh_ts = last_ts
+        with (
+            patch(
+                "custom_components.ecoflow_energy.coordinator.time.monotonic",
+                return_value=now,
+            ),
+            patch.object(hass, "async_add_executor_job") as mock_exec,
+        ):
+            coordinator._send_quotas_poll()
+        assert coordinator._quotas_unsub is not None
+        coordinator._quotas_unsub.cancel()
+        coordinator._quotas_unsub = None
+        return coordinator, mqtt, mock_exec
+
+    @staticmethod
+    def _shp2_device() -> dict[str, Any]:
+        return {
+            "sn": "SHP2TEST00000001",
+            "name": "Smart Home Panel 2",
+            "product_name": "Smart Home Panel 2",
+            "device_type": DEVICE_TYPE_SMART_HOME_PANEL_2,
+            "online": 1,
+        }
+
+    async def test_poll_after_interval_requests_the_full_state(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The battery block only comes in a get_reply, so the poll asks."""
+        coordinator, mqtt, mock_exec = self._poll(
+            hass, self._shp2_device(), 1000.0, 1000.0 + SHP2_BATTERY_REFRESH_S
+        )
+        mock_exec.assert_has_calls(
+            [call(mqtt.send_latest_quotas), call(mqtt.send_get_all)],
+            any_order=False,
+        )
+        # The poll already sent latestQuotas; a second full re-send would
+        # double it every refresh interval.
+        mqtt.resend_initial_requests.assert_not_called()
+        assert (
+            coordinator._last_shp2_battery_refresh_ts == 1000.0 + SHP2_BATTERY_REFRESH_S
+        )
+
+    async def test_poll_within_interval_does_not_request_again(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt, mock_exec = self._poll(
+            hass, self._shp2_device(), 1000.0, 1000.0 + SHP2_BATTERY_REFRESH_S - 1.0
+        )
+        mock_exec.assert_called_once_with(mqtt.send_latest_quotas)
+        assert coordinator._last_shp2_battery_refresh_ts == 1000.0
+
+    async def test_first_poll_arms_the_clock_without_doubling_the_connect_request(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The post-connect request already fetched the full state."""
+        coordinator, mqtt, mock_exec = self._poll(hass, self._shp2_device(), 0.0, 500.0)
+        mock_exec.assert_called_once_with(mqtt.send_latest_quotas)
+        assert coordinator._last_shp2_battery_refresh_ts == 500.0
+
+    async def test_other_device_types_never_request_the_full_state(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt, mock_exec = self._poll(
+            hass, MOCK_DELTA_DEVICE, 1000.0, 1000.0 + 10 * SHP2_BATTERY_REFRESH_S
+        )
+        mock_exec.assert_called_once_with(mqtt.send_latest_quotas)
+        assert coordinator._last_shp2_battery_refresh_ts == 1000.0
+
+
 # ===========================================================================
 # Ping Heartbeat (_send_ping)
 # ===========================================================================
@@ -5785,13 +5884,14 @@ class TestParseMessageGetReply:
         assert result is not None
         assert result.get("unit_soc_pct") == 19
         assert result.get("backup_reserve_pct") == 20
-        # Field 518 is a group aggregate, not this unit's battery (#486).
-        assert "batt_w" not in result
-        assert "batt_discharge_power_w" not in result
+        # Field 518 is the system battery power the app shows (#710).
+        assert result.get("batt_w") == pytest.approx(-304.15, rel=1e-5)
+        assert result.get("batt_discharge_power_w") == pytest.approx(304.15, rel=1e-5)
         assert result.get("ac_voltage_v") == pytest.approx(227.8, rel=1e-5)
         assert result.get("ac_frequency_hz") == pytest.approx(49.99, rel=1e-5)
 
-        # The unit's own battery power arrives in the BMS frame (cmd 32/50).
+        # The unit's own pack power arrives in the BMS frame (cmd 32/50) and
+        # stays on the unit key, never on the system one.
         bms = bytearray()
         bms.extend(encode_field_varint(26, 0))
         bms.extend(encode_field_varint(27, 304))
@@ -5800,9 +5900,9 @@ class TestParseMessageGetReply:
         )
 
         assert bms_result is not None
-        assert bms_result.get("batt_w") == -304.0
-        assert bms_result.get("batt_discharge_power_w") == 304.0
-        assert bms_result.get("batt_charge_power_w") == 0.0
+        assert bms_result.get("unit_batt_w") == -304.0
+        assert "batt_w" not in bms_result
+        assert "batt_discharge_power_w" not in bms_result
 
     async def test_stream_coordinator_power_to_energy_mapping(
         self,
@@ -5838,15 +5938,25 @@ class TestParseMessageGetReply:
             coordinator._power_to_energy["batt_discharge_power_w"]
             == "batt_discharge_energy_kwh"
         )
+        assert (
+            coordinator._power_to_energy["unit_batt_charge_power_w"]
+            == "unit_batt_charge_energy_kwh"
+        )
+        assert (
+            coordinator._power_to_energy["unit_batt_discharge_power_w"]
+            == "unit_batt_discharge_energy_kwh"
+        )
 
     async def test_stream_follower_battery_power_survives_telemetry_frames(
         self,
         hass: HomeAssistant,
     ) -> None:
-        """A follower's battery power comes from the BMS frame and stays put (#486).
+        """A follower's own pack power comes from the BMS frame and stays put.
 
-        The telemetry frame of a follower carries 0.0 in the group fields, and
-        a BMS frame without the power fields must not wipe the held reading.
+        The telemetry frame of a follower carries 0.0 in the group fields
+        (#486): the system battery power reads unknown, and the unit reading
+        from the BMS frame, split and integrated on the unit keys (#710),
+        stays. A BMS frame without the power fields must not wipe it.
         """
         from custom_components.ecoflow_energy.ecoflow.parsers.stream_proto import (
             parse_stream_proto_message,
@@ -5884,7 +5994,10 @@ class TestParseMessageGetReply:
         follower_telemetry = _parsed(
             254,
             21,
-            encode_field_fixed32(518, 0.0) + encode_field_fixed32(616, 791.04),
+            encode_field_fixed32(262, 0.0)
+            + encode_field_fixed32(242, 99.0)
+            + encode_field_fixed32(518, 0.0)
+            + encode_field_fixed32(616, 791.04),
         )
         bms_without_power = _parsed(32, 50, encode_field_varint(7, 20343))
 
@@ -5893,23 +6006,27 @@ class TestParseMessageGetReply:
         ) as mock_mono:
             mock_mono.return_value = 1000.0
             coordinator._apply_data(bms_discharge)
-            assert coordinator._device_data["batt_w"] == -885.0
-            assert coordinator._device_data["batt_discharge_power_w"] == 885.0
+            assert coordinator._device_data["unit_batt_w"] == -885.0
+            assert coordinator._device_data["unit_batt_discharge_power_w"] == 885.0
+            assert coordinator._device_data["unit_batt_charge_power_w"] == 0.0
+            assert "batt_w" not in coordinator._device_data
 
             mock_mono.return_value = 1003.0
             coordinator._apply_data(follower_telemetry)
             coordinator._apply_data(bms_without_power)
-            assert coordinator._device_data["batt_w"] == -885.0
-            assert coordinator._device_data["batt_discharge_power_w"] == 885.0
+            assert coordinator._device_data["unit_batt_w"] == -885.0
+            assert coordinator._device_data["unit_batt_discharge_power_w"] == 885.0
+            assert coordinator._device_data.get("batt_w") is None
+            assert coordinator._device_data.get("batt_discharge_power_w") is None
 
             # A minute later the next BMS frame integrates the elapsed time.
             mock_mono.return_value = 1063.0
             coordinator._apply_data(bms_discharge)
 
         # 885 W over 63 s is 0.0155 kWh; the counter is rounded to 2 decimals.
-        assert coordinator._device_data["batt_discharge_energy_kwh"] == pytest.approx(
-            885.0 * 63.0 / 3_600_000.0, abs=0.005
-        )
+        assert coordinator._device_data[
+            "unit_batt_discharge_energy_kwh"
+        ] == pytest.approx(885.0 * 63.0 / 3_600_000.0, abs=0.005)
 
     async def test_get_reply_empty_quota_map_returns_none(
         self,
@@ -7725,7 +7842,7 @@ class TestDeveloperCredentialRefresh:
         coordinator._iot_api.refresh_credentials = AsyncMock(
             return_value={
                 "certificateAccount": "new-account",
-                "certificatePassword": "new-password",
+                "certificatePassword": "test_password",
             }
         )
 
@@ -7741,7 +7858,7 @@ class TestDeveloperCredentialRefresh:
         assert isinstance(coordinator._mqtt_client, MagicMock)
         coordinator._mqtt_client.update_credentials.assert_called_once_with(
             "new-account",
-            "new-password",
+            "test_password",
         )
         assert coordinator._credential_obtained_ts == 5000.0
         assert coordinator.event_log[-1]["type"] == "credential_refresh_ok"
@@ -7895,7 +8012,7 @@ class TestDeveloperCredentialRefresh:
         coordinator._iot_api.refresh_credentials = AsyncMock(
             return_value={
                 "certificateAccount": "new-account",
-                "certificatePassword": "new-password",
+                "certificatePassword": "test_password",
             }
         )
 
@@ -7905,7 +8022,7 @@ class TestDeveloperCredentialRefresh:
         assert isinstance(coordinator._mqtt_client, MagicMock)
         coordinator._mqtt_client.update_credentials.assert_called_once_with(
             "new-account",
-            "new-password",
+            "test_password",
         )
         mock_exec.assert_called_once_with(
             coordinator._mqtt_client.force_reconnect,
@@ -8558,6 +8675,204 @@ class TestStreamQuotaRouting:
         assert result["batt_discharge_power_w"] == 220.0
         assert not any(key.startswith("powGet") for key in result)
         assert "bmsFaultState" not in result
+
+    async def test_quota_push_records_dropped_key_names(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """A dropped push key is named for diagnostics, never stored (#702)."""
+        import json as json_mod
+
+        coordinator = self._coordinator(hass, standard_config_entry)
+        payload = json_mod.dumps(
+            {"params": {"powGetPvSum": 819, "temp": 23, "remainCap": 4100}}
+        ).encode()
+
+        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
+            coordinator._on_mqtt_message("/open/cert/SN001/quota", payload)
+        posted = mock_csf.call_args[0][1]
+        coordinator._apply_data(posted)
+
+        assert coordinator._device_data["solar_w"] == 819.0
+        assert "temp" not in coordinator._device_data
+        assert coordinator.stream_push_unmapped_keys == ["remainCap", "temp"]
+
+    async def test_enhanced_quota_push_records_nothing(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """The collector is a Standard Mode tool only (#702)."""
+        import json as json_mod
+
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_STREAM_DEVICE
+        )
+        payload = json_mod.dumps({"params": {"temp": 23}}).encode()
+
+        coordinator._parse_message("/open/cert/SN001/quota", payload)
+
+        assert coordinator.stream_push_unmapped_keys == []
+        assert coordinator.stream_push_peek["by_num"] == {}
+
+    async def test_full_collector_skips_the_key_scan(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """Once 128 names are held, a push costs no further scan (#702)."""
+        import json as json_mod
+
+        coordinator = self._coordinator(hass, standard_config_entry)
+        coordinator._note_stream_push_unmapped_keys(
+            [f"key{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(128)], []
+        )
+        payload = json_mod.dumps({"params": {"temp": 23}}).encode()
+
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.mqtt_ingest."
+            "unmapped_stream_quota_keys"
+        ) as scan:
+            coordinator._parse_message("/open/cert/SN001/quota", payload)
+
+        scan.assert_not_called()
+
+    async def test_a_full_names_list_does_not_stop_the_value_peek(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """The names cap leaves the value peek running (#702).
+
+        Synthetic push: key names from the reporter's BK41 list, values
+        invented; no Standard Mode capture with values exists.
+        """
+        import json as json_mod
+
+        coordinator = self._coordinator(hass, standard_config_entry)
+        coordinator._note_stream_push_unmapped_keys(
+            [f"key{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(128)], []
+        )
+        payload = json_mod.dumps(
+            {"params": {"num": 0, "soh": 100, "temp": 23, "bmsSn": "HJ31TESTDUMMY01"}}
+        ).encode()
+
+        coordinator._parse_message("/open/cert/SN001/quota", payload)
+
+        bucket = coordinator.stream_push_peek["by_num"]["0"]
+        assert bucket["pushes"] == 1
+        assert bucket["with_soh"] == 1
+        assert set(bucket["keys"]) == {"num", "temp"}
+        assert "temp" not in coordinator._device_data
+
+    async def test_two_num_values_keep_their_own_min_and_max(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """A second pack index never mixes into the first one's range (#702)."""
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        coordinator._note_stream_push_peek({"temp": 20, "vol": 51000}, True, 0)
+        coordinator._note_stream_push_peek({"temp": 30}, False, 1)
+        coordinator._note_stream_push_peek({"temp": 22, "vol": 51200}, True, 0)
+        coordinator._note_stream_push_peek({"gridConnectionSta": "on"}, False, 0)
+
+        by_num = coordinator.stream_push_peek["by_num"]
+        assert by_num["0"]["keys"]["temp"] == {
+            "count": 2,
+            "last": 22,
+            "min": 20,
+            "max": 22,
+        }
+        assert by_num["0"]["keys"]["vol"]["min"] == 51000
+        assert by_num["0"]["keys"]["gridConnectionSta"] == {"count": 1, "last": "on"}
+        assert by_num["0"]["pushes"] == 3
+        assert by_num["0"]["with_soh"] == 2
+        assert by_num["1"]["keys"]["temp"] == {
+            "count": 1,
+            "last": 30,
+            "min": 30,
+            "max": 30,
+        }
+
+    async def test_nan_and_bool_values_leave_min_and_max_alone(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """Only a finite number moves the range; a flag is shown as is (#702)."""
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        coordinator._note_stream_push_peek({"temp": float("nan")}, False, 0)
+        coordinator._note_stream_push_peek({"temp": 20}, False, 0)
+        coordinator._note_stream_push_peek({"temp": 22}, False, 0)
+        coordinator._note_stream_push_peek({"vol": True}, False, 0)
+
+        keys = coordinator.stream_push_peek["by_num"]["0"]["keys"]
+        assert keys["temp"]["min"] == 20
+        assert keys["temp"]["max"] == 22
+        assert keys["vol"] == {"count": 1, "last": True}
+
+    async def test_a_ninth_num_value_is_only_counted(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """At most eight pack indexes are kept, the rest is counted (#702)."""
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        for num in range(8):
+            coordinator._note_stream_push_peek({"temp": num}, False, num)
+        coordinator._note_stream_push_peek({"temp": 99}, False, 8)
+        coordinator._note_stream_push_peek({"temp": 98}, False, 3)
+
+        peek = coordinator.stream_push_peek
+        assert sorted(peek["by_num"]) == [str(num) for num in range(8)]
+        assert peek["num_overflow"] == 1
+        assert peek["by_num"]["3"]["keys"]["temp"]["last"] == 98
+
+    async def test_dropped_key_names_are_capped_and_counted(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """128 names at most, distinct; the rest is counted as withheld (#702)."""
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        coordinator._note_stream_push_unmapped_keys(["temp", "vol"], [])
+        coordinator._note_stream_push_unmapped_keys(["temp"], ["HJ31TESTDUMMY01"])
+        coordinator._note_stream_push_unmapped_keys([], ["HJ31TESTDUMMY01"])
+        assert coordinator.stream_push_unmapped_keys == ["temp", "vol"]
+        assert coordinator.stream_push_withheld_count == 1
+
+        names = [f"key{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(200)]
+        coordinator._note_stream_push_unmapped_keys(names, [])
+        held = coordinator.stream_push_unmapped_keys
+        assert len(held) == 128
+        assert "temp" in held
+        assert names[125] in held
+        assert names[126] not in held
+        assert coordinator.stream_push_withheld_count == 1 + 74
+        assert coordinator.stream_push_unmapped_keys_full is True
+
+    async def test_a_key_is_counted_once_when_it_moves_between_the_sets(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """A key withheld in one push and shown in a later one counts once (#702)."""
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        coordinator._note_stream_push_unmapped_keys([], ["temp"])
+        assert coordinator.stream_push_withheld_count == 1
+        coordinator._note_stream_push_unmapped_keys(["temp"], [])
+        assert coordinator.stream_push_unmapped_keys == ["temp"]
+        assert coordinator.stream_push_withheld_count == 0
+        coordinator._note_stream_push_unmapped_keys([], ["temp"])
+        assert coordinator.stream_push_withheld_count == 0
 
     async def test_enhanced_protobuf_path_is_untouched(
         self,

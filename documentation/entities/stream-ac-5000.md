@@ -8,7 +8,7 @@ Full list of all entities created for the STREAM AC 5000.
 
 **This is not the Stream entity set.** Despite the shared product name, an `ES22` speaks a different protocol from the BK-series Stream devices: it sends none of their telemetry messages and describes power as a flow matrix rather than as individual readings. It therefore has its own device type, parser and entity list. See [Stream](stream.md) for the BK series.
 
-**Totals:** 64 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
+**Totals:** 65 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow STREAM AC 5000 > Entities** (click the filter icon and show disabled entities).
 
@@ -92,6 +92,30 @@ The settings that also have a control read back here, so an automation can see w
 | Scheduled Discharge Power | W | diagnostic | enabled | Power of the discharge task, mirrors the number of the same name. Unknown when the schedule holds no discharge task or more than one |
 | Scheduled Charge Power | W | diagnostic | enabled | Power of the charge task that charges from solar and grid, mirrors the number of the same name. Unknown when the schedule holds no such task or more than one |
 | Scheduled Charge Target SoC | % | diagnostic | enabled | The charge task's own SoC target, shown in the app as "Charge limit". Preserved on every power write |
+| Scheduled Tasks | - | - | enabled | Number of schedule tasks switched on, 0 when the unit holds none. Every task is listed in the `tasks` attribute |
+
+### Scheduled Tasks
+
+The Scheduled Tasks sensor shows the schedule tasks the unit holds, as the unit reports them. Its state is the number of tasks that are switched on. The `tasks` attribute lists every task, switched on or off, with its `slot`, `kind` (`charge` or `discharge`), `enabled`, `start` and `end` time, and for a charge task its `source` (`grid` or `solar_only`) and `soc_target`. `power_w` is the task's power. It is empty for a solar-only charge task, which has no power in the app. The sensor is read-only: a task is switched on and off with its own switch, described below, or in the EcoFlow app. The repeat setting of a task is not shown.
+
+A template can read one task, for example whether the second task in the list is on (use your own entity id):
+
+```yaml
+{{ state_attr('sensor.stream_ac_5000_scheduled_tasks', 'tasks')[1].enabled }}
+```
+
+The list follows the unit's own report. After a power change made in Home Assistant, the Scheduled Charge Power number shows the new value at once, and the list follows once the unit sends its next task list. The state is unknown until the unit has reported its task list.
+
+### Scheduled Task switches
+
+Each schedule task the unit holds gets its own switch, named **Scheduled Charge Task N** or **Scheduled Discharge Task N**. The switch is on while the task is switched on in the unit and off while it is switched off. Turning it on or off from Home Assistant sends a single-task update whose entry matches what the EcoFlow app writes for that task (the app itself sends the whole task list), and only that task changes: its time window, power, charging source and SoC target stay as they are. Switches appear on their own as the unit reports its tasks, without a restart, and are enabled by default. Enhanced Mode only, on the STREAM AC 5000 (`ES22`) and the STREAM 5000 (`ES21`).
+
+- **N is the unit's own task number, not the task's position in the app list.** After tasks have been deleted the two can differ. The `slot` field in the `tasks` attribute of the Scheduled Tasks sensor shows the number each switch uses.
+- **A deleted task and a new one can share a switch.** If a task is deleted and a task of the same kind is created again and the unit gives it the same number, that switch controls the new task, so an automation aimed at it then acts on the new task. A click always acts on the task the switch is showing at that moment.
+- **Weekly and monthly tasks are refused for now.** The switch of a task that repeats weekly or monthly reports an error when it is used, and nothing is sent. A daily task or a task that runs once can be switched.
+- **The state follows the unit's task list.** The switch is a read-back of what the unit reports, not of what was last sent. After a switch from Home Assistant it shows the new state at once and holds it for a few seconds. If the unit has not reported the change by then, the switch can show the old state until the unit sends a new task list or the integration reloads.
+- **A task that disappears makes its switch unavailable.** The switch is kept, not removed, so an automation that names it does not break. It is also unavailable until the unit has reported its task list.
+- **Pre-release.** The task entry is rebuilt from an app session recorded on a STREAM AC 5000. Whether the unit accepts a single-task update with it from Home Assistant is still to be confirmed on hardware, and the STREAM 5000 has no recording of it at all.
 
 ## Sensors - Battery Diagnostics
 
@@ -126,9 +150,9 @@ All seven are integrated from the matching power reading, so they only ever coun
 **Linked units in the Energy Dashboard: use one set, never both.** With a STREAM Ultra X (or another unit) linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy already contain the Ultra X. Adding them next to the Ultra X's own Battery Charge Energy and Battery Discharge Energy counts the Ultra X twice. Pick one of the two:
 
 - **The group figure alone.** Add only the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy. Leave the Ultra X's out of the battery section.
-- **Each battery by itself.** Enable the STREAM AC 5000's Unit Battery Charge Energy and Unit Battery Discharge Energy (both are disabled by default) and add them together with the Ultra X's own Battery Charge Energy and Battery Discharge Energy. Leave the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy out.
+- **Each battery by itself.** Enable the STREAM AC 5000's Unit Battery Charge Energy and Unit Battery Discharge Energy (both are disabled by default) and add them together with the Ultra X's Unit Battery Charge Energy and Unit Battery Discharge Energy (enabled by default on a Stream, Enhanced Mode only). The Ultra X's own Battery Charge Energy and Battery Discharge Energy no longer count while it is linked, because it does not compute the system figure. Leave the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy out.
 
-In one owner's data the two sets differed by about 5 percent, in either direction. The same applies to the power readings: Battery Charge Power is the group, Unit Battery Charge Power is this unit's share, so while both units charge the group value is higher than what the app shows under the STREAM AC 5000's own name. The Ultra X's own counters exist in Enhanced Mode only.
+In one owner's data the two sets differed by about 5 percent, in either direction. The same applies to the power readings: Battery Charge Power is the group, Unit Battery Charge Power is this unit's share, so while both units charge the group value is higher than what the app shows under the STREAM AC 5000's own name. The Ultra X's Unit Battery counters exist in Enhanced Mode only.
 
 There is deliberately no Solar Energy counter, see the note below.
 
@@ -165,6 +189,8 @@ There is deliberately no Solar Energy counter, see the note below.
 |:---|:---|
 | Backup Reserve | Whether a reserve is held back for a power cut. Writes the on/off flag together with the level, since the device holds both in one field |
 | Backup Socket | The app's backup socket control |
+| Scheduled Charge Task N | One switch per charge task, created as the unit reports the task, so these are not counted in the totals above. See [Scheduled Task switches](#scheduled-task-switches) |
+| Scheduled Discharge Task N | The same for each discharge task |
 
 ## Driving this battery from an optimiser
 
@@ -195,7 +221,7 @@ Home Power is unaffected and keeps arriving at the usual rate, as does everythin
 
 ### The rest
 
-- **The setpoint is a scheduled task**, because that is the only power control this device has. A power write changes the power of the task the reading shows and nothing else: its time window, its on/off switch, its charging source and its charge limit stay as set in the app, the same way the app itself edits one task. A task switched off in the app stays off, and the new power applies when it is switched back on. On a device with no task of that kind, one is created that covers the whole day (00:00 to 23:59) and is switched on, so the value asked for is the value that acts. Before release 1.27.0 every power write replaced the task with such a whole-day task, whatever window had been set in the app.
+- **The setpoint is a scheduled task**, because that is the only power control this device has. A power write changes the power of the task the reading shows and nothing else: its time window, its on/off switch, its charging source and its charge limit stay as set in the app, the same way the app itself edits one task. The task's repeat (daily, weekly, monthly or once) also goes back as the device reported it, so a power write does not turn a weekly or once task into a daily one; until the device has reported the repeat, a power write is refused as not ready. A task switched off in the app stays off, and the new power applies when it is switched back on. On a device with no task of that kind, one is created that covers the whole day (00:00 to 23:59) and is switched on, so the value asked for is the value that acts. Before release 1.27.0 every power write replaced the task with such a whole-day task, whatever window had been set in the app.
 - **Several tasks of one kind are refused, not guessed.** A charge task counts only when it charges from solar and grid; "Solar only" has no power to set. With more than one such task, or more than one discharge task, the reading is unknown and a power write is refused with a message, and nothing is sent. Creating the whole-day task is refused too when the schedule holds a task of the other kind with its own time window, because the two would overlap. Keep one task of each kind in the app, or change the power in the app.
 - **Zero means idle**, not "no setting". Writing 0 stops the battery entirely rather than falling back to self-consumption. That is the way to park it.
 - **A setpoint is only acted on in Custom mode.** In self-powered or Intelligent Mode+ the device follows its own logic. The write is still accepted, so nothing reports an error; a warning goes to the log instead.

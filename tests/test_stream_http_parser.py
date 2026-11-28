@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
-from ecoflow_energy.ecoflow.parsers.stream_http import parse_stream_quota
+from ecoflow_energy.ecoflow.parsers.stream_http import (
+    STREAM_PUSH_PEEK_KEYS,
+    parse_stream_quota,
+    peek_stream_quota_values,
+    unmapped_stream_quota_keys,
+)
 from ecoflow_energy.ecoflow.parsers.stream_proto import SOC_FALLBACK_KEY
 
 
@@ -292,6 +297,54 @@ class TestSystemSocOfZero:
         assert result[SOC_FALLBACK_KEY] == 0
 
 
+class TestBackupReserve:
+    """`backupReverseSoc` is the Backup Reserve, in whole percent (#702)."""
+
+    # The 15 keys a Stream Max (BK41) returned in Standard Mode, from the
+    # reporter's diagnostics.
+    BK41_QUOTA: dict = {
+        "backupReverseSoc": 13,
+        "cmsBattSoc": 26,
+        "cmsMaxChgSoc": 100,
+        "cmsMinDsgSoc": 8,
+        "energyStrategyOperateMode.operateIntelligentScheduleModeOpen": True,
+        "energyStrategyOperateMode.operateSelfPoweredOpen": False,
+        "feedGridMode": 2,
+        "gridConnectionPower": -72.1,
+        "powGetBpCms": 233.4,
+        "powGetPvSum": 265.4,
+        "powGetSysGrid": -32,
+        "powGetSysLoad": 0,
+        "quota_cloud_ts": "2026-11-10 12:00:00",
+        "relay2Onoff": True,
+        "relay3Onoff": False,
+    }
+
+    def test_bk41_quota_shows_the_reserve(self) -> None:
+        result = parse_stream_quota(self.BK41_QUOTA)
+
+        assert result["backup_reserve_pct"] == 13
+        assert type(result["backup_reserve_pct"]) is int
+        assert "backupReverseSoc" not in result
+
+    def test_ac_pro_quota_shows_the_reserve(self) -> None:
+        result = parse_stream_quota(TestRealAcProQuota.QUOTA)
+
+        assert result["backup_reserve_pct"] == 20
+
+    def test_ultra_x_diagnostics_show_the_reserve(self) -> None:
+        snapshots = json.loads(FEED_IN_FIXTURE.read_text())
+
+        assert parse_stream_quota(snapshots["on"])["backup_reserve_pct"] == 23
+        assert parse_stream_quota(snapshots["off"])["backup_reserve_pct"] == 23
+
+    def test_a_quota_without_the_key_leaves_the_reserve_alone(self) -> None:
+        """A push without the key is no update: not 0, not Unknown."""
+        result = parse_stream_quota({"cmsBattSoc": 26, "powGetSysGrid": 79.0})
+
+        assert "backup_reserve_pct" not in result
+
+
 FEED_IN_FIXTURE = (
     Path(__file__).parent / "fixtures" / "stream" / "bk61_feed_in_quota_509.json"
 )
@@ -413,3 +466,158 @@ class TestGridConnectionAndSockets:
 
         assert result["ac_outlet_1_enabled"] is False
         assert result["ac_outlet_2_enabled"] is True
+
+
+class TestUnmappedKeys:
+    """Names of push keys the parser drops, for the diagnostics download (#702)."""
+
+    def test_bk41_quota_names_only_the_keys_the_parser_skips(self) -> None:
+        names, withheld = unmapped_stream_quota_keys(TestBackupReserve.BK41_QUOTA)
+
+        assert names == [
+            "cmsMaxChgSoc",
+            "cmsMinDsgSoc",
+            "energyStrategyOperateMode.operateIntelligentScheduleModeOpen",
+            "energyStrategyOperateMode.operateSelfPoweredOpen",
+            "quota_cloud_ts",
+        ]
+        assert withheld == []
+
+    def test_battery_keys_in_a_push_are_named_and_read_keys_are_not(self) -> None:
+        push = {
+            "temp": 23,
+            "vol": 51200,
+            "remainCap": 4100,
+            "fullCap": 5120,
+            "soc": 80,
+            "soh": 100,
+            "cycles": 12,
+        }
+
+        names, withheld = unmapped_stream_quota_keys(push)
+
+        assert names == ["cycles", "fullCap", "remainCap", "temp", "vol"]
+        assert withheld == []
+
+    def test_serial_shaped_and_odd_names_are_withheld(self) -> None:
+        push = {
+            "HJ31TESTDUMMY01": 1,
+            "hj31xxxxxxxxxxxx": 1,
+            "bpSn.HJ31TESTDUMMY01": 1,
+            "a" * 65: 1,
+            "has space": 1,
+            "user@example": 1,
+            "powSlot2026": 1,
+            "a.b.c.d": 1,
+            "1leadingDigit": 1,
+            "temp": 23,
+            "powGetPv2": 1,
+            "plugInInfoPv4Vol": 1,
+        }
+
+        names, withheld = unmapped_stream_quota_keys(push)
+
+        # `powGetPv2` is read by the parser and named nowhere.
+        assert names == ["plugInInfoPv4Vol", "temp"]
+        assert len(withheld) == 9
+
+    def test_a_64_character_name_is_shown(self) -> None:
+        names, _ = unmapped_stream_quota_keys({"a" * 64: 1})
+
+        assert names == ["a" * 64]
+
+    def test_at_most_64_names_per_call_and_the_rest_withheld(self) -> None:
+        push = {f"key{chr(97 + i // 26)}{chr(97 + i % 26)}": i for i in range(100)}
+
+        names, withheld = unmapped_stream_quota_keys(push)
+
+        assert len(names) == 64
+        assert names[0] == "keyaa"
+        assert len(withheld) == 36
+
+    def test_not_a_dict_yields_nothing(self) -> None:
+        assert unmapped_stream_quota_keys(["temp"]) == ([], [])
+
+
+class TestPushValuePeek:
+    """Values of a fixed list of push keys, for the diagnostics download (#702).
+
+    The payloads are synthetic: key names from the reporter's posted list of
+    a BK41 push, values invented. No Standard Mode capture with values exists.
+    """
+
+    PUSH = {
+        "num": 0,
+        "soh": 100,
+        "soc": 80,
+        "vol": 51200,
+        "temp": 23,
+        "remainCap": 4100,
+        "fullCap": 5120,
+        "cycleSoh": 99.5,
+        "gridConnectionSta": "PANEL_GRID_IN",
+        "bmsSn": "HJ31TESTDUMMY01",
+        "minEnvTemp": 12,
+        "cellVol": [3301, 3302, 3303, 3304, 3305],
+    }
+
+    def test_only_allow_listed_keys_are_valued(self) -> None:
+        values, with_soh, num = peek_stream_quota_values(self.PUSH)
+
+        assert set(values) == {
+            "num",
+            "vol",
+            "temp",
+            "remainCap",
+            "fullCap",
+            "cycleSoh",
+            "gridConnectionSta",
+            "cellVol",
+        }
+        assert "bmsSn" not in STREAM_PUSH_PEEK_KEYS
+        assert values["vol"] == 51200
+        assert with_soh is True
+        assert num == 0
+
+    def test_scalars_pass_lists_shrink_and_the_rest_is_dropped(self) -> None:
+        values, with_soh, num = peek_stream_quota_values(
+            {
+                "temp": True,
+                "amp": {"nested": 1},
+                "gridConnectionSta": "x" * 33,
+                "f32ShowSoc": "x" * 32,
+                "cellVol": [3301, "a", 3303, 3304, 3305],
+                "cellTemp": [],
+                "num": "1",
+            }
+        )
+
+        assert values == {
+            "temp": True,
+            "f32ShowSoc": "x" * 32,
+            "cellVol": {"len": 5, "head": [3301, 3303, 3304]},
+            "cellTemp": {"len": 0, "head": []},
+            "num": "1",
+        }
+        assert with_soh is False
+        assert num is None
+
+    def test_not_a_dict_yields_nothing(self) -> None:
+        assert peek_stream_quota_values(["vol"]) == ({}, False, None)
+
+    def test_nan_and_infinity_never_reach_the_download(self) -> None:
+        """Strict JSON readers refuse bare NaN, so the peek drops it (#702)."""
+        values, _, _ = peek_stream_quota_values(
+            {
+                "temp": float("nan"),
+                "vol": float("inf"),
+                "amp": float("-inf"),
+                "cycleSoh": 99.5,
+                "cellVol": [float("nan"), 3301, float("inf"), 3303],
+            }
+        )
+
+        assert values == {
+            "cycleSoh": 99.5,
+            "cellVol": {"len": 4, "head": [3301, 3303]},
+        }

@@ -108,8 +108,10 @@ def _build_envelope(
       5  d_dest = 1      15  product_id
       8  cmd_func = 254
 
-    The device answers on the same topic with src and dest swapped and the
-    same payload, which the integration logs but does not parse.
+    The device answers on the same topic with src and dest swapped. For a
+    task write the payload is the unit's own rewrite of the task, not a copy
+    of the sent bytes (recording of 2026-11-13). The integration logs the
+    answer but does not parse it.
     """
     if not device_sn:
         raise ValueError("device_sn is required for /app/ routing")
@@ -304,6 +306,9 @@ def build_task_payload(
     charge_soc_target: int = 100,
     seq: int = 0,
     task_slot: int | None = None,
+    time_mode: int = 1,
+    time_param: int = 0,
+    charge_source: int = 1,
 ) -> bytes:
     """Build a scheduled-task SET frame (config field 39).
 
@@ -318,14 +323,26 @@ def build_task_payload(
                 numbered 1 and added a discharge task numbered 1 in one frame.
                 `task_slot` overrides it so a removal or an update can name the
                 number the device reported rather than one derived from `kind`.
-        39.1.3  enabled, 39.1.4 its inverse, 39.1.5 always 1
+        39.1.3  enabled
+        39.1.4  always 0. The device reports 1 on its readback while the task's
+                window holds the current time; the app never writes it, and
+                sends the 0 explicitly in every recorded write.
+        39.1.5  repeat: 1 daily, 2 weekly, 3 monthly, 4 once
+        39.1.6  the repeat's parameter (the date of a once task, packed as
+                year << 9 | month << 5 | day). Sent only when it is not 0: the
+                app writes none on a daily task. An update echoes both from the
+                readback, so a power change keeps the owner's repeat; a new
+                task (`TASK_ADD`) is daily.
         39.1.7  window: a packed varint, start in the low 16 bits and end in
                 the high 16, both minutes since midnight
         39.1.8  charge settings {1: source, 2: 0, 3: per device}, where the
                 per device block is {1: serial, 2: target SoC %, 3: watts}.
                 Source 1 charges from solar and grid at that power, 0 is the
                 app's "Solar only", which has no power (#653). `.2` is 0 or
-                absent in every recorded frame.
+                absent in every recorded frame. `charge_source` sets `.1`;
+                with 0 the watts go out as an explicit 0 whatever `power_w`
+                holds, the zero fill the app writes for a Solar only task
+                (#681).
         39.1.9  discharge power, system wide: {1: watts}
 
     Written on config field 39, read back on `254/39 f40`. The grammar under
@@ -395,25 +412,33 @@ def build_task_payload(
         raise ValueError(f"power_w must be 0..{MAX_TASK_POWER_W}, got {power_w}")
     if not 0 <= charge_soc_target <= 100:
         raise ValueError(f"charge_soc_target must be 0..100, got {charge_soc_target}")
+    if not 0 < time_mode <= 0xFF:
+        raise ValueError(f"time_mode must be 1..255, got {time_mode}")
+    if time_param < 0:
+        raise ValueError(f"time_param must not be negative, got {time_param}")
+    if charge_source not in (0, 1):
+        raise ValueError(f"charge_source must be 0 or 1, got {charge_source}")
 
     task = bytearray()
     task.extend(encode_field_varint(1, operation))
     task.extend(encode_field_varint(2, task_type if task_slot is None else task_slot))
     task.extend(encode_field_varint(3, 1 if enabled else 0))
-    task.extend(encode_field_varint(4, 0 if enabled else 1))
-    task.extend(encode_field_varint(5, 1))
+    task.extend(encode_field_varint(4, 0))
+    task.extend(encode_field_varint(5, time_mode))
+    if time_param:
+        task.extend(encode_field_varint(6, time_param))
     task.extend(encode_field_bytes(7, encode_varint((end_min << 16) | start_min)))
 
     if kind == "charge":
         per_device = (
             encode_field_bytes(1, device_sn.encode("ascii"))
             + encode_field_varint(2, charge_soc_target)
-            + encode_field_varint(3, power_w)
+            + encode_field_varint(3, power_w if charge_source else 0)
         )
         task.extend(
             encode_field_bytes(
                 8,
-                encode_field_varint(1, 1)
+                encode_field_varint(1, charge_source)
                 + encode_field_varint(2, 0)
                 + encode_field_bytes(3, per_device),
             )

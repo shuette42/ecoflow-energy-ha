@@ -796,6 +796,12 @@ HEATING_ROD_POWER_SOURCE_TO_SENSOR: dict[str, str] = {
     "hr_power_from_grid": "heating_rod_power_from_grid_w",
 }
 
+# The coordinator's note that a 212/33 carried neither the total nor a share
+# (#700). Not a reading: `_resolve_bare_share_report` pops it before the store,
+# an entity or diagnostics see it, and decides from accumulated state whether
+# it becomes 0 W shares.
+HEATING_ROD_BARE_SHARE_REPORT_KEY = "hr_share_report_bare"
+
 
 def remap_heating_rod_power_source_keys(raw: dict[str, Any]) -> dict[str, Any]:
     """Remap a PowerGlow power report (cmd_func 212, cmd_id 33).
@@ -806,10 +812,13 @@ def remap_heating_rod_power_source_keys(raw: dict[str, Any]) -> dict[str, Any]:
     112 W from PV and 41 W from the battery against a total of 153 W and no
     grid field.
 
-    A report without the total publishes nothing. Five of the seven reporter
-    frames are the bare serial, which means the rod sent no reading, and
-    answering that with 0 W would drop the sensors to zero in the middle of a
-    run.
+    A report without the total publishes nothing here. The rod sends this
+    report on a ~5 s timer whether it heats or not, and at idle every frame is
+    the bare serial: all sources at 0 W, the zero-omitting encoder leaving
+    every field out. Whether that becomes 0 W shares depends on accumulated
+    state, so the coordinator applies it, and only while Heating Rod Power is
+    known at 0 W; a bare frame during a run then leaves the shares as they
+    were.
 
     The total itself is not published: the drawn power already comes from
     cmd_id 8 as `heating_rod_power_w`, one reading from one source. The shares
@@ -851,6 +860,30 @@ _EV_CHARGE_STATUS_MAP: dict[str, str] = {
 _EV_NO_VEHICLE = "-1"
 
 
+# The wallbox settings the same report carries (#731), each the read-back of
+# one write the app makes (`build_wallbox_param_set_payload`). Integers and
+# booleans, never floats: a switch compares them as they are.
+_EV_SETTING_KEYS: dict[str, str] = {
+    "ev_plug_and_play": "ev_plug_and_play",
+    "work_mode": "ev_charge_mode_raw",
+    "use_grid_first": "ev_battery_discharge_block",
+    "switch_bits": "ev_continuous_charging",
+}
+
+
+def _ev_setting_value(proto_key: str, value: int) -> bool | int:
+    """Type one wallbox setting: the mode stays a number, the rest on/off.
+
+    Continuous charging is bit 0 of the switch bits; no other bit was ever
+    seen set on this wallbox, and none of them is this switch.
+    """
+    if proto_key == "work_mode":
+        return value
+    if proto_key == "switch_bits":
+        return bool(value & 1)
+    return value != 0
+
+
 def remap_ev_charging_keys(raw: dict[str, Any]) -> dict[str, Any]:
     """Remap a PowerPulse charging report (cmd_func 209, cmd_id 8).
 
@@ -862,13 +895,24 @@ def remap_ev_charging_keys(raw: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
 
     for proto_key, value in raw.items():
+        if proto_key == "ev_sn":
+            if isinstance(value, str) and value:
+                result["ev_charger_sn"] = value
+            continue
+        setting_key = _EV_SETTING_KEYS.get(proto_key)
+        if setting_key is not None:
+            if type(value) is int:
+                result[setting_key] = _ev_setting_value(proto_key, value)
+            continue
         sensor_key = EV_CHARGING_TO_SENSOR.get(proto_key)
         if sensor_key is None:
             continue
         if sensor_key == "ev_charge_status":
             mapped = _EV_CHARGE_STATUS_MAP.get(str(value))
             # An unknown state would crash the enum sensor with "not in list
-            # of options", so it is dropped rather than passed through.
+            # of options", so it is dropped rather than passed through. The
+            # last known status therefore stays in place for every later
+            # reader of it.
             if mapped is not None:
                 result[sensor_key] = mapped
             continue
@@ -977,6 +1021,9 @@ def _format_window(time_table: int | None) -> str | None:
     1230: a window from 20:00 to 20:30. The start half is anchored - the task
     began running between two reads bracketing 20:00 local - while the end
     half rests on the split rather than on a window that was watched closing.
+    The end may also be 1440, rendered `24:00` for a window that runs to
+    midnight: the schedule on #714 reads 22:30 to 24:00 in the app and carries
+    1350 | 1440 << 16. That is the only place 1440 is allowed.
     """
     if time_table is None:
         return None
@@ -989,14 +1036,71 @@ def _format_window(time_table: int | None) -> str | None:
         # `00:00-00:00` on the entity. Zero and unset are kept apart
         # everywhere else on this message, and they are kept apart here.
         return None
-    if start >= _MINUTES_PER_DAY or end >= _MINUTES_PER_DAY:
-        # Minutes since midnight run 0 to 1439, so 1440 is one past the end of
-        # the day rather than the end of it. It could be meant as "until
-        # midnight", but no capture shows it, and rendering the unseen value
-        # as `24:00` would be a guess dressed as a reading. The whole window
-        # is refused, as it is for any other half that cannot be read.
+    if start >= _MINUTES_PER_DAY or end > _MINUTES_PER_DAY:
+        # A start runs 0 to 1439, an end 0 to 1440. The 1440 is seen only as an
+        # end ("until midnight", the #714 capture, shown as 22:30-24:00 in the
+        # app); no capture shows it as a start, and anything beyond it is not a
+        # minute of the day. The whole window is refused, as it is for any
+        # other half that cannot be read.
         return None
     return f"{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}"
+
+
+# The wallbox charging schedule (209/2) is published as one list, not one key
+# per task: the device sends the whole list in one message, and a list that is
+# replaced as a whole retracts a deleted task without index tracking.
+EV_TASK_LIST_KEY = "ev_scheduled_tasks"
+
+# Low nibble of `time_mode`. Only the two values seen against the app are
+# named; anything else is published as None rather than guessed.
+_EV_TASK_REPEAT = {1: "daily", 2: "weekly"}
+
+# `time_param` of a weekly task: bit 0 is Monday, bit 6 Sunday. One sample
+# (#731): 9 with Monday and Thursday selected in the app.
+_WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _ev_task_entry(task: dict[str, Any]) -> dict[str, Any]:
+    """One wallbox schedule task as the list sensor shows it."""
+    time_mode = task.get("time_mode")
+    repeat = (
+        _EV_TASK_REPEAT.get(time_mode & 0x0F) if isinstance(time_mode, int) else None
+    )
+    weekdays: list[str] = []
+    time_param = task.get("time_param")
+    if repeat == "weekly" and isinstance(time_param, int):
+        weekdays = [
+            name for bit, name in enumerate(_WEEKDAYS) if time_param & (1 << bit)
+        ]
+    current = task.get("param")
+    return {
+        "task": task.get("task_index"),
+        # A proto bool that is false is not serialised, so absent means off.
+        "enabled": bool(task.get("is_enable", False)),
+        "current_a": current if isinstance(current, int) else None,
+        "window": _format_window(_decode_time_table(task.get("time_table"))),
+        "repeat": repeat,
+        "weekdays": weekdays,
+    }
+
+
+def remap_ev_timer_task_keys(raw: dict[str, Any]) -> dict[str, Any]:
+    """Remap a PowerPulse charging schedule report (cmd_func 209, cmd_id 2).
+
+    Returns `{EV_TASK_LIST_KEY: [entry, ...]}` in the order the device sends
+    the tasks. A report naming the wallbox but carrying no task is an empty
+    schedule and yields `[]`; a report with neither yields nothing.
+    """
+    tasks = raw.get("ev_time_task_cfg")
+    if not isinstance(tasks, list):
+        if raw.get("ev_sn") is None:
+            return {}
+        tasks = []
+    return {
+        EV_TASK_LIST_KEY: [
+            _ev_task_entry(task) for task in tasks if isinstance(task, dict)
+        ]
+    }
 
 
 def remap_timer_task_keys(

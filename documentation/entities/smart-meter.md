@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Smart Meter (`BK21`) and Smart Meter Dual CT (`ES81`).
 
-**Totals:** 18 sensors, 3 binary sensors
+**Totals:** 18 sensors, 3 binary sensors (17 sensors on `ES81`)
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Smart Meter > Entities**.
 
@@ -10,9 +10,9 @@ The meter is read-only. It reports through the account connection only, so it ne
 
 ## Smart Meter Dual CT (ES81)
 
-The Dual CT uses the same 18 sensors and 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. No entities from this set are excluded for ES81; Power Factor follows the unknown-value handling described below. This support covers grid measurements; the second CT channel and Wi-Fi signal diagnostics are not exposed.
+The Dual CT uses 17 of the 18 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. This support covers grid measurements; the second CT channel and Wi-Fi signal diagnostics are not exposed.
 
-The native import and export counters count the directions of individual phases before whole-house netting and can differ from a billing meter that nets phases first. Choose one source for overlapping grid readings when a linked STREAM also exposes the meter's measurements.
+The import and export counter values can differ from the app. Choose one source for overlapping grid readings when a linked STREAM also exposes the meter's measurements.
 
 The phases are keyed L1, L2 and L3 on the wire and lettered A, B and C in the EcoFlow app. The entity names follow the app.
 

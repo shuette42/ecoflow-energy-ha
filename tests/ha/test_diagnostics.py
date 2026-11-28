@@ -22,9 +22,12 @@ from custom_components.ecoflow_energy.const import (
     DOMAIN,
     MODE_STANDARD,
     RAW_FRAME_BUNDLE_MAX_BYTES,
+    RAW_FRAME_LOG_KEYS_MAX,
     RAW_FRAME_LOG_PER_KEY_MAX,
     RAW_FRAME_MAX_BYTES,
     RAW_FRAME_PER_KEY_MAX,
+    RAW_FRAME_WINDOW_KEYS_MAX,
+    RAW_FRAME_WINDOW_WRITE_RESERVE,
     UNKNOWN_FIELD_CMDS_MAX,
     UNKNOWN_FIELD_NUMBERS_MAX,
 )
@@ -39,12 +42,16 @@ from custom_components.ecoflow_energy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.ecoflow_energy.ecoflow.const import device_log_tag
-from custom_components.ecoflow_energy.ecoflow.frame_capture import build_frame_entry
+from custom_components.ecoflow_energy.ecoflow.frame_capture import (
+    WRITE_CLASS_RESERVE,
+    build_frame_entry,
+)
 
 from .conftest import (
     MOCK_DELTA3_DEVICE,
     MOCK_DELTA_DEVICE,
     MOCK_POWEROCEAN_DEVICE,
+    MOCK_STREAM_DEVICE,
 )
 
 # ===========================================================================
@@ -461,6 +468,141 @@ class TestFirmwareDiagnostics:
         key = next(iter(firmware))
         assert "HJ31TESTSERIAL02" not in key
         assert firmware[key]["decoded"] == "v1.3.6.90"
+
+
+class TestStreamPushUnmappedKeysDiagnostics:
+    """Names of Stream push keys the parser drops (#702)."""
+
+    async def test_stream_lists_the_names(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_unmapped_keys(
+            ["vol", "temp"], ["HJ31TESTDUMMY01"]
+        )
+
+        result = _device_diagnostics(coordinator)
+
+        assert result["stream_push_unmapped_keys"] == {
+            "count": 2,
+            "names": ["temp", "vol"],
+            "withheld": 1,
+            "full": False,
+            "values": {"by_num": {}, "num_overflow": 0},
+        }
+
+    async def test_only_withheld_keys_still_show_the_section(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_unmapped_keys([], ["HJ31TESTDUMMY01"])
+
+        result = _device_diagnostics(coordinator)
+
+        assert result["stream_push_unmapped_keys"] == {
+            "count": 0,
+            "names": [],
+            "withheld": 1,
+            "full": False,
+            "values": {"by_num": {}, "num_overflow": 0},
+        }
+
+    async def test_a_full_names_list_still_shows_the_values(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """`full` marks the names cap, `values` carries the peek (#702)."""
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_unmapped_keys(
+            [f"key{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(128)], []
+        )
+        coordinator._note_stream_push_peek({"temp": 24, "num": 0}, True, 0)
+
+        block = _device_diagnostics(coordinator)["stream_push_unmapped_keys"]
+
+        assert block["count"] == 128
+        assert block["full"] is True
+        assert block["values"]["by_num"]["0"]["keys"]["temp"] == {
+            "count": 1,
+            "last": 24,
+            "min": 24,
+            "max": 24,
+        }
+        assert block["values"]["by_num"]["0"]["with_soh"] == 1
+
+    async def test_values_alone_show_the_section(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_peek({"temp": 24}, False, None)
+
+        block = _device_diagnostics(coordinator)["stream_push_unmapped_keys"]
+
+        assert block["full"] is False
+        assert block["values"]["by_num"]["none"]["pushes"] == 1
+
+    async def test_enhanced_stream_has_no_section(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_unmapped_keys(["temp"], [])
+
+        result = _device_diagnostics(coordinator)
+
+        assert "stream_push_unmapped_keys" not in result
+
+    async def test_stream_without_names_has_no_section(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+
+        result = _device_diagnostics(coordinator)
+
+        assert "stream_push_unmapped_keys" not in result
+
+    async def test_other_device_has_no_section(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_DELTA3_DEVICE
+        )
+        coordinator._note_stream_push_unmapped_keys(["temp"], [])
+
+        result = _device_diagnostics(coordinator)
+
+        assert "stream_push_unmapped_keys" not in result
 
 
 class TestDeltaThreeRawQuotaDiagnostics:
@@ -1691,6 +1833,49 @@ class TestRawFrameDiagnostics:
 
         assert section["sampling"]["per_key_max"] == expected
 
+    @pytest.mark.parametrize(
+        ("capture", "keys_max", "write_reserve"),
+        [
+            (False, RAW_FRAME_LOG_KEYS_MAX, WRITE_CLASS_RESERVE),
+            (True, RAW_FRAME_WINDOW_KEYS_MAX, RAW_FRAME_WINDOW_WRITE_RESERVE),
+        ],
+        ids=["always_on_budget", "window_budget"],
+    )
+    async def test_the_window_widens_types_and_write_slots(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        capture: bool,
+        keys_max: int,
+        write_reserve: int,
+    ) -> None:
+        """Open, the recording keeps more types and writes (#731).
+
+        Closed, the always-on buffer keeps exactly the budget it had: it runs
+        on every Enhanced Mode device for as long as the entry is loaded.
+        """
+        now = 1_800_000_000.0
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                **enhanced_config_entry.data,
+                CONF_RAW_CAPTURE: capture,
+                CONF_RAW_CAPTURE_UNTIL: now + 3600,
+            },
+            unique_id="budget@example.com",
+        )
+        entry.add_to_hass(hass)
+
+        with patch(
+            "custom_components.ecoflow_energy.const.time.time", return_value=now
+        ):
+            coordinator = EcoFlowDeviceCoordinator(hass, entry, MOCK_POWEROCEAN_DEVICE)
+
+        sampling = coordinator._raw_frames.stats()
+        assert sampling["keys_max"] == keys_max
+        assert sampling["write_slots_reserved"] == write_reserve
+
 
 class TestUnroutedDeviceCapture:
     """A skipped device's captured frames are the evidence for adding support."""
@@ -2266,6 +2451,36 @@ class TestUnknownProtoFieldDiagnostics:
         assert coordinator._frame_unknown_fields == {}
         coordinator._capture_raw_frame(topic, payload, None)
         assert bucket.keys_seen["unknown:254/21:13"][1] == 1
+
+    async def test_the_bare_share_note_is_not_counted_as_a_parsed_reading(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """The parser's note for `_apply_data` is no reading the frame carried (#700).
+
+        The same frame is captured twice: once with a real reading in
+        `parsed`, once with that reading plus the note. Both must record the
+        same `parsed_keys`, so a note cannot make a frame look like it decoded
+        something it did not. The first capture is the control: a count of 1
+        shows the field is read at all.
+        """
+        from custom_components.ecoflow_energy.ecoflow.parsers.powerocean_proto import (
+            HEATING_ROD_BARE_SHARE_REPORT_KEY,
+        )
+
+        coordinator = self._recording_coordinator(hass, standard_config_entry)
+        topic = f"/app/device/property/{MOCK_DELTA3_DEVICE['sn']}"
+        payload = self._frame(254, 21, b"\x08\x01")
+
+        coordinator._capture_raw_frame(topic, payload, {"soc_pct": 50.0})
+        coordinator._capture_raw_frame(
+            topic, payload, {"soc_pct": 50.0, HEATING_ROD_BARE_SHARE_REPORT_KEY: True}
+        )
+
+        counts = [frame["parsed_keys"] for frame in coordinator._raw_frames.frames()]
+        assert counts
+        assert set(counts) == {1}
 
     async def test_a_parse_that_raises_does_not_leak_into_the_next_frame(
         self,

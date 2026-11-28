@@ -22,12 +22,13 @@ from ..const import (
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEAN_SOC_DEBOUNCE_S,
     POWEROCEAN_SOC_STATE_KEYS,
+    POWERPULSE1_SN_PREFIX,
+    POWERPULSE1_SWITCH_KEYS,
     POWERPULSE2_CHARGE_ACTION_PRECONDITION,
     POWERPULSE2_CHARGE_ACTION_WINDOW_S,
     POWERPULSE2_CHARGE_CURRENT_WINDOW_S,
     POWERPULSE2_CHARGE_MODE_OPTIONS,
     POWERPULSE2_CHARGE_MODE_WIRE,
-    POWERPULSE2_MAX_CURRENT_RANGE_A,
     POWERPULSE2_MAX_CURRENT_WINDOW_S,
     POWERPULSE2_PHASE_SETTING_OPTIONS,
     POWERPULSE2_PHASE_SETTING_WIRE,
@@ -37,6 +38,7 @@ from ..const import (
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     POWERPULSE2_SETTINGS_WINDOW_S,
     ocean2_controls,
+    powerpulse_control_allowed,
 )
 from ..ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
@@ -51,6 +53,7 @@ from ..ecoflow.const import (
     schedule_power_max_w,
     schedule_power_min_w,
 )
+from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
 from ..entity import as_known_int
 
@@ -60,6 +63,14 @@ _LOGGER = logging.getLogger(__name__)
 # The accessory platforms read a present key as a reading the device has sent,
 # so a rollback has to be able to put absence back.
 _UNSET = object()
+
+# How long a STREAM AC 5000 task on/off write holds its value against a report
+# that disagrees (#681), the same 5 s as the PowerOcean arming hold. It covers
+# only the stale report that follows a write: +0.13 s in the #681 recording
+# (twice) and +2.2 s on #234. A report that agrees ends the hold at once, and
+# the first report after the window ends it either way and wins, so a toggle
+# made in the app or a write the unit rejected shows from that report on.
+STREAM_AC5000_TASK_ENABLED_HOLD_S = 5.0
 
 # Ocean 2 read-back (Backup Reserve, PLAN-151; Storm Guard, PLAN-192). The read
 # before a reserve write waits at most 5 s for a get-all answer; the follow-up
@@ -156,6 +167,13 @@ class _SettingsReportNotFresh(HomeAssistantError):
     for that report and raises this same error, with its own translation
     key, only when none arrives.
     """
+
+
+def _report_confirmed(future: asyncio.Future[Any]) -> bool:
+    """A device report already settled the write: it outranks whatever the
+    publish returned (not connected, a failed send, a late acknowledgement
+    timeout). A future cancelled at shutdown is not a confirmation."""
+    return future.done() and not future.cancelled()
 
 
 def _describe_amps(value: Any) -> str:
@@ -1666,6 +1684,157 @@ class SetCommandsMixin(_Base):
             )
             return True
 
+    async def async_set_stream_ac5000_task_enabled(
+        self, slot: int, kind: str, enabled: bool
+    ) -> bool:
+        """Switch one scheduled task on or off by its number and kind (#681).
+
+        One update entry, built from the task as the device last listed it:
+        number, window, repeat and charging source come from the list and its
+        echo (`scheduled_task_echo`), only `.3` changes. That is the app's own
+        entry for this toggle. For the kind's settable task the power and the
+        charge limit come from the `scheduled_{kind}_*` values instead, which
+        also carry a power write the list has not shown yet.
+
+        For the settable task `scheduled_{kind}_enabled` is seeded before the
+        send and held against a disagreeing report for
+        `STREAM_AC5000_TASK_ENABLED_HOLD_S` (the arming-flag hold, bound to
+        this task number): the first report after the write is stale and can
+        arrive before the send returns, and a power write that read it would
+        send the old state back. Another task has no such value to hold. A
+        failed send puts the previous value back and puts back the hold an
+        earlier toggle left (or drops this one when there was none), but only
+        while the settable task is still this one and its value is still the
+        one sent, whether or not the hold has expired: a report during the
+        send that named another task, changed or retracted the value is newer
+        and stays. A newer report with the very value sent cannot be told
+        from the seed, so the rollback then shows the old value until the
+        next report.
+
+        A write refused at unload is refused again once the lock is taken,
+        since a toggle may have queued behind another write while unload
+        began; a send that returns after unload began is rolled back and
+        reported as not done.
+
+        Raises:
+            DeviceValueNotReported: no decoded task list, or no task with this
+                number and kind in it.
+            ValueError: the number is listed twice, the repeat is not daily
+                or once, or a charge task has an unknown charging source.
+        """
+        from ..ecoflow.stream_ac5000_commands import TASK_UPDATE, build_task_payload
+
+        if self._shutdown:
+            return False
+        async with self._device_config_lock:
+            if self._shutdown:
+                return False
+            data = self.data or {}
+            tasks = data.get("scheduled_tasks")
+            echoes = data.get("scheduled_task_echo")
+            if not isinstance(tasks, list) or not isinstance(echoes, dict):
+                raise DeviceValueNotReported("scheduled_tasks")
+            listed = [
+                task
+                for task in tasks
+                if isinstance(task, dict) and task.get("slot") == slot
+            ]
+            entry = next((task for task in listed if task.get("kind") == kind), None)
+            if entry is None:
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            if len(listed) > 1:
+                raise ValueError(f"scheduled task {slot} is listed more than once")
+            echo = echoes.get(slot)
+            if not isinstance(echo, dict):
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            time_mode = echo.get("time_mode")
+            if type(time_mode) is not int or time_mode not in (1, 4):
+                # Only daily and once are decoded; the app reads a missing
+                # repeat as weekly, so a guess would change the task.
+                raise ValueError("repeat not supported")
+            # A discharge task has no charging source; the builder ignores it.
+            charge_source = echo.get("charge_source") if kind == "charge" else 1
+            if (
+                not isinstance(charge_source, int)
+                or isinstance(charge_source, bool)
+                or charge_source not in (0, 1)
+            ):
+                raise ValueError(f"charging source {charge_source} not supported")
+            start = as_known_int(echo.get("start_min"))
+            end = as_known_int(echo.get("end_min"))
+            if start is None or end is None:
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            time_param = as_known_int(echo.get("time_param"))
+
+            settable = slot == as_known_int(data.get(f"scheduled_{kind}_task_slot"))
+            power_w = soc_target = None
+            if settable:
+                power_w = as_known_int(data.get(f"scheduled_{kind}_power_w"))
+                soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
+            if power_w is None:
+                power_w = as_known_int(entry.get("power_w"))
+            if soc_target is None:
+                soc_target = as_known_int(entry.get("soc_target"))
+
+            payload = build_task_payload(
+                kind,
+                start,
+                end,
+                0 if power_w is None else power_w,
+                self.device_sn,
+                operation=TASK_UPDATE,
+                enabled=enabled,
+                charge_soc_target=100 if soc_target is None else soc_target,
+                task_slot=slot,
+                time_mode=time_mode,
+                time_param=0 if time_param is None else time_param,
+                charge_source=charge_source,
+            )
+            state_key = f"scheduled_{kind}_enabled"
+            previous = self._device_data.get(state_key, _UNSET)
+            # An earlier toggle's hold, put back if this write is rolled back.
+            previous_hold = self._schedule_armed_latch.get(state_key)
+            previous_identity = self._schedule_armed_identity.get(state_key)
+            if settable:
+                self._seed_device_values(**{state_key: enabled})
+                self.latch_schedule_armed(
+                    state_key,
+                    enabled,
+                    hold_s=STREAM_AC5000_TASK_ENABLED_HOLD_S,
+                    held_identity=(f"scheduled_{kind}_task_slot", slot),
+                )
+            sent = await self.async_send_proto_set_command(
+                payload, label=f"stream_ac5000_{kind}_task_enabled"
+            )
+            if sent and not self._shutdown:
+                return True
+            # Roll back only while this write still owns the seed: the kind's
+            # settable task is still this one and its value is still the one
+            # sent. A report during the send that named another task, changed
+            # or retracted the value is newer and stays. The hold may have
+            # expired meanwhile, so it is no part of the test. Accepted corner:
+            # a newer report with the very value seeded looks like our seed,
+            # and the rollback then shows the old value until the next report.
+            slot_key = f"scheduled_{kind}_task_slot"
+            if (
+                settable
+                and as_known_int(self._device_data.get(slot_key)) == slot
+                and self._device_data.get(state_key, _UNSET) is enabled
+            ):
+                self._restore_device_values(**{state_key: previous})
+                latch = self._schedule_armed_latch.get(state_key)
+                if (
+                    latch is not None
+                    and latch[0] is enabled
+                    and self._schedule_armed_identity.get(state_key) == (slot_key, slot)
+                ):
+                    self.clear_schedule_armed_latch(state_key)
+                    if previous_hold is not None:
+                        self._schedule_armed_latch[state_key] = previous_hold
+                        if previous_identity is not None:
+                            self._schedule_armed_identity[state_key] = previous_identity
+            return False
+
     def _seed_device_values(self, **values: Any) -> None:
         """Record values just sent, in both the store and the snapshot.
 
@@ -1711,11 +1880,21 @@ class SetCommandsMixin(_Base):
         reads it back instead of charging to 100%. The next list without a
         charge task clears it, as it clears every key of a kind it lacks.
         """
-        for suffix in ("power_w", "enabled", "start_min", "end_min", "task_slot"):
+        for suffix in (
+            "power_w",
+            "enabled",
+            "start_min",
+            "end_min",
+            "task_slot",
+            "time_mode",
+            "time_param",
+        ):
             state_key = f"scheduled_{kind}_{suffix}"
             self.set_device_value(state_key, None)
             if self.data is not None:
                 self.data[state_key] = None
+        # A switch write's hold belongs to the task just removed.
+        self.clear_schedule_armed_latch(f"scheduled_{kind}_enabled")
         # The kind's only task is gone, which is a known zero, not an unknown.
         self._seed_device_values(
             **{f"scheduled_{kind}_task_count": 0, f"scheduled_{kind}_settable_count": 0}
@@ -1792,7 +1971,10 @@ class SetCommandsMixin(_Base):
         """Build the update that changes only the watts of the kind's task.
 
         Every other field goes out as the device reported it: number, window,
-        on/off and the charge limit. The charging source is not carried
+        on/off, repeat and the charge limit. The repeat (`time_mode`, and
+        `time_param` for a task that is not daily) is required, as on the
+        PowerOcean timer: sending a guessed daily would turn a weekly, monthly
+        or once task into a daily one (#653). The charging source is not carried
         because a settable charge task is by definition one that charges from
         solar and grid, which is what the builder writes. A task switched off
         in the app stays off; the new power applies when the owner switches it
@@ -1821,6 +2003,10 @@ class SetCommandsMixin(_Base):
         ):
             # Right after an add, until the readback names the new task.
             raise DeviceValueNotReported(f"{prefix}task_slot")
+        time_mode = as_known_int(data.get(f"{prefix}time_mode"))
+        if time_mode is None:
+            raise DeviceValueNotReported(f"{prefix}time_mode")
+        time_param = as_known_int(data.get(f"{prefix}time_param"))
         self._warn_unless_custom_mode(kind, data)
         soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
         return build_task_payload(
@@ -1833,6 +2019,8 @@ class SetCommandsMixin(_Base):
             operation=TASK_UPDATE,
             charge_soc_target=100 if soc_target is None else soc_target,
             task_slot=slot,
+            time_mode=time_mode,
+            time_param=0 if time_param is None else time_param,
         )
 
     async def async_send_proto_set_command(
@@ -1980,7 +2168,8 @@ class SetCommandsMixin(_Base):
                 delivered = await sender.async_send_proto_set_command(
                     payload, f"powerpulse_{typed_action}"
                 )
-                if not delivered:
+                # A report during the publish wait settles the write.
+                if not delivered and not _report_confirmed(future):
                     self._log_event(f"powerpulse_{typed_action}_not_delivered", "")
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
@@ -2005,6 +2194,31 @@ class SetCommandsMixin(_Base):
             self._log_event(f"powerpulse_{typed_action}", str(confirmed_status))
         finally:
             self._clear_pending_write(record)
+
+    def _powerpulse_current_range_a(self) -> tuple[int, int]:
+        """Return the current range a write to this wallbox may carry (#725).
+
+        From 6 A to the ceiling of the wallbox's row in `POWERPULSE_CONTROLS`
+        (16 A on `C376`/`C374`, 32 A on `C371`). A prefix without a row has no
+        control entity; should a write reach here anyway, the range collapses
+        to the floor alone, and the builder refuses the prefix outright.
+        """
+        row = powerpulse_controls(self.device_sn)
+        if row is None:
+            return POWERPULSE_MIN_CURRENT_A, POWERPULSE_MIN_CURRENT_A
+        return POWERPULSE_MIN_CURRENT_A, row.max_current_a
+
+    def _powerpulse_solar_min_range_a(self) -> tuple[int, int]:
+        """Return the Solar Minimum Current range for this wallbox (#725).
+
+        From 6 A to the row's `solar_min_current_a` (16 A on every variant,
+        also on a `C371` whose Maximum Current reaches 32 A). A prefix without
+        a row collapses to the floor, as in `_powerpulse_current_range_a`.
+        """
+        row = powerpulse_controls(self.device_sn)
+        if row is None:
+            return POWERPULSE_MIN_CURRENT_A, POWERPULSE_MIN_CURRENT_A
+        return POWERPULSE_MIN_CURRENT_A, row.solar_min_current_a
 
     async def async_set_powerpulse_max_current(self, max_current_a: int) -> None:
         """Set this PowerPulse 2's maximum charge current (PLAN-146).
@@ -2031,7 +2245,7 @@ class SetCommandsMixin(_Base):
         from ..ecoflow.energy_stream import build_powerpulse_param_set_current_payload
         from .core import PendingDeviceWrite
 
-        low, high = POWERPULSE2_MAX_CURRENT_RANGE_A
+        low, high = self._powerpulse_current_range_a()
 
         async with self._pending_write_lock:
             if self._shutdown:
@@ -2122,7 +2336,8 @@ class SetCommandsMixin(_Base):
                 delivered = await sibling.async_send_proto_set_command(
                     payload, "powerpulse_max_current"
                 )
-                if not delivered:
+                # A report during the publish wait settles the write.
+                if not delivered and not _report_confirmed(future):
                     self._log_event("powerpulse_max_current_not_delivered", "")
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
@@ -2178,7 +2393,7 @@ class SetCommandsMixin(_Base):
         )
         from .core import PendingDeviceWrite
 
-        low, high = POWERPULSE2_MAX_CURRENT_RANGE_A
+        low, high = self._powerpulse_current_range_a()
 
         async with self._pending_write_lock:
             if self._shutdown:
@@ -2242,7 +2457,8 @@ class SetCommandsMixin(_Base):
                 delivered = await self.async_send_proto_set_command(
                     payload, "powerpulse_charge_current"
                 )
-                if not delivered:
+                # A report during the publish wait settles the write.
+                if not delivered and not _report_confirmed(future):
                     self._log_event("powerpulse_charge_current_not_delivered", "")
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
@@ -2405,7 +2621,8 @@ class SetCommandsMixin(_Base):
                 delivered = await sibling.async_send_proto_set_command(
                     payload, "powerpulse_charge_mode"
                 )
-                if not delivered:
+                # A report during the publish wait settles the write.
+                if not delivered and not _report_confirmed(future):
                     self._log_event("powerpulse_charge_mode_not_delivered", "")
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
@@ -2676,7 +2893,8 @@ class SetCommandsMixin(_Base):
                                 delivered = await sibling.async_send_proto_set_command(
                                     payload, f"powerpulse_{action}"
                                 )
-                                if not delivered:
+                                # A report during the publish wait settles the write.
+                                if not delivered and not _report_confirmed(future):
                                     self._log_event(
                                         f"powerpulse_{action}_not_delivered", ""
                                     )
@@ -2741,11 +2959,12 @@ class SetCommandsMixin(_Base):
 
         Writes field 4 of `EDevPileParamSet` alone, no mode and no switch
         bits: the 2026-10-04 field-4-only runs show the wallbox taking exactly
-        that. Same range as the maximum current. Confirmed on
+        that. From 6 A to the row's Solar Minimum ceiling (16 A, as the app
+        limits it, #725). Confirmed on
         `ev_solar_min_current_a` reaching the requested value on the frame
         being applied. Routing, lock and wait: `_async_write_powerpulse_settings`.
         """
-        low, high = POWERPULSE2_MAX_CURRENT_RANGE_A
+        low, high = self._powerpulse_solar_min_range_a()
         if type(current_a) is not int or not (low <= current_a <= high):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -2771,7 +2990,7 @@ class SetCommandsMixin(_Base):
         published. The Solar minimum current has no such check, the wallbox
         keeps it above the maximum (issue #480, 2026-10-05).
         """
-        low, high = POWERPULSE2_MAX_CURRENT_RANGE_A
+        low, high = self._powerpulse_current_range_a()
         if type(current_a) is not int or not (low <= current_a <= high):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -2811,6 +3030,19 @@ class SetCommandsMixin(_Base):
             describe_reported=_describe_amps,
         )
 
+    def _refuse_withheld_powerpulse_control(self, key: str) -> None:
+        """Refuse a settings or display write this variant's row withholds.
+
+        A `C371` gets no settings, phase or display entity (#725,
+        `powerpulse_control_allowed`); this keeps the write itself closed too,
+        before anything is built or published.
+        """
+        if not powerpulse_control_allowed(self.device_sn, key):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="powerpulse_setting_not_supported",
+            )
+
     async def async_set_powerpulse_phase_setting(self, option: str) -> None:
         """Set the phase the wallbox charges on (PLAN-172, issue #482).
 
@@ -2819,6 +3051,7 @@ class SetCommandsMixin(_Base):
         wire like any other (the builder tracks presence). Confirmed on
         `ev_phase_setting` reaching the wire value.
         """
+        self._refuse_withheld_powerpulse_control("ev_phase_setting")
         if option not in POWERPULSE2_PHASE_SETTING_OPTIONS:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -2868,6 +3101,7 @@ class SetCommandsMixin(_Base):
         other bits in the byte are not this write's business. The refusal and
         confirmation texts are keyed `powerpulse_continuous_*` for all three.
         """
+        self._refuse_withheld_powerpulse_control(key)
         action = key.removeprefix("ev_")
 
         def plan() -> _SettingsWrite:
@@ -2934,6 +3168,7 @@ class SetCommandsMixin(_Base):
         reuse the `powerpulse_continuous_*` keys, as the three settings
         switches do.
         """
+        self._refuse_withheld_powerpulse_control(key)
         if key not in POWERPULSE2_DISPLAY_KEYS:
             raise ValueError(f"{key!r} is not a PowerPulse 2 display value")
         index = POWERPULSE2_DISPLAY_KEYS.index(key)
@@ -3006,6 +3241,19 @@ class SetCommandsMixin(_Base):
             describe_reported=lambda reported: _describe_display(key, reported),
         )
 
+    @staticmethod
+    def _require_powerpulse1_serial(serial: str) -> None:
+        """Raise unless the reported wallbox is a PowerPulse 1 (#731).
+
+        A control stays once created, and `ev_charger_sn` also has the
+        PowerPulse 2 as a writer: the stored serial decides every write.
+        """
+        if not serial.startswith(POWERPULSE1_SN_PREFIX):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="wallbox_not_reported",
+            )
+
     def _require_wallbox_action_state(self, action: Literal["start", "stop"]) -> None:
         """Raise unless the wallbox's last reported state allows `action`.
 
@@ -3030,11 +3278,18 @@ class SetCommandsMixin(_Base):
         self,
         action: str,
         state_key: str,
-        expected_value: float | str,
+        expected_value: float | str | None,
         setting: dict[str, Any],
         validate: Callable[[str], None] | None = None,
+        *,
+        kind: Literal["powerglow", "wallbox"] = "powerglow",
     ) -> None:
-        """Send one PowerGlow setting and wait for the rod to report it (PLAN-190).
+        """Send one accessory setting and wait for its report (PLAN-190, #731).
+
+        `kind` names the accessory the PowerOcean carries: `powerglow` (the
+        heating rod, `212/99` confirmed on `212/8`) or `wallbox` (a PowerPulse
+        1, `209/99` confirmed on `209/8`). It picks the builder, the serial
+        key and the prefix of every error and event; the body is shared.
 
         The shared body of every PowerGlow write: one `HeatingRodParamSet`
         carrying exactly one setting (`setting` is the keyword for
@@ -3046,6 +3301,21 @@ class SetCommandsMixin(_Base):
         tied to the rod it was addressed to (`require`): a report carrying
         another rod's serial does not confirm it.
 
+        A report that confirms the write while the publish still waits for the
+        broker's acknowledgement settles it, whatever the publish returns.
+        The confirmation window counts from the end of the publish wait, so a
+        write fails at most the publish acknowledgement timeout
+        (`PUBLISH_ACK_TIMEOUT_S`, 5 s) plus `POWERGLOW_WRITE_WINDOW_S` after it
+        was sent, the same as the PowerPulse 2 writes. A call cancelled while
+        its command is being sent clears its record at once, so a later write
+        is checked against the state reported before the cancelled one took
+        effect (the same choice as the PowerPulse 2 bodies: a record that
+        outlived a cancelled call would refuse every later write). The
+        messages of one frame are merged key by key before the resolver sees
+        them, so the serial and the value are only known to belong together
+        while a frame carries one accessory of a kind; one per kind is all
+        that is on record.
+
         Preconditions run in this order, each with its own translated error:
         shutdown, Enhanced Mode with a live MQTT connection, the rod's serial
         as reported, `validate(serial)` (the caller's range check, which needs
@@ -3053,15 +3323,39 @@ class SetCommandsMixin(_Base):
         the publish and the pending record happen under
         `self._pending_write_lock`; the confirmation wait happens outside it so
         a second write is refused promptly instead of queueing behind it.
+
+        `expected_value=None` is a status action (a wallbox Start or Stop
+        press): the resolver confirms it on `state_key` reaching one of the
+        statuses of `POWERPULSE2_CHARGE_ACTION_CONFIRMED`, the wallbox builder
+        is the charge-action one and a missing report is
+        `powerpulse_action_not_confirmed`. Only the wallbox has such an action.
         """
-        from ..ecoflow.energy_stream import build_powerglow_param_set_payload
+        from ..ecoflow.energy_stream import (
+            build_powerglow_param_set_payload,
+            build_wallbox_charge_action_payload,
+            build_wallbox_param_set_payload,
+        )
         from .core import PendingDeviceWrite
+
+        is_status_action = expected_value is None
+        if is_status_action and kind != "wallbox":
+            raise ValueError("only a wallbox write can be a status action")
+        builder: Callable[..., bytes]
+        if kind == "wallbox":
+            builder = (
+                build_wallbox_charge_action_payload
+                if is_status_action
+                else build_wallbox_param_set_payload
+            )
+            serial_key = "ev_charger_sn"
+        else:
+            builder, serial_key = build_powerglow_param_set_payload, "heating_rod_sn"
 
         async with self._pending_write_lock:
             if self._shutdown:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="powerglow_not_delivered",
+                    translation_key=f"{kind}_not_delivered",
                 )
             mqtt_client = self._mqtt_client
             if (
@@ -3071,32 +3365,32 @@ class SetCommandsMixin(_Base):
             ):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="powerglow_offline",
+                    translation_key=f"{kind}_offline",
                 )
-            rod_sn = self._device_data.get("heating_rod_sn")
-            if not isinstance(rod_sn, str) or len(rod_sn) != 16:
+            sn = self._device_data.get(serial_key)
+            if not isinstance(sn, str) or len(sn) != 16:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="powerglow_not_reported",
+                    translation_key=f"{kind}_not_reported",
                 )
             if validate is not None:
-                validate(rod_sn)
+                validate(sn)
             if self._pending_write is not None:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="powerglow_write_in_progress",
+                    # Shared by the heating rod and the wallbox: the earlier
+                    # write may belong to either, so the text names neither.
+                    translation_key="accessory_write_in_progress",
                 )
             try:
-                payload = build_powerglow_param_set_payload(
-                    rod_sn, self.device_sn, **setting
-                )
+                payload = builder(sn, self.device_sn, **setting)
             except ValueError:
                 # The values are already checked; a ValueError here can only
                 # be a malformed serial, the same failure mode as a rod serial
                 # that has not been reported.
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
-                    translation_key="powerglow_not_reported",
+                    translation_key=f"{kind}_not_reported",
                 ) from None
             future: asyncio.Future[str | float] = self.hass.loop.create_future()
             record = PendingDeviceWrite(
@@ -3105,20 +3399,21 @@ class SetCommandsMixin(_Base):
                 future=future,
                 state_key=state_key,
                 expected_value=expected_value,
-                require=("heating_rod_sn", rod_sn),
+                require=(serial_key, sn),
             )
             # The record lives exactly as long as this call and is cleared on
-            # every exit in the `finally` below.
+            # every exit, in the `except` and `finally` below.
             self._pending_write = record
             try:
                 delivered = await self.async_send_proto_set_command(
-                    payload, f"powerglow_{action}"
+                    payload, f"{kind}_{action}"
                 )
-                if not delivered:
-                    self._log_event(f"powerglow_{action}_not_delivered", "")
+                # A report during the publish wait settles the write.
+                if not delivered and not _report_confirmed(future):
+                    self._log_event(f"{kind}_{action}_not_delivered", "")
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
-                        translation_key="powerglow_not_delivered",
+                        translation_key=f"{kind}_not_delivered",
                     )
             except BaseException:
                 self._clear_pending_write(record)
@@ -3128,13 +3423,15 @@ class SetCommandsMixin(_Base):
             confirmed_value = await asyncio.wait_for(future, POWERGLOW_WRITE_WINDOW_S)
         except TimeoutError:
             last_reported = self._device_data.get(state_key)
-            self._log_event(f"powerglow_{action}_unconfirmed", str(last_reported))
+            self._log_event(f"{kind}_{action}_unconfirmed", str(last_reported))
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="powerglow_not_confirmed",
+                translation_key="powerpulse_action_not_confirmed"
+                if is_status_action
+                else f"{kind}_not_confirmed",
             ) from None
         else:
-            self._log_event(f"powerglow_{action}", str(confirmed_value))
+            self._log_event(f"{kind}_{action}", str(confirmed_value))
         finally:
             self._clear_pending_write(record)
 
@@ -3227,6 +3524,73 @@ class SetCommandsMixin(_Base):
             await self._async_powerglow_write(
                 "run_state", "heating_rod_operating_mode", option, {"run_on": True}
             )
+
+    async def async_set_wallbox_setting(self, key: str, value: bool | str) -> None:
+        """Write one PowerPulse 1 setting through this PowerOcean (#731).
+
+        `key` is the entity key: `ev_charge_mode` with the option `fast` or
+        `solar`, or one of the three switches with on/off. Confirmed on the
+        next `209/8` report from the same wallbox; the device's own
+        acknowledgement is not waited for (the first recorded write got none,
+        its report still arrived), the broker's is (the command is published
+        with `wait=True`). Lock, record and wait: `_async_powerglow_write`.
+        """
+        from ..ecoflow.energy_stream import WALLBOX_WORK_MODES
+
+        _require_powerpulse1 = self._require_powerpulse1_serial
+        if key == "ev_charge_mode":
+            if value not in WALLBOX_WORK_MODES:
+                raise ValueError(f"{value!r} is not a PowerPulse 1 charging mode")
+            mode = WALLBOX_WORK_MODES[str(value)]
+            await self._async_powerglow_write(
+                "work_mode",
+                "ev_charge_mode_raw",
+                float(mode),
+                {"work_mode": mode},
+                _require_powerpulse1,
+                kind="wallbox",
+            )
+            return
+        if key not in POWERPULSE1_SWITCH_KEYS or type(value) is not bool:
+            raise ValueError(f"{key!r}={value!r} is not a PowerPulse 1 setting")
+        setting = key.removeprefix("ev_")
+        await self._async_powerglow_write(
+            setting,
+            key,
+            float(value),
+            {setting: value},
+            _require_powerpulse1,
+            kind="wallbox",
+        )
+
+    async def async_set_wallbox_charge_action(self, action: str) -> None:
+        """Start or stop a PowerPulse 1 session through this PowerOcean (#731).
+
+        Written as `209/100` on this PowerOcean's own set topic and confirmed
+        on the wallbox's next `209/8` report whose charging status is in
+        `POWERPULSE2_CHARGE_ACTION_CONFIRMED[action]`. A press in the wrong
+        state is refused before anything is sent. Lock, record and wait:
+        `_async_powerglow_write`.
+        """
+        if action not in ("start", "stop"):
+            raise ValueError(f"{action!r} is not a wallbox charge action")
+        typed_action = cast("Literal['start', 'stop']", action)
+
+        def _validate(serial: str) -> None:
+            # The serial first, as every setting write does: the buttons stay
+            # once created and `ev_charger_sn` can later name a PowerPulse 2.
+            self._require_powerpulse1_serial(serial)
+            self._require_wallbox_action_state(typed_action)
+
+        await self._async_powerglow_write(
+            # The resolver keys the confirming statuses by this action name.
+            action,
+            "ev_charge_status",
+            None,
+            {"action": action},
+            _validate,
+            kind="wallbox",
+        )
 
     async def async_send_delta3_set(self, command: dict[str, Any]) -> bool:
         """Apply a Delta 3 setting on whichever channel this entry is using.

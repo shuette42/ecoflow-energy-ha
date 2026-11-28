@@ -26,7 +26,7 @@ from ecoflow_energy.const import (
     OCEAN2_CONTROLS,
     POWEROCEAN_BINARY_SENSORS,
     POWEROCEAN_SENSORS,
-    POWERPULSE_CONTROL_PREFIXES,
+    POWERPULSE_CONTROLS,
     RAW_FRAME_BUNDLE_HARD_CAP,
     RAW_FRAME_BUNDLE_MAX_BYTES,
     RAW_FRAME_KEYS_MAX,
@@ -34,7 +34,10 @@ from ecoflow_energy.const import (
     RAW_FRAME_LOG_PER_KEY_MAX,
     RAW_FRAME_MAX_BYTES,
     RAW_FRAME_PER_KEY_MAX,
+    RAW_FRAME_WINDOW_KEYS_MAX,
+    RAW_FRAME_WINDOW_WRITE_RESERVE,
     SCHEDULE_MAX_INDEX,
+    SMARTMETER_SENSORS,
     SMARTPLUG_NUMBERS,
     SMARTPLUG_SENSORS,
     SMARTPLUG_SWITCHES,
@@ -42,6 +45,7 @@ from ecoflow_energy.const import (
     STREAM_BINARY_SENSORS,
     STREAM_CONTROL_PREFIXES,
     STREAM_NUMBERS,
+    STREAM_OUTLET_CONTROL_PREFIXES,
     STREAM_SENSORS,
     STREAM_SWITCHES,
     WAVE3_BINARY_SENSORS,
@@ -49,6 +53,7 @@ from ecoflow_energy.const import (
     WAVE3_SELECTS,
     WAVE3_SENSORS,
     WAVE3_SWITCHES,
+    filter_defs_for_serial,
     get_delta_profile,
     get_device_name,
     get_device_type,
@@ -61,6 +66,7 @@ from ecoflow_energy.ecoflow.const import (
     OCEAN2_AC_SIGN_INVERTED,
     POWEROCEAN_SCHEDULE_POWER_MAX_W,
 )
+from ecoflow_energy.ecoflow.frame_capture import WRITE_CLASS_RESERVE
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -386,6 +392,18 @@ class TestDeviceTypeRouting:
         assert _SN_PREFIX_MAP[prefix] == "smart_meter"
         assert get_device_name("", serial) == f"{name} (0001)"
 
+    def test_only_the_dual_ct_smart_meter_drops_power_factor(self) -> None:
+        def keys(serial: str) -> set[str]:
+            return {
+                definition.key
+                for definition in filter_defs_for_serial(SMARTMETER_SENSORS, serial)
+            }
+
+        assert "grid_power_factor" in keys("BK21TEST00000001")
+        assert keys("ES81TEST00000001") == keys("BK21TEST00000001") - {
+            "grid_power_factor"
+        }
+
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:
         # The BK prefixes are enumerated one by one on purpose: a family
         # match would route an unknown model into a parser whose field map
@@ -593,7 +611,7 @@ class TestPowerOceanSensors:
         }
         ems_extended = _PO_EMS_EXTENDED
         original = [k for k in non_pack if k not in ems_extended and k not in mppt_plus]
-        assert len(original) == 147, f"Expected 147 core sensors, got {len(original)}"
+        assert len(original) == 148, f"Expected 148 core sensors, got {len(original)}"
 
     def test_mppt_plus_sensor_count(self):
         """6 PowerOcean Plus MPPT sensors (strings 3 and 4)."""
@@ -626,9 +644,9 @@ class TestPowerOceanSensors:
         assert len(found) == 28, f"Expected 28 EMS extended sensors, got {len(found)}"
 
     def test_total_sensor_count(self):
-        """Total PowerOcean sensors = 147 + 6 + 120 + 28 = 301."""
+        """Total PowerOcean sensors = 148 + 6 + 120 + 28 = 302."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
-        assert len(keys) == 301, f"Expected 301 total sensors, got {len(keys)}"
+        assert len(keys) == 302, f"Expected 302 total sensors, got {len(keys)}"
 
     def test_only_soc_has_battery_device_class(self):
         """Only the primary soc_pct should have device_class='battery'.
@@ -1266,6 +1284,7 @@ class TestFrameCaptureFootprint:
         buffers = {
             (RAW_FRAME_LOG_KEYS_MAX, RAW_FRAME_LOG_PER_KEY_MAX),
             (RAW_FRAME_KEYS_MAX, RAW_FRAME_PER_KEY_MAX),
+            (RAW_FRAME_WINDOW_KEYS_MAX, RAW_FRAME_PER_KEY_MAX),
         }
         budgets = {
             RAW_FRAME_MAX_BYTES,
@@ -1283,6 +1302,12 @@ class TestFrameCaptureFootprint:
 
         assert (RAW_FRAME_LOG_KEYS_MAX, RAW_FRAME_LOG_PER_KEY_MAX) in stated
         assert (RAW_FRAME_KEYS_MAX, RAW_FRAME_PER_KEY_MAX) in stated
+        assert (RAW_FRAME_WINDOW_KEYS_MAX, RAW_FRAME_PER_KEY_MAX) in stated
+
+    def test_the_window_only_widens_the_buffer(self) -> None:
+        """The opt-in window may grow the buffer, never shrink it (#731)."""
+        assert RAW_FRAME_WINDOW_KEYS_MAX > RAW_FRAME_LOG_KEYS_MAX
+        assert RAW_FRAME_WINDOW_WRITE_RESERVE > WRITE_CLASS_RESERVE
 
     def test_the_bundle_budget_is_the_larger_one(self) -> None:
         """Inverted, the split would cut exactly the frames it exists for."""
@@ -1540,7 +1565,8 @@ class TestWave3Sensors:
         POWEROCEAN_SCHEDULE_POWER_MAX_W,
         _SN_PREFIX_EXCLUDED_KEYS,
         STREAM_CONTROL_PREFIXES,
-        POWERPULSE_CONTROL_PREFIXES,
+        STREAM_OUTLET_CONTROL_PREFIXES,
+        POWERPULSE_CONTROLS,
         STREAM_AC5000_CONTROL_PREFIXES,
         OCEAN2_CONTROLS,
         OCEAN2_AC_SIGN_INVERTED,
@@ -1550,6 +1576,7 @@ class TestWave3Sensors:
         "schedule-power-max",
         "excluded-keys",
         "stream-control",
+        "stream-outlet-control",
         "powerpulse-control",
         "stream-ac5000-control",
         "ocean2-control",
@@ -1562,3 +1589,73 @@ def test_every_table_keyed_by_prefix_names_a_registered_prefix(keys: Any) -> Non
     device nothing can route to, and it stays silent about it."""
     orphans = sorted(set(keys) - set(_SN_PREFIX_MAP))
     assert not orphans, f"prefixes missing from _SN_PREFIX_MAP: {orphans}"
+
+
+def test_only_the_heating_rod_power_sensors_write_on_report() -> None:
+    """`write_on_report` bypasses the unchanged-value gate (#700). It belongs to
+    Heating Rod Power and its three source shares, and to nothing else: any other
+    sensor carrying it would write on every frame. Every `*_SENSORS` list of
+    const.py is scanned, not only the PowerOcean one."""
+    from ecoflow_energy import const as const_module
+
+    lists = {
+        name: value
+        for name, value in vars(const_module).items()
+        if name.endswith("_SENSORS") and isinstance(value, list)
+    }
+    assert "POWEROCEAN_SENSORS" in lists and "STREAM_SENSORS" in lists
+    flagged = sorted(
+        definition.key
+        for definitions in lists.values()
+        for definition in definitions
+        if getattr(definition, "write_on_report", False)
+    )
+    assert flagged == sorted(
+        [
+            "heating_rod_power_w",
+            "heating_rod_power_from_pv_w",
+            "heating_rod_power_from_battery_w",
+            "heating_rod_power_from_grid_w",
+        ]
+    )
+
+
+# --- #725: one table decides which PowerPulse 2 variants may be written to
+
+
+@pytest.mark.parametrize(
+    ("serial", "expected"),
+    [
+        ("C371TEST00000001", True),
+        ("C376TEST00000001", True),
+        ("C374TEST00000001", True),
+        ("C375TEST00000001", False),
+    ],
+)
+def test_supports_powerpulse_controls_follows_the_table(
+    serial: str, expected: bool
+) -> None:
+    from ecoflow_energy.const import supports_powerpulse_controls
+
+    assert supports_powerpulse_controls(serial) is expected
+
+
+def test_powerpulse_declared_current_range_is_derived_from_the_table() -> None:
+    from ecoflow_energy.const import POWERPULSE2_MAX_CURRENT_RANGE_A
+
+    assert POWERPULSE2_MAX_CURRENT_RANGE_A == (6, 32)
+
+
+def test_only_the_c371_row_withholds_the_settings_controls() -> None:
+    from ecoflow_energy.const import powerpulse_control_allowed
+
+    withheld = {
+        prefix
+        for prefix, row in POWERPULSE_CONTROLS.items()
+        if not row.settings_controls
+    }
+    assert withheld == {"C371"}
+    assert not powerpulse_control_allowed("C371TEST00000001", "ev_plug_and_play")
+    assert not powerpulse_control_allowed("C371TEST00000001", "ev_phase_setting")
+    assert powerpulse_control_allowed("C371TEST00000001", "ev_max_current_a")
+    assert powerpulse_control_allowed("C376TEST00000001", "ev_plug_and_play")

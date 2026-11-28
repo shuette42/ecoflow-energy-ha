@@ -26,7 +26,11 @@ from ..const import (
     remaining_time_is_battery_only,
 )
 from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
-from ..ecoflow.parsers.powerocean_proto import EMS_CHANGE_DEV_SOC_KEY
+from ..ecoflow.parsers.powerocean_proto import (
+    EMS_CHANGE_DEV_SOC_KEY,
+    HEATING_ROD_BARE_SHARE_REPORT_KEY,
+    HEATING_ROD_POWER_SOURCE_TO_SENSOR,
+)
 from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_POWER_KEY,
     RELAYED_WALLBOX_SETTINGS_KEY,
@@ -93,6 +97,36 @@ else:
 
 class StateApplyMixin(_Base):
     """Mixin applying parsed data to coordinator state."""
+
+    def _resolve_bare_share_report(self, parsed: dict[str, Any]) -> bool:
+        """Turn a bare heating rod share report into 0 W shares, or into nothing.
+
+        The rod sends 212/33 on a ~5 s timer, idle or not, and at idle every
+        frame is the bare serial: all sources at 0 W (#700). The parser only
+        offers that on `HEATING_ROD_BARE_SHARE_REPORT_KEY`; whether it becomes
+        the shares is decided here, on the loop, from accumulated state. The
+        parser runs on the Paho thread ahead of the queue, so a 212/8 with
+        positive power parsed but not yet applied would be invisible there.
+
+        Three cases on Heating Rod Power, read from this report first, then
+        from the store: absent (unknown, e.g. right after a restart before the
+        get-all reply) does nothing; above 0 W does nothing, so a bare frame
+        during a run never drops the shares (the v1.26.0 promise); exactly
+        0 W sets the three shares to 0 W. Unlike the 212/8 rule in the parser,
+        this creates the share keys: the rod itself sent the share report,
+        which turns `unavailable` into 0 W after a restart.
+
+        Returns whether the marker was present; it never stays in `parsed`.
+        """
+        if parsed.pop(HEATING_ROD_BARE_SHARE_REPORT_KEY, None) is None:
+            return False
+        rod_power = parsed.get(
+            "heating_rod_power_w", self._device_data.get("heating_rod_power_w")
+        )
+        if isinstance(rod_power, (int, float)) and rod_power == 0.0:
+            for share_key in HEATING_ROD_POWER_SOURCE_TO_SENSOR.values():
+                parsed.setdefault(share_key, 0.0)
+        return True
 
     def _resolve_soc(self, parsed: dict[str, Any]) -> None:
         """Decide whether a unit's own state of charge stands in for `soc_pct`.
@@ -380,21 +414,37 @@ class StateApplyMixin(_Base):
         loses to one that agrees: an agreeing frame is the device confirming
         the write, which ends the hold there and then. Only the flag is held.
         Everything else the frame carries, this slot included, is applied.
+
+        Two writers use it. The PowerOcean schedule switches hold
+        `schedule_N_enabled` / `feed_schedule_N_enabled`, whose key is the
+        slot. The STREAM AC 5000 task switch (#681) holds
+        `scheduled_{kind}_enabled`, whose key is the kind: the task behind it
+        is whichever one the device lists as settable, so that hold carries
+        the task number it was written for. A report that names another
+        settable task, or retracts the flag to None because the task is gone,
+        is about a different task: the hold ends and the report is applied.
         """
         if not self._schedule_armed_latch:
             return
         now = time.monotonic()
         for key, (written, until) in list(self._schedule_armed_latch.items()):
+            held = self._schedule_armed_identity.get(key)
+            if held is not None and (
+                (held[0] in parsed and parsed[held[0]] != held[1])
+                or (key in parsed and parsed[key] is None)
+            ):
+                self.clear_schedule_armed_latch(key)
+                continue
             expired = now >= until
             if key in parsed:
                 if parsed[key] == written:
-                    del self._schedule_armed_latch[key]
+                    self.clear_schedule_armed_latch(key)
                     continue
                 if not expired:
                     del parsed[key]
                     continue
             if expired:
-                del self._schedule_armed_latch[key]
+                self.clear_schedule_armed_latch(key)
 
     def _resolve_wallbox_charge_mode(self, parsed: dict[str, Any], now: float) -> None:
         """Pick which PowerPulse 2 message fills `ev_charge_mode` for this frame.
@@ -556,16 +606,31 @@ class StateApplyMixin(_Base):
         wake, self._settings_wake = self._settings_wake, asyncio.Event()
         wake.set()
 
-    def latch_schedule_armed(self, state_key: str, armed: bool) -> None:
-        """Start the hold for one arming flag this integration just sent."""
-        self._schedule_armed_latch[state_key] = (
-            armed,
-            time.monotonic() + POWEROCEAN_SCHEDULE_ARMED_LATCH_S,
-        )
+    def latch_schedule_armed(
+        self,
+        state_key: str,
+        armed: bool,
+        *,
+        hold_s: float = POWEROCEAN_SCHEDULE_ARMED_LATCH_S,
+        held_identity: tuple[str, Any] | None = None,
+    ) -> None:
+        """Start the hold for one arming flag this integration just sent.
+
+        `held_identity` names the key and value that identify the task the
+        flag belongs to, for a flag that is not bound to a fixed slot (the
+        STREAM AC 5000 settable task). A report naming another task, or none,
+        ends such a hold, see `_resolve_schedule_armed`.
+        """
+        self._schedule_armed_latch[state_key] = (armed, time.monotonic() + hold_s)
+        if held_identity is None:
+            self._schedule_armed_identity.pop(state_key, None)
+        else:
+            self._schedule_armed_identity[state_key] = held_identity
 
     def clear_schedule_armed_latch(self, state_key: str) -> None:
         """Drop the hold for one arming flag, used when the send failed."""
         self._schedule_armed_latch.pop(state_key, None)
+        self._schedule_armed_identity.pop(state_key, None)
 
     def _resolve_relayed_wallbox_settings(
         self, parsed: dict[str, Any], *, own_connection: bool
@@ -756,6 +821,11 @@ class StateApplyMixin(_Base):
         # Without this, the parser overwrites the derived state on every EMS
         # report, causing ~250 false transitions/day (#50).
         parsed.pop("batt_charge_discharge_state", None)
+        if self._resolve_bare_share_report(parsed) and not parsed:
+            # A bare heating rod share report while the rod's power is unknown
+            # or above 0 W carries nothing to apply: no listener call, no
+            # snapshot (#700).
+            return
         # Track the arrival of a fresh EmsParamChangeReport so the auto-sync
         # below can distinguish a real app-side change from a stale frame
         # whose value the user has since superseded.
@@ -877,7 +947,17 @@ class StateApplyMixin(_Base):
             source="mqtt",
             key_count=len(self._device_data),
         )
-        self.async_set_updated_data(dict(self._device_data))
+        # The keys this report really applies, for `write_on_report` sensors
+        # (#700). Set and cleared around the notify only: an exception above
+        # must not leave a set that a later availability or SET notify would
+        # replay as a fresh report.
+        self._last_applied_keys = frozenset(parsed)
+        try:
+            self.async_set_updated_data(dict(self._device_data))
+        finally:
+            # Availability and SET paths notify listeners without an apply;
+            # they must not replay this report's keys as a new report.
+            self._last_applied_keys = frozenset()
 
         # PowerOcean Enhanced Mode: detect cloud-only app changes to the
         # solar-surplus slider via the EmsParamChangeReport.dev_soc echo

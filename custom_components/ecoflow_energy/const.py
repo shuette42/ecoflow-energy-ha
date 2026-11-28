@@ -19,6 +19,7 @@ from .ecoflow.const import (  # noqa: E402
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_DELTA_PRO_ULTRA,
     DEVICE_TYPE_OCEAN2,
+    DEVICE_TYPE_OCEAN_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_POWERSTREAM,
@@ -37,6 +38,7 @@ from .ecoflow.const import (  # noqa: E402
     POWEROCEAN_SCHEDULE_POWER_MIN_W,
     POWEROCEAN_SCHEDULE_POWER_STEP_W,
     POWERPULSE2_DISPLAY_BRIGHTNESS_STEPS,
+    POWERPULSE2_DISPLAY_KEYS,
     device_log_tag,  # noqa: F401
     get_device_name,  # noqa: F401
     get_device_type,  # noqa: F401
@@ -44,6 +46,10 @@ from .ecoflow.const import (  # noqa: E402
 from .ecoflow.energy_stream import (  # noqa: E402
     POWERGLOW_TARGET_TEMP_C_MAX,
     POWERGLOW_TARGET_TEMP_C_MIN,
+    POWERPULSE_CONTROLS,
+    POWERPULSE_MIN_CURRENT_A,
+    WALLBOX_WORK_MODES,
+    powerpulse_controls,
 )
 from .ecoflow.parsers.delta_pro_ultra_proto import (
     MAX_PACKS as DELTAPROULTRA_MAX_PACKS,  # noqa: E402
@@ -59,7 +65,10 @@ from .ecoflow.parsers.powerocean_http import (  # noqa: E402
     EMS_WORK_STATES,
     PARALLEL_UNIT_MAX,
 )
-from .ecoflow.parsers.powerocean_proto import SCHEDULE_MAX_INDEX  # noqa: E402
+from .ecoflow.parsers.powerocean_proto import (  # noqa: E402
+    EV_TASK_LIST_KEY,
+    SCHEDULE_MAX_INDEX,
+)
 from .ecoflow.parsers.smart_home_panel_2_proto import (
     CIRCUIT_COUNT as SMARTHOMEPANEL2_CIRCUIT_COUNT,  # noqa: E402
 )
@@ -243,9 +252,14 @@ POWERPULSE2_CHARGE_CURRENT_WINDOW_S: float = 20.0
 # 5.1 s over the recorded writes, so 20 s leaves the same generous Home
 # Assistant service-call allowance as the PowerPulse windows above.
 POWERGLOW_WRITE_WINDOW_S: float = 20.0
-# PLAN-146: the maximum current range, the owner's sweep on #7 covered end to
-# end (2026-09-10).
-POWERPULSE2_MAX_CURRENT_RANGE_A: tuple[int, int] = (6, 16)
+# PLAN-146: the declared current range of the wallbox numbers, the widest of
+# all registered variants (#725). Each variant's own ceiling is its row in
+# `POWERPULSE_CONTROLS` (16 A from the owner's sweep on #7, 32 A on a `C371`);
+# the numbers and the writes narrow to that row, never to this range.
+POWERPULSE2_MAX_CURRENT_RANGE_A: tuple[int, int] = (
+    POWERPULSE_MIN_CURRENT_A,
+    max(row.max_current_a for row in POWERPULSE_CONTROLS.values()),
+)
 # PLAN-188: the display brightness numbers step from one allowed value to the next.
 POWERPULSE2_DISPLAY_BRIGHTNESS_STEP_PCT: int = (
     POWERPULSE2_DISPLAY_BRIGHTNESS_STEPS[1] - POWERPULSE2_DISPLAY_BRIGHTNESS_STEPS[0]
@@ -388,6 +402,26 @@ HTTP_FALLBACK_INTERVAL_S = 30
 # real PowerOcean bundles on one message type rather than twenty.
 RAW_FRAME_LOG_KEYS_MAX = 20
 RAW_FRAME_LOG_PER_KEY_MAX = 3
+# While the 24-hour diagnostic recording is open, the same buffer tracks more
+# message types and reserves more slots for writes. One wallbox download
+# (#731) saw 2847 frames of 28 types: twenty telemetry slots could not hold
+# them all, and a periodic app keepalive (96/97, 157 frames) plus
+# other write types filled the eight write slots, so the settings writes the
+# user made in the app and their replies (209/100, 209/101) never reached the
+# download. The always-on buffer above keeps its size; only the opt-in,
+# time-limited window grows.
+#
+# Worst case while the window is open: 32 * 10 * 16384 B = 5 242 880 B
+# (5120 KiB) of telemetry frame payload per device, plus the sixteen write
+# slots on top, and only for a device that bundles on every one of its
+# thirty-two types at full width. A device that never bundles is bounded at
+# 32 * 10 * 1024 B = 327 680 B (320 KiB) of telemetry. These figures count the
+# per-type budget only, as those of the buffer above do: each type may keep
+# four more frames for new content and the write types come on top, so the
+# frame count tops out at (32 + 16) * (10 + 4) = 672. Both end when the
+# window closes and the entry reloads with the buffer above.
+RAW_FRAME_WINDOW_KEYS_MAX = 32
+RAW_FRAME_WINDOW_WRITE_RESERVE = 16
 # One message, or none that decoded. The largest single-message frames in
 # the corpus are 587 B on a Delta 3 and 527 B on a PowerOcean, both above
 # the 512 B this replaces - so both were being cut, in silence, on devices
@@ -519,6 +553,11 @@ SMARTPLUG_GET_ALL_KEEPALIVE_S = (
 # `get_reply` carries the signed `f50.1.4`, and without a request of our own
 # the next one came when somebody opened the EcoFlow app - hours later.
 STREAM_AC5000_UNSIGNED_GET_ALL_S = 60.0
+# Smart Home Panel 2 battery block (#754). SOC, remaining energy and the
+# storage-channel SOC arrive only in a full get_reply, and property pushes are
+# deltas. Power pushes keep the stale re-send from firing, so the battery
+# values froze until the app was opened. Ask for a full state this often.
+SHP2_BATTERY_REFRESH_S = 300.0
 CREDENTIAL_REFRESH_CHECK_S = (
     43200.0  # Check every 12h whether credentials need proactive refresh
 )
@@ -538,6 +577,7 @@ DEVICE_TYPE_DISPLAY_NAMES: dict[str, str] = {
     DEVICE_TYPE_POWERPULSE2: "PowerPulse 2",
     DEVICE_TYPE_OCEAN2: "Ocean 2",
     DEVICE_TYPE_SMART_PANEL_40: "OCEAN Smart Electrical Panel 40",
+    DEVICE_TYPE_OCEAN_PRO: "OCEAN Pro",
     DEVICE_TYPE_DELTA_PRO_ULTRA: "DELTA Pro Ultra",
     DEVICE_TYPE_SMART_HOME_PANEL_2: "Smart Home Panel 2",
 }
@@ -554,6 +594,7 @@ ENHANCED_ONLY_DEVICE_TYPES: frozenset[str] = frozenset(
         DEVICE_TYPE_POWERPULSE2,
         DEVICE_TYPE_OCEAN2,
         DEVICE_TYPE_SMART_PANEL_40,
+        DEVICE_TYPE_OCEAN_PRO,
         DEVICE_TYPE_DELTA_PRO_ULTRA,
         DEVICE_TYPE_SMART_HOME_PANEL_2,
         # ES22 and ES21 only. The type has a protobuf parser and no HTTP one,
@@ -631,6 +672,13 @@ class EcoFlowSensorDef:
     # every slot instead of one per slot.
     label: str | None = None
     label_key: str | None = None
+    # Write the state on every applied report that carried this key, even when
+    # the value is unchanged, so Home Assistant's `last_reported` follows the
+    # device's own report clock (#700: a controller tells "confirmed 0 W" from
+    # "telemetry missing" by it). This bypasses the write gate for the entity;
+    # a write with the same state only fires `state_reported`, which the
+    # recorder does not store. Opt-in, set only on the PowerGlow power readings.
+    write_on_report: bool = False
 
 
 @dataclass(frozen=True)
@@ -1111,6 +1159,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
         accessory=True,
+        write_on_report=True,
     ),
     EcoFlowSensorDef(
         "heating_rod_water_temp_c",
@@ -1158,6 +1207,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
         accessory=True,
+        write_on_report=True,
     ),
     EcoFlowSensorDef(
         "heating_rod_power_from_battery_w",
@@ -1169,6 +1219,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
         accessory=True,
+        write_on_report=True,
     ),
     EcoFlowSensorDef(
         "heating_rod_power_from_grid_w",
@@ -1180,6 +1231,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
         accessory=True,
+        write_on_report=True,
     ),
     # The tank size set in the app ("Anpassen", 1500 L), read from 212/8.
     # `volume` + `measurement` is rejected by HA for liters, so no state class.
@@ -1684,6 +1736,15 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:car-electric",
         "diagnostic",
         enhanced_only=True,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        EV_TASK_LIST_KEY,
+        "Wallbox Charging Schedule",
+        icon="mdi:calendar-clock",
+        enhanced_only=True,
+        suggested_display_precision=0,
+        translation_key=EV_TASK_LIST_KEY,
         accessory=True,
     ),
     # --- EMS / System extended sensors (diagnostic, disabled by default) ---
@@ -2848,7 +2909,41 @@ POWEROCEAN_SELECTS: list[EcoFlowSelectDef] = [
         accessory=True,
         entity_category="config",
     ),
+    # PowerPulse 1 charging mode (#731): the app offers fast and solar, the
+    # report carries 1 and 2. Same gate as the wallbox switches.
+    EcoFlowSelectDef(
+        "ev_charge_mode",
+        "Wallbox Charging Mode",
+        "ev_charge_mode_raw",
+        tuple(WALLBOX_WORK_MODES),
+        icon="mdi:ev-station",
+        enhanced_only=True,
+        value_map={wire: option for option, wire in WALLBOX_WORK_MODES.items()},
+        accessory=True,
+    ),
 ]
+
+
+# --- PowerPulse 1 on a PowerOcean ---
+# The PowerPulse 1 is not a device type of its own: it is skipped at setup like
+# any unsupported device and reports through the PowerOcean, so the only thing
+# that names it is its serial prefix (#731).
+POWERPULSE1_SN_PREFIX = "AC31"
+
+# Its three settings switches on the PowerOcean; the write keyword is the key
+# without `ev_` (#731).
+POWERPULSE1_SWITCH_KEYS: frozenset[str] = frozenset(
+    {"ev_plug_and_play", "ev_continuous_charging", "ev_battery_discharge_block"}
+)
+
+# Every PowerOcean control that belongs to a PowerPulse 1: the switches, the
+# charging mode and the Start/Stop Charging buttons. A PowerOcean coupled to a
+# PowerPulse 2 withholds all of them (`wallbox_control_withheld`).
+POWERPULSE1_CONTROL_KEYS: frozenset[str] = POWERPULSE1_SWITCH_KEYS | {
+    "ev_charge_mode",
+    "ev_start_charging",
+    "ev_stop_charging",
+}
 
 
 # --- Scheduled charge task controls ---
@@ -2862,7 +2957,38 @@ POWEROCEAN_SELECTS: list[EcoFlowSelectDef] = [
 # recurrence rather than echoing the device's own, and deleting one cannot be
 # undone from here while creating is out, so a slot is made in the app first
 # and these two change what it does from then on.
-POWEROCEAN_SWITCHES: list[EcoFlowSwitchDef] = []
+# A PowerPulse 1 (AC31) has no channel of its own: the PowerOcean reports its
+# settings on 209/8 and takes their writes on 209/99 (#731). The keys and
+# names are the PowerPulse 2's, so each control is translated once. Created
+# once the report carries the setting and names a PowerPulse 1 as the
+# reporting wallbox (`ev_charger_sn` with POWERPULSE1_SN_PREFIX): a PowerPulse
+# 2 reports the same settings there and has its own controls for them.
+POWEROCEAN_SWITCHES: list[EcoFlowSwitchDef] = [
+    EcoFlowSwitchDef(
+        "ev_plug_and_play",
+        "Wallbox Plug-and-Play",
+        "ev_plug_and_play",
+        icon="mdi:power-plug",
+        enhanced_only=True,
+        accessory=True,
+    ),
+    EcoFlowSwitchDef(
+        "ev_continuous_charging",
+        "Wallbox Continuous Charging",
+        "ev_continuous_charging",
+        icon="mdi:ev-plug-type2",
+        enhanced_only=True,
+        accessory=True,
+    ),
+    EcoFlowSwitchDef(
+        "ev_battery_discharge_block",
+        "Wallbox Block Battery Discharge",
+        "ev_battery_discharge_block",
+        icon="mdi:battery-off",
+        enhanced_only=True,
+        accessory=True,
+    ),
+]
 
 for _schedule_index in range(1, SCHEDULE_MAX_INDEX + 1):
     POWEROCEAN_SWITCHES.append(
@@ -4109,10 +4235,10 @@ SMARTPLUG_SWITCHES: list[EcoFlowSwitchDef] = [
 
 STREAM_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
     EcoFlowBinarySensorDef(
-        "ac_outlet_1_enabled", "AC Outlet 1", "power", "mdi:power-socket-eu"
+        "ac_outlet_1_enabled", "AC Outlet 1 State", "power", "mdi:power-socket-eu"
     ),
     EcoFlowBinarySensorDef(
-        "ac_outlet_2_enabled", "AC Outlet 2", "power", "mdi:power-socket-eu"
+        "ac_outlet_2_enabled", "AC Outlet 2 State", "power", "mdi:power-socket-eu"
     ),
 ]
 
@@ -4486,6 +4612,39 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:battery",
         suggested_display_precision=0,
     ),
+    # This unit's own pack power (DC side, from the BMS frame). Battery Power
+    # above is the system figure the app shows; the pack figure also carries
+    # the unit's own consumption, and in a group every unit has its own.
+    EcoFlowSensorDef(
+        "unit_batt_w",
+        "Unit Battery Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:battery-outline",
+        suggested_display_precision=0,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "unit_batt_charge_power_w",
+        "Unit Battery Charge Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:battery-charging-outline",
+        suggested_display_precision=0,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "unit_batt_discharge_power_w",
+        "Unit Battery Discharge Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:battery-outline",
+        suggested_display_precision=0,
+        enhanced_only=True,
+    ),
     EcoFlowSensorDef(
         "ac_grid_connection_power_w",
         "AC Grid Connection Power",
@@ -4592,6 +4751,28 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "total_increasing",
         "mdi:battery",
         suggested_display_precision=2,
+    ),
+    # This unit's share of the two battery counters above, which follow the
+    # system figure and so count the group when units are linked.
+    EcoFlowSensorDef(
+        "unit_batt_charge_energy_kwh",
+        "Unit Battery Charge Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:battery-charging-outline",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "unit_batt_discharge_energy_kwh",
+        "Unit Battery Discharge Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:battery-outline",
+        suggested_display_precision=2,
+        enhanced_only=True,
     ),
     EcoFlowSensorDef(
         "home_from_batt_w",
@@ -5476,6 +5657,17 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
     ),
+    # Every schedule task of the unit as read back from it: the state counts
+    # the enabled ones, the `tasks` attribute lists each with its window, kind,
+    # on/off state and setpoints (#681). Display only; the setpoint sensors
+    # above and the power numbers read the same decode.
+    EcoFlowSensorDef(
+        "scheduled_tasks",
+        "Scheduled Tasks",
+        icon="mdi:calendar-clock",
+        enhanced_only=True,
+        suggested_display_precision=0,
+    ),
     # --- battery diagnostics ---
     EcoFlowSensorDef(
         "batt_voltage_v",
@@ -5870,6 +6062,11 @@ STREAM_MICRO_EXCLUDED_KEYS: frozenset[str] = frozenset(
         "batt_discharge_power_w",
         "batt_charge_energy_kwh",
         "batt_discharge_energy_kwh",
+        "unit_batt_w",
+        "unit_batt_charge_power_w",
+        "unit_batt_discharge_power_w",
+        "unit_batt_charge_energy_kwh",
+        "unit_batt_discharge_energy_kwh",
         "batt_voltage_v",
         "batt_temp_c",
         "batt_design_cap_mah",
@@ -5949,6 +6146,11 @@ DELTA3_PORT_PRIORITY_KEYS: frozenset[str] = frozenset(
 _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     "BK01": STREAM_MICRO_EXCLUDED_KEYS,
     "BK02": STREAM_MICRO_EXCLUDED_KEYS,
+    # The US unit shares one MPPT between connectors PV2 and PV3 and reports on
+    # the PV3 fields; PV2 is 0 in every recorded frame (#726). The PV2 energy
+    # counter is integrated from pv2_w, so it would sit at zero for good.
+    "N011": STREAM_MICRO_EXCLUDED_KEYS
+    | frozenset({"pv2_w", "pv2_current_a", "pv2_voltage_v", "pv2_energy_kwh"}),
     "P321": DELTA3_PORT_PRIORITY_KEYS,
     "P231": DELTA3_PORT_PRIORITY_KEYS,
     "D3N1": DELTA3_PORT_PRIORITY_KEYS,
@@ -5956,6 +6158,8 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     # and the entities could never fill. Its capture carries no port priority
     # field either (#304).
     "P351": DELTA3_PORT_PRIORITY_KEYS,
+    # The Dual CT read a power factor of 0.0 in every full report recorded so far.
+    "ES81": frozenset({"grid_power_factor"}),
 }
 
 
@@ -6038,14 +6242,26 @@ STREAM_AC5000_CONTROL_PREFIXES: frozenset[str] = frozenset({"ES21", "ES22"})
 STREAM_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK31"})
 
 
-# Only these PowerPulse variants retain the existing control paths. New
-# prefixes start read-only until their writes are explicitly supported.
-POWERPULSE_CONTROL_PREFIXES: frozenset[str] = frozenset({"C376", "C374"})
-
-
+# Which PowerPulse variants may expose controls, with their current ceiling,
+# route and settings scope, is the one table `POWERPULSE_CONTROLS` in
+# ecoflow/energy_stream.py. New prefixes start read-only until a row admits them.
 def supports_powerpulse_controls(device_sn: str) -> bool:
     """Return whether this PowerPulse variant may expose controls."""
-    return device_sn[:4].upper() in POWERPULSE_CONTROL_PREFIXES
+    return powerpulse_controls(device_sn) is not None
+
+
+def powerpulse_control_allowed(device_sn: str, key: str) -> bool:
+    """Return whether this PowerPulse 2 variant may expose the control `key`.
+
+    A variant without a row exposes nothing. A row with `settings_controls`
+    False withholds the settings switches, the phase setting and the display
+    controls (`POWERPULSE2_SETTINGS_CONTROL_KEYS`), whose writes are not
+    confirmed on it (#725).
+    """
+    row = powerpulse_controls(device_sn)
+    if row is None:
+        return False
+    return row.settings_controls or key not in POWERPULSE2_SETTINGS_CONTROL_KEYS
 
 
 def supports_stream_ac5000_controls(device_sn: str) -> bool:
@@ -6062,6 +6278,38 @@ def supports_stream_controls(device_sn: str) -> bool:
     return device_sn[:4].upper() in STREAM_CONTROL_PREFIXES
 
 
+# Stream variants that get the two AC outlet switches. Its own set, not a rider
+# on STREAM_CONTROL_PREFIXES: the BK11 (Stream Ultra) has the outlet write on
+# record (app frame and device acknowledgement identical to the BK31 write,
+# read-back field 980 following within two seconds, #677) but none of the
+# SoC limits, LED brightness or Backup Reserve floor that set also claims.
+# The BK61 (Stream Ultra X) joined on its own recordings (#753, promise on
+# #677): the app's outlet 2 write with the device acknowledgement under the
+# same sequence and field 982 following, the outlet 1 write from an iOS app
+# with its acknowledgement, and an outlet 1 acknowledgement followed by field
+# 980. The BK61 keeps its Feed-in switch (Standard Mode) beside the two outlets
+# (Enhanced Mode).
+# The BK12 (Stream Pro) joined on a recording (#761): the app's outlet 2 on
+# write with the device acknowledgement under the same sequence and field 982
+# following 0.2 s after the write, the outlet 1 off write with its ack, and an
+# outlet 1 on acknowledgement followed by field 980 two seconds later (the
+# write itself is on record as the app's repeat), and an acknowledgement of
+# outlet 2 off. The two off states are not in the recording (it kept 14 of 45
+# status reports) and rest on the owner's Logbook: the read-only outlet states
+# went Off within about two seconds of each acknowledgement. The integration's
+# own write has not been tried on a BK12.
+STREAM_OUTLET_CONTROL_PREFIXES: frozenset[str] = frozenset(
+    {"BK31", "BK11", "BK61", "BK12"}
+)
+
+
+def supports_stream_outlet_switches(device_sn: str) -> bool:
+    """Return whether this Stream variant gets the AC outlet switches."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in STREAM_OUTLET_CONTROL_PREFIXES
+
+
 # Stream variants whose Feed-in control switch is offered. It is its own set,
 # not a rider on STREAM_CONTROL_PREFIXES: that set claims writes reproduced from
 # frames on a Stream AC Pro, and the BK61 (Stream Ultra X) has only the
@@ -6075,6 +6323,20 @@ def supports_stream_feed_in_control(device_sn: str) -> bool:
     if not device_sn:
         return False
     return device_sn[:4].upper() in STREAM_FEED_IN_CONTROL_PREFIXES
+
+
+# Delta 3 variants whose USB output switch is offered. An allowlist, so a new
+# prefix does not get the switch by default: the write (ConfigWrite field 19)
+# and its read-back (field 13) are recorded on a P231 only (#685). A P351
+# reports field 13 too, but no write of its own is on file.
+DELTA3_USB_CONTROL_PREFIXES: frozenset[str] = frozenset({"P231"})
+
+
+def supports_delta3_usb_switch(device_sn: str) -> bool:
+    """Return whether this Delta 3 variant gets the USB output switch."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in DELTA3_USB_CONTROL_PREFIXES
 
 
 @dataclass(frozen=True)
@@ -6801,6 +7063,19 @@ DELTA3_SWITCHES: list[EcoFlowSwitchDef] = [
         "DC Non-Essential",
         "port_priority_dc_limited",
         "mdi:power-plug-off-outline",
+        enhanced_only=True,
+    ),
+]
+
+# USB output master switch, P231 only (supports_delta3_usb_switch). Push path
+# only: the read-back (flow_info_qcusb1) is recorded on the app channel and the
+# polled quota has no recording of it.
+DELTA3USB_SWITCHES: list[EcoFlowSwitchDef] = [
+    EcoFlowSwitchDef(
+        "usb_out_switch",
+        "USB output",
+        "usb_out_flow",
+        "mdi:usb-port",
         enhanced_only=True,
     ),
 ]
@@ -9011,12 +9286,11 @@ OCEAN2_SWITCHES: list[EcoFlowSwitchDef] = [
 ]
 
 
-# OCEAN Smart Electrical Panel 40 (`HR61`). Enhanced mode only: the one
-# capture on record came over the app channel. Read-only, and no energy
-# counters: none appear in the panel's push, and integrating power locally
-# would invent a second source for a figure the panel may report elsewhere.
-# Per-circuit entities are created from the circuits the panel reports.
-SMARTPANEL40_SENSORS: list[EcoFlowSensorDef] = [
+# The six system figures the OCEAN Smart Electrical Panel 40 (`HR61`) and the
+# OCEAN Pro (`HR51`) both report on the same 254/21 fields: one set of
+# definitions for both units, so the two device pages agree. The first five
+# lead both lists; backup reserve keeps its own place in each.
+CMSCORE_SENSORS: list[EcoFlowSensorDef] = [
     # Signed: positive = import from grid, negative = export.
     EcoFlowSensorDef(
         "grid_power_w",
@@ -9075,6 +9349,28 @@ SMARTPANEL40_SENSORS: list[EcoFlowSensorDef] = [
         translation_key="soc_pct",
         enhanced_only=True,
     ),
+]
+_CMS_BACKUP_RESERVE_SENSOR = EcoFlowSensorDef(
+    "backup_reserve_pct",
+    "Backup Reserve",
+    "%",
+    None,
+    "measurement",
+    "mdi:battery-lock",
+    entity_category="diagnostic",
+    suggested_display_precision=0,
+    disabled_by_default=True,
+    enhanced_only=True,
+)
+
+
+# OCEAN Smart Electrical Panel 40 (`HR61`). Enhanced mode only: the one
+# capture on record came over the app channel. Read-only, and no energy
+# counters: none appear in the panel's push, and integrating power locally
+# would invent a second source for a figure the panel may report elsewhere.
+# Per-circuit entities are created from the circuits the panel reports.
+SMARTPANEL40_SENSORS: list[EcoFlowSensorDef] = [
+    *CMSCORE_SENSORS,
     EcoFlowSensorDef(
         "grid_l1_voltage_v",
         "Grid L1 Voltage",
@@ -9187,18 +9483,7 @@ SMARTPANEL40_SENSORS: list[EcoFlowSensorDef] = [
         disabled_by_default=True,
         enhanced_only=True,
     ),
-    EcoFlowSensorDef(
-        "backup_reserve_pct",
-        "Backup Reserve",
-        "%",
-        None,
-        "measurement",
-        "mdi:battery-lock",
-        entity_category="diagnostic",
-        suggested_display_precision=0,
-        disabled_by_default=True,
-        enhanced_only=True,
-    ),
+    _CMS_BACKUP_RESERVE_SENSOR,
     # Grid-code block, sent once per full state: the nominal values the
     # panel is configured for, not live measurements.
     EcoFlowSensorDef(
@@ -9332,6 +9617,189 @@ SMARTPANEL40_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
         label_key=f"circuit_{_circuit}_name",
     )
     for _circuit in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1)
+]
+
+
+# OCEAN Pro inverter and battery (`HR51`, #427). Enhanced mode only and
+# read-only: both recordings came over the app channel. The six system figures
+# are the panel's own definitions (`CMSCORE_SENSORS`), so a home with both
+# units shows the same Battery SOC figure on both device pages. The battery's
+# lifetime counters come from the pack's own heartbeat; there are no PV, grid
+# or load energy counters, for the same reason as on the panel.
+def _build_ocean_pro_pv_string_sensor(string: int) -> EcoFlowSensorDef:
+    return EcoFlowSensorDef(
+        f"pv_string_{string}_power_w",
+        f"PV String {string} Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:solar-panel",
+        suggested_display_precision=0,
+        # The PowerOcean's per-string labels, extended by a fifth string.
+        translation_key=f"mppt_pv{string}_power_w",
+        enhanced_only=True,
+    )
+
+
+def _build_ocean_pro_inverter_leg_sensors(leg: int) -> list[EcoFlowSensorDef]:
+    l_ = f"inverter_ac_l{leg}"
+    return [
+        EcoFlowSensorDef(
+            f"{l_}_voltage_v",
+            f"Inverter L{leg} Voltage",
+            "V",
+            "voltage",
+            "measurement",
+            "mdi:sine-wave",
+            suggested_display_precision=0,
+            enhanced_only=True,
+        ),
+        EcoFlowSensorDef(
+            f"{l_}_current_a",
+            f"Inverter L{leg} Current",
+            "A",
+            "current",
+            "measurement",
+            "mdi:current-ac",
+            suggested_display_precision=2,
+            enhanced_only=True,
+        ),
+        # Signed as the unit reports it: negative while the inverter delivers.
+        EcoFlowSensorDef(
+            f"{l_}_power_w",
+            f"Inverter L{leg} Power",
+            "W",
+            "power",
+            "measurement",
+            "mdi:flash",
+            suggested_display_precision=0,
+            enhanced_only=True,
+        ),
+    ]
+
+
+def _build_ocean_pro_device_temperature_sensor(n: int) -> EcoFlowSensorDef:
+    return EcoFlowSensorDef(
+        f"device_temperature_{n}_c",
+        f"Device Temperature {n}",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        entity_category="diagnostic",
+        suggested_display_precision=1,
+        disabled_by_default=True,
+        enhanced_only=True,
+    )
+
+
+OCEANPRO_SENSORS: list[EcoFlowSensorDef] = [
+    *CMSCORE_SENSORS,
+    *[_build_ocean_pro_pv_string_sensor(n) for n in range(1, 6)],
+    *_build_ocean_pro_inverter_leg_sensors(1),
+    *_build_ocean_pro_inverter_leg_sensors(2),
+    EcoFlowSensorDef(
+        "battery_stored_energy_wh",
+        "Battery Remaining Energy",
+        "Wh",
+        "energy_storage",
+        "measurement",
+        "mdi:battery-clock",
+        suggested_display_precision=0,
+        translation_key="batt_remaining_wh",
+        enhanced_only=True,
+    ),
+    # Lifetime counters of the battery pack, Wh on the wire, published in kWh
+    # only when above zero and not the unset placeholder (see the parser).
+    EcoFlowSensorDef(
+        "batt_charge_energy_kwh",
+        "Battery Charge Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:battery-charging",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_discharge_energy_kwh",
+        "Battery Discharge Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:battery",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    _CMS_BACKUP_RESERVE_SENSOR,
+    # The pack's own figures. Battery SOC above is the system figure (254/21
+    # field 262); the pack's SoC is a separate reading, not a fallback for it,
+    # so it carries no battery device class.
+    EcoFlowSensorDef(
+        "battery_pack_soc_pct",
+        "Battery Pack SOC",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery",
+        entity_category="diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "battery_pack_soh_pct",
+        "Battery SOH",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery-heart-variant",
+        entity_category="diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        translation_key="bp_soh_pct",
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "battery_pack_cycles",
+        "Battery Cycles",
+        None,
+        None,
+        "total_increasing",
+        "mdi:battery-sync",
+        entity_category="diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        translation_key="bp_cycles",
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "grid_frequency_hz",
+        "Grid Frequency",
+        "Hz",
+        "frequency",
+        "measurement",
+        "mdi:sine-wave",
+        entity_category="diagnostic",
+        suggested_display_precision=2,
+        disabled_by_default=True,
+        translation_key="pcs_ac_freq_hz",
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "inverter_temperature_c",
+        "Inverter Temp",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        entity_category="diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        translation_key="inv_out_temp_c",
+        enhanced_only=True,
+    ),
+    *[_build_ocean_pro_device_temperature_sensor(n) for n in range(1, 6)],
 ]
 
 
@@ -10041,7 +10509,8 @@ POWERPULSE2_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # same accessory gate as the cable lock binary sensor above, and send through
 # that PowerOcean; without one they are created on the first heartbeat and
 # send on the wallbox's own topic (PLAN-140). Two or more PowerOceans get no
-# buttons. The platform setup decides the route, not this list.
+# buttons. The platform setup decides the route, not this list. A PowerOcean
+# that reports a PowerPulse 1 gets the same two buttons from this list (#731).
 POWERPULSE2_BUTTONS: list[EcoFlowButtonDef] = [
     EcoFlowButtonDef(
         "ev_start_charging",
@@ -10277,6 +10746,16 @@ POWERPULSE2_SWITCHES: list[EcoFlowSwitchDef] = [
     ),
 ]
 
+# The PowerPulse 2 controls a row with `settings_controls` False withholds
+# (#725): every wallbox switch (the settings bits and the display switches),
+# the display brightness numbers and the phase setting. Derived from the
+# definitions, so a new switch or display key is covered without a second list.
+POWERPULSE2_SETTINGS_CONTROL_KEYS: frozenset[str] = frozenset(
+    {defn.key for defn in POWERPULSE2_SWITCHES}
+    | set(POWERPULSE2_DISPLAY_KEYS)
+    | {"ev_phase_setting"}
+)
+
 
 # =====================================================================
 # Power → Energy mappings (Riemann sum integration per device type)
@@ -10334,6 +10813,8 @@ STREAM_POWER_TO_ENERGY: dict[str, str] = {
     "home_w": "home_energy_kwh",
     "batt_charge_power_w": "batt_charge_energy_kwh",
     "batt_discharge_power_w": "batt_discharge_energy_kwh",
+    "unit_batt_charge_power_w": "unit_batt_charge_energy_kwh",
+    "unit_batt_discharge_power_w": "unit_batt_discharge_energy_kwh",
 }
 
 STREAM_ENERGY_FROM_API: list[tuple[str, str]] = []

@@ -38,6 +38,7 @@ from custom_components.ecoflow_energy.const import (
     STREAM_SWITCHES,
     STREAMAC5000_BINARY_SENSORS,
     STREAMAC5000_SENSORS,
+    STREAMFEEDIN_SWITCHES,
     EcoFlowBinarySensorDef,
     EcoFlowNumberDef,
     EcoFlowSensorDef,
@@ -148,15 +149,25 @@ class TestSwitchDefsRouting:
         assert _get_switch_defs(DEVICE_TYPE_DELTA) is DELTA2MAX_SWITCHES
 
     def test_stream_switches(self) -> None:
-        """The outlet switches sit behind the same write gate as the limits,
-        so an empty serial withholds them exactly as it does there: a write
-        with no serial cannot be addressed anyway."""
+        """The outlet switches sit behind their own gate, which the Stream
+        Ultra (BK11) shares with the AC Pro (#677). An empty serial withholds
+        them as it does the limits: a write with no serial cannot be
+        addressed anyway."""
         assert _get_switch_defs(DEVICE_TYPE_STREAM) == []
         assert (
             _get_switch_defs(DEVICE_TYPE_STREAM, "BK31TEST00000001") is STREAM_SWITCHES
         )
-        assert _get_switch_defs(DEVICE_TYPE_STREAM, "BK11TEST00000001") == []
-        assert _get_switch_defs(DEVICE_TYPE_STREAM, "BK12TEST00000001") == []
+        assert (
+            _get_switch_defs(DEVICE_TYPE_STREAM, "BK11TEST00000001") is STREAM_SWITCHES
+        )
+        # The Stream Pro has the outlets (#761), no Feed-in switch.
+        assert (
+            _get_switch_defs(DEVICE_TYPE_STREAM, "BK12TEST00000001") is STREAM_SWITCHES
+        )
+        # The Ultra X has the outlets too (#753), beside its Feed-in switch.
+        assert _get_switch_defs(DEVICE_TYPE_STREAM, "BK61TEST00000001") == (
+            STREAM_SWITCHES + STREAMFEEDIN_SWITCHES
+        )
 
     def test_powerocean_switches_are_the_schedule_slots(self):
         """The only PowerOcean switches are the one per scheduled task on
@@ -169,7 +180,7 @@ class TestSwitchDefsRouting:
             f"{prefix}_{index}_enabled"
             for prefix in POWEROCEAN_SCHEDULE_PREFIXES
             for index in range(1, SCHEDULE_MAX_INDEX + 1)
-        }
+        } | {"ev_plug_and_play", "ev_continuous_charging", "ev_battery_discharge_block"}
         assert all(d.accessory and d.enhanced_only for d in defs)
 
 

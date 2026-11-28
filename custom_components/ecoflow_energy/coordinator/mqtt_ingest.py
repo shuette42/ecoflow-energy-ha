@@ -13,6 +13,7 @@ from ..const import (
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_DELTA_PRO_ULTRA,
     DEVICE_TYPE_OCEAN2,
+    DEVICE_TYPE_OCEAN_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_POWERSTREAM,
@@ -47,14 +48,17 @@ from ..ecoflow.parsers.delta3_proto import (
 from ..ecoflow.parsers.delta_http import parse_delta_http_quota
 from ..ecoflow.parsers.delta_pro_ultra_proto import parse_delta_pro_ultra_message
 from ..ecoflow.parsers.ocean2_proto import parse_ocean2_proto_message
+from ..ecoflow.parsers.ocean_pro_proto import parse_hr51_proto_message
 from ..ecoflow.parsers.powerocean_http import parse_powerocean_http_quota
 from ..ecoflow.parsers.powerocean_proto import (
+    HEATING_ROD_BARE_SHARE_REPORT_KEY,
     HEATING_ROD_POWER_SOURCE_TO_SENSOR,
     flatten_heartbeat,
     remap_bp_keys,
     remap_ems_param_change_keys,
     remap_ems_state_keys,
     remap_ev_charging_keys,
+    remap_ev_timer_task_keys,
     remap_heating_rod_keys,
     remap_heating_rod_power_source_keys,
     remap_parallel_unit_keys,
@@ -81,7 +85,11 @@ from ..ecoflow.parsers.smartplug import (
 )
 from ..ecoflow.parsers.solar_tracker_proto import parse_solar_tracker_message
 from ..ecoflow.parsers.stream_ac5000_proto import parse_stream_ac5000_message
-from ..ecoflow.parsers.stream_http import parse_stream_quota
+from ..ecoflow.parsers.stream_http import (
+    parse_stream_quota,
+    peek_stream_quota_values,
+    unmapped_stream_quota_keys,
+)
 from ..ecoflow.parsers.stream_proto import parse_stream_proto_message
 from ..ecoflow.parsers.wave3_proto import parse_wave3_message
 from ..ecoflow.proto.runtime import (
@@ -365,6 +373,14 @@ class MqttIngestMixin(_Base):
         self._frame_unknown_fields = {}
         if not self._enhanced_mode:
             return
+        if parsed and HEATING_ROD_BARE_SHARE_REPORT_KEY in parsed:
+            # The bare share report offer is a note for `_apply_data`, not a
+            # reading this frame carried (#700).
+            parsed = {
+                key: value
+                for key, value in parsed.items()
+                if key != HEATING_ROD_BARE_SHARE_REPORT_KEY
+            }
         try:
             secrets = self._frame_secrets()
             if not is_proto_frame(payload):
@@ -652,6 +668,10 @@ class MqttIngestMixin(_Base):
                 # `_device_data.update()` is the merge that keeps the rest.
                 if self.device_type == DEVICE_TYPE_SMART_PANEL_40:
                     return parse_hr61_proto_message(payload)
+                # OCEAN Pro (#427): the panel's 254/21 table plus its own
+                # fields and the pack heartbeat, incremental the same way.
+                if self.device_type == DEVICE_TYPE_OCEAN_PRO:
+                    return parse_hr51_proto_message(payload)
                 # DELTA Pro Ultra (#464): its own `cmd_func` 2 headers, and
                 # incremental as well. A frame with nothing the parser reads
                 # returns None, the caller's "nothing to merge" signal.
@@ -703,6 +723,19 @@ class MqttIngestMixin(_Base):
                         payload_obj = data.get("params")
                     if not isinstance(payload_obj, dict):
                         payload_obj = data
+                    # Names of the keys the parser drops, for diagnostics
+                    # (#702). Standard Mode only: this is the Developer API
+                    # push, and Enhanced Mode has no such quota.
+                    if not self._enhanced_mode:
+                        if not self.stream_push_unmapped_keys_full:
+                            self._note_stream_push_unmapped_keys(
+                                *unmapped_stream_quota_keys(payload_obj)
+                            )
+                        # Values of a fixed key list; the names cap above
+                        # must not stop them.
+                        self._note_stream_push_peek(
+                            *peek_stream_quota_values(payload_obj)
+                        )
                     parsed = parse_stream_quota(payload_obj)
                     return parsed if parsed else None
                 # PowerStream in Standard mode: the vendor documents the
@@ -796,6 +829,10 @@ class MqttIngestMixin(_Base):
                 # `_device_data.update()` is the merge that keeps the rest.
                 if self.device_type == DEVICE_TYPE_SMART_PANEL_40:
                     return parse_hr61_proto_message(payload)
+                # OCEAN Pro (#427): the panel's 254/21 table plus its own
+                # fields and the pack heartbeat, incremental the same way.
+                if self.device_type == DEVICE_TYPE_OCEAN_PRO:
+                    return parse_hr51_proto_message(payload)
                 # DELTA Pro Ultra (#464): its own `cmd_func` 2 headers, and
                 # incremental as well. A frame with nothing the parser reads
                 # returns None, the caller's "nothing to merge" signal.
@@ -908,6 +945,8 @@ class MqttIngestMixin(_Base):
         # question this answers is how often the choice of copy mattered, and
         # a bundle with three copies still only made one choice.
         bundle_diverged = False
+        # A 212/33 that carried neither the total nor a share (#700).
+        bare_power_source = False
         for result in results:
             try:
                 header = result.headers[0] if result.headers else {}
@@ -957,14 +996,20 @@ class MqttIngestMixin(_Base):
                 if result.mapped.get("_is_ev_charging_param"):
                     merged.update(remap_ev_charging_keys(raw))
                     continue
+                if result.mapped.get("_is_ev_timer_task"):
+                    merged.update(remap_ev_timer_task_keys(raw))
+                    continue
                 if result.mapped.get("_is_heating_rod_param"):
                     rod = remap_heating_rod_keys(raw)
                     merged.update(rod)
-                    # The 212/33 report may stop when the rod stops, which
-                    # would leave the shares at their last value. A rod
-                    # drawing 0 W draws nothing from any source, so a share
-                    # already published drops to 0. Never created from here:
-                    # a rod that never sent 212/33 gets no share sensors.
+                    # A rod drawing 0 W draws nothing from any source, so a
+                    # share already published drops to 0 with it, without
+                    # waiting for the next 212/33. Never created from here:
+                    # this is the power report, not the share report, and a
+                    # rod that never sent 212/33 gets no share sensors. The
+                    # bare-212/33 rule (`_resolve_bare_share_report`) does
+                    # create them, because there the rod itself sent the
+                    # share report.
                     if rod.get("heating_rod_power_w") == 0.0:
                         for share_key in HEATING_ROD_POWER_SOURCE_TO_SENSOR.values():
                             if (
@@ -975,6 +1020,12 @@ class MqttIngestMixin(_Base):
                     continue
                 if result.mapped.get("_is_heating_rod_power_source"):
                     merged.update(remap_heating_rod_power_source_keys(raw))
+                    # The bare serial: no total and no share. Offered after
+                    # the loop, decided in `_apply_data`.
+                    if "hr_total_power" not in raw and not (
+                        raw.keys() & HEATING_ROD_POWER_SOURCE_TO_SENSOR.keys()
+                    ):
+                        bare_power_source = True
                     continue
                 # The scheduled charge tasks, the whole list at once. An empty
                 # payload is an empty list rather than a header with nothing
@@ -1010,6 +1061,15 @@ class MqttIngestMixin(_Base):
 
         if bundle_diverged:
             self._schedule_divergent_bundles += 1
+
+        # A bare 212/33 reads as all sources at 0 W, but only while Heating Rod
+        # Power is known at 0 W (#700). This runs on the Paho thread ahead of
+        # the apply queue, so the store here can lag a 212/8 still waiting to
+        # be applied: only offer the report, `_apply_data` decides on the loop
+        # (`_resolve_bare_share_report`). Offered after the loop, so a 212/8 in
+        # the same envelope is in `merged` whatever the header order.
+        if bare_power_source:
+            merged[HEATING_ROD_BARE_SHARE_REPORT_KEY] = True
 
         # A coupled PowerPulse 2's settings, relayed on `241/3` (#553). They
         # belong to the wallbox, not to this device: `_apply_data` pops the

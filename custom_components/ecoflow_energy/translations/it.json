@@ -468,6 +468,9 @@
       "mppt_pv4_power_w": {
         "name": "Potenza stringa PV 4"
       },
+      "mppt_pv5_power_w": {
+        "name": "Potenza stringa PV 5"
+      },
       "mppt_pv4_voltage_v": {
         "name": "Tensione stringa PV 4"
       },
@@ -1660,6 +1663,9 @@
       "scheduled_charge_soc_target": {
         "name": "SoC obiettivo carica programmata"
       },
+      "scheduled_tasks": {
+        "name": "Attività programmate"
+      },
       "ev_charge_power_w": {
         "name": "Potenza di ricarica wallbox"
       },
@@ -1680,6 +1686,9 @@
       },
       "ev_vehicle_id": {
         "name": "Veicolo wallbox"
+      },
+      "ev_scheduled_tasks": {
+        "name": "Programmazione di ricarica wallbox"
       },
       "ev_charge_status": {
         "name": "Stato ricarica wallbox",
@@ -2823,6 +2832,42 @@
       },
       "other_vehicle_energy": {
         "name": "Energia di ricarica completata wallbox non assegnata"
+      },
+      "battery_pack_soc_pct": {
+        "name": "SOC pack batteria"
+      },
+      "inverter_ac_l1_voltage_v": {
+        "name": "Tensione inverter L1"
+      },
+      "inverter_ac_l1_current_a": {
+        "name": "Corrente inverter L1"
+      },
+      "inverter_ac_l1_power_w": {
+        "name": "Potenza inverter L1"
+      },
+      "inverter_ac_l2_voltage_v": {
+        "name": "Tensione inverter L2"
+      },
+      "inverter_ac_l2_current_a": {
+        "name": "Corrente inverter L2"
+      },
+      "inverter_ac_l2_power_w": {
+        "name": "Potenza inverter L2"
+      },
+      "device_temperature_1_c": {
+        "name": "Temperatura dispositivo 1"
+      },
+      "device_temperature_2_c": {
+        "name": "Temperatura dispositivo 2"
+      },
+      "device_temperature_3_c": {
+        "name": "Temperatura dispositivo 3"
+      },
+      "device_temperature_4_c": {
+        "name": "Temperatura dispositivo 4"
+      },
+      "device_temperature_5_c": {
+        "name": "Temperatura dispositivo 5"
       }
     },
     "binary_sensor": {
@@ -2842,10 +2887,10 @@
         "name": "Relè"
       },
       "ac_outlet_1_enabled": {
-        "name": "Presa AC 1"
+        "name": "Stato presa AC 1"
       },
       "ac_outlet_2_enabled": {
-        "name": "Presa AC 2"
+        "name": "Stato presa AC 2"
       },
       "afci_fault_ch1": {
         "name": "Guasto AFCI stringa 1"
@@ -3110,6 +3155,12 @@
       }
     },
     "switch": {
+      "scheduled_charge_task": {
+        "name": "Attività di carica programmata {slot}"
+      },
+      "scheduled_discharge_task": {
+        "name": "Attività di scarica programmata {slot}"
+      },
       "ac_switch": {
         "name": "Uscita AC"
       },
@@ -3136,6 +3187,9 @@
       },
       "ac_out_switch": {
         "name": "Uscita AC"
+      },
+      "usb_out_switch": {
+        "name": "Uscita USB"
       },
       "ac2_out_switch": {
         "name": "Uscita AC 2"
@@ -3961,8 +4015,8 @@
     "powerglow_target_temp_range": {
       "message": "La resistenza di riscaldamento accetta una temperatura obiettivo compresa tra {min} e {max} °C."
     },
-    "powerglow_write_in_progress": {
-      "message": "Un comando precedente è ancora in attesa della conferma della resistenza di riscaldamento. Riprova quando sarà stato confermato."
+    "accessory_write_in_progress": {
+      "message": "Un comando precedente è ancora in attesa della conferma del dispositivo. Riprova quando sarà stato confermato."
     },
     "powerpulse_action_in_progress": {
       "message": "Un comando precedente è ancora in attesa della conferma della wallbox. Riprova quando sarà stato confermato."
@@ -4048,6 +4102,9 @@
     "powerpulse_phase_setting_needs_powerocean": {
       "message": "L'impostazione delle fasi può essere cambiata solo tramite un PowerOcean nello stesso account; questa voce non ne ha nessuno."
     },
+    "powerpulse_setting_not_supported": {
+      "message": "Questo modello di wallbox non accetta ancora questa impostazione da Home Assistant; non è stato inviato nulla."
+    },
     "powerpulse_phase_setting_not_confirmed": {
       "message": "La wallbox non ha riportato la nuova impostazione delle fasi entro il tempo consentito. Ultima impostazione riportata: {reported}."
     },
@@ -4077,6 +4134,18 @@
     },
     "battery_command_failed": {
       "message": "Il dispositivo non ha confermato il comando della batteria. Controlla la connessione e riprova."
+    },
+    "wallbox_not_confirmed": {
+      "message": "La wallbox non ha riportato la nuova impostazione entro il tempo consentito. I suoi controlli mostrano ciò che riporta."
+    },
+    "wallbox_not_delivered": {
+      "message": "Non è stato possibile inviare il comando alla wallbox."
+    },
+    "wallbox_not_reported": {
+      "message": "Il PowerOcean non ha ancora comunicato i dati della wallbox. Attendi la sua prossima comunicazione."
+    },
+    "wallbox_offline": {
+      "message": "La connessione del PowerOcean non è attiva, quindi il comando per la wallbox non può essere inviato."
     }
   }
 }

@@ -9,7 +9,7 @@ Based on the public EcoFlow Portal JavaScript bundle.
 
 import time
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from .const import (
     POWERPULSE2_DISPLAY_BLOCK_LENGTHS,
@@ -378,9 +378,10 @@ def build_powerpulse_param_set_current_payload(
     match the captured frames.
 
     Args:
-        max_current_a: The new maximum current in whole amps, 6-16
-            inclusive - the range the owner's sweep covered end to end
-            (comment on #7, 2026-09-10T14:44:43Z).
+        max_current_a: The new maximum current in whole amps, from 6 to
+            the ceiling of the wallbox's row in `POWERPULSE_CONTROLS` (16 on
+            `C376`/`C374`, the range the owner's sweep covered end to end on
+            #7; 32 on `C371`, #725). An unregistered prefix raises.
         dev_addr: The wallbox's bus address as reported by its own settings
             message (`EDevRunDataSync`, 241/44) - 215 on every capture on
             file, never a constant assumed by this function.
@@ -389,12 +390,13 @@ def build_powerpulse_param_set_current_payload(
             carried in the envelope's field 25.
         seq: Sequence number. Default 0 generates from timestamp.
     """
-    if type(max_current_a) is not int or not (6 <= max_current_a <= 16):
-        raise ValueError(
-            f"max_current_a must be an int in 6..16, got {max_current_a!r}"
-        )
     _validate_powerpulse_serial("dev_sn", dev_sn)
     _validate_powerpulse_serial("powerocean_sn", powerocean_sn)
+    low, high = POWERPULSE_MIN_CURRENT_A, _powerpulse_max_current_a(dev_sn)
+    if type(max_current_a) is not int or not (low <= max_current_a <= high):
+        raise ValueError(
+            f"max_current_a must be an int in {low}..{high}, got {max_current_a!r}"
+        )
 
     dev_info = _build_powerpulse_dev_info(dev_addr, dev_sn)
     pile_param_set = encode_field_varint(3, max_current_a * 10)
@@ -463,15 +465,22 @@ def build_powerpulse_param_set_mode_payload(
 # the read numbers of the settings report: 1 switch bits, 2 work mode, 4 Solar
 # minimum current (deci-amps), 5 phase specified (0 Auto, 1 one phase, 2 three
 # phases) and 6 Custom current (deci-amps). Field 3 (the maximum current) has
-# its own builder and is not accepted here. The current range is the app's
-# 6-16 A.
+# its own builder and is not accepted here. The two current fields take 6 A up
+# to the wallbox's own ceiling (`POWERPULSE_CONTROLS`), in deci-amps.
 _PILE_PARAM_SET_BOUNDS: dict[int, tuple[int, int]] = {
     1: (0, 255),
     2: (1, 4),
-    4: (60, 160),
     5: (0, 2),
-    6: (60, 160),
 }
+_PILE_PARAM_SET_CURRENT_FIELDS: tuple[int, ...] = (4, 6)
+
+
+def _pile_param_set_bounds(dev_sn: str) -> dict[int, tuple[int, int]]:
+    """Return every writable settings field with its bounds for this wallbox."""
+    current = (POWERPULSE_MIN_CURRENT_A * 10, _powerpulse_max_current_a(dev_sn) * 10)
+    bounds = dict(_PILE_PARAM_SET_BOUNDS)
+    bounds.update(dict.fromkeys(_PILE_PARAM_SET_CURRENT_FIELDS, current))
+    return bounds
 
 
 def build_powerpulse_param_set_settings_payload(
@@ -497,9 +506,11 @@ def build_powerpulse_param_set_settings_payload(
     Args:
         fields: Write field number -> value. Accepted keys and inclusive
             ranges: 1 switch bits (0-255), 2 work mode (1-4), 4 Solar minimum
-            current in deci-amps (60-160), 5 phase specified (0-2) and 6
-            Custom current in deci-amps (60-160). Must not be empty; values
-            must be `int` (not `bool`, not `float`).
+            current in deci-amps, 5 phase specified (0-2) and 6 Custom
+            current in deci-amps; both currents run from 60 to ten times the
+            wallbox's ceiling in `POWERPULSE_CONTROLS` (160 on `C376`/`C374`,
+            320 on `C371`). Must not be empty; values must be `int` (not
+            `bool`, not `float`). An unregistered prefix raises.
         dev_addr: The wallbox's bus address as reported by its own settings
             message (`EDevRunDataSync`, 241/44).
         dev_sn: The wallbox's 16-character serial, from the same report.
@@ -509,19 +520,20 @@ def build_powerpulse_param_set_settings_payload(
     """
     if not isinstance(fields, dict) or not fields:
         raise ValueError("fields must be a non-empty dict of field number -> value")
+    _validate_powerpulse_serial("dev_sn", dev_sn)
+    _validate_powerpulse_serial("powerocean_sn", powerocean_sn)
+    bounds = _pile_param_set_bounds(dev_sn)
     for field_num, value in fields.items():
-        if type(field_num) is not int or field_num not in _PILE_PARAM_SET_BOUNDS:
+        if type(field_num) is not int or field_num not in bounds:
             raise ValueError(
                 f"field {field_num!r} is not writable here, "
-                f"expected one of {sorted(_PILE_PARAM_SET_BOUNDS)}"
+                f"expected one of {sorted(bounds)}"
             )
-        low, high = _PILE_PARAM_SET_BOUNDS[field_num]
+        low, high = bounds[field_num]
         if type(value) is not int or not (low <= value <= high):
             raise ValueError(
                 f"field {field_num} must be an int in {low}..{high}, got {value!r}"
             )
-    _validate_powerpulse_serial("dev_sn", dev_sn)
-    _validate_powerpulse_serial("powerocean_sn", powerocean_sn)
 
     dev_info = _build_powerpulse_dev_info(dev_addr, dev_sn)
     pile_param_set = b"".join(
@@ -677,20 +689,24 @@ def build_powerpulse_standalone_current_ctrl_payload(
     wallbox's own serial in field 25, `cmd_func` 2.
 
     Args:
-        current_a: The new charge current in whole amps, 6-16 inclusive -
-            the same bound source as the sibling route's maximum current
-            (`POWERPULSE2_MAX_CURRENT_RANGE_A`); the floor is not otherwise
-            evidenced in the recording (60 is both the lowest value seen and
-            the device's resting value).
+        current_a: The new charge current in whole amps, from 6 to the
+            wallbox's ceiling in `POWERPULSE_CONTROLS` - the same bound
+            source as the sibling route's maximum current; the floor is not
+            otherwise evidenced in the recording (60 is both the lowest value
+            seen and the device's resting value). An unregistered prefix
+            raises.
         device_sn: The wallbox's own 16-character serial (the coordinator's
             `device_sn`), not the accessory descriptor.
         seq: Sequence number. Default 0 generates from timestamp.
     """
-    if type(current_a) is not int or not (6 <= current_a <= 16):
-        raise ValueError(f"current_a must be an int in 6..16, got {current_a!r}")
     if len(device_sn) != 16 or not device_sn.isascii() or not device_sn.isalnum():
         raise ValueError(
             f"device_sn must be 16 alphanumeric ASCII characters, got {device_sn!r}"
+        )
+    low, high = POWERPULSE_MIN_CURRENT_A, _powerpulse_max_current_a(device_sn)
+    if type(current_a) is not int or not (low <= current_a <= high):
+        raise ValueError(
+            f"current_a must be an int in {low}..{high}, got {current_a!r}"
         )
 
     pdata = encode_field_varint(5, current_a * 10) + encode_field_varint(7, 2)
@@ -719,6 +735,55 @@ def powerglow_max_power_w(hr_sn: str) -> int:
     return _POWERGLOW_MAX_POWER_W_BY_PREFIX.get(
         hr_sn[:4], _POWERGLOW_MAX_POWER_W_DEFAULT
     )
+
+
+class PowerPulseControls(NamedTuple):
+    """What may be written to one PowerPulse 2 variant (#725).
+
+    ``max_current_a`` is the highest current in whole amps the Maximum and
+    the Custom Charging Current may carry (the Custom one is further held at
+    or below the reported Maximum). ``own_route`` admits the controls on the
+    wallbox's own topic (2/81, no PowerOcean in the entry).
+    ``settings_controls`` admits the settings switches, the phase setting and
+    the display controls. ``solar_min_current_a`` is the highest Solar
+    Minimum Current in whole amps.
+    """
+
+    max_current_a: int
+    own_route: bool
+    settings_controls: bool
+    solar_min_current_a: int
+
+
+# The PowerPulse 2 variants that may be written to, keyed by serial prefix. A
+# prefix not listed here stays read-only. `C376`/`C374`: the 6-16 A sweep on
+# #7 and every control on both routes. `C371`: maximum and custom current
+# written and read back up to 32 A, start/stop through a PowerOcean; no app
+# write on its own topic and no confirmed settings or display write (#725).
+# The Solar Minimum Current ends at 16 A on every variant: the app stops it
+# there on a C371 with the Maximum Current at 32 A (#725 app screenshots).
+# This table is the only copy; callers ask `powerpulse_controls`.
+POWERPULSE_MIN_CURRENT_A = 6
+POWERPULSE_CONTROLS: dict[str, PowerPulseControls] = {
+    "C376": PowerPulseControls(16, True, True, 16),
+    "C374": PowerPulseControls(16, True, True, 16),
+    "C371": PowerPulseControls(32, False, False, 16),
+}
+
+
+def powerpulse_controls(device_sn: str) -> PowerPulseControls | None:
+    """Return the control row for this wallbox serial, or None (read-only)."""
+    return POWERPULSE_CONTROLS.get(device_sn[:4].upper())
+
+
+def _powerpulse_max_current_a(device_sn: str) -> int:
+    """Return the current ceiling for this wallbox; unregistered raises."""
+    row = powerpulse_controls(device_sn)
+    if row is None:
+        raise ValueError(
+            f"PowerPulse prefix {device_sn[:4]!r} has no registered controls"
+        )
+    return row.max_current_a
 
 
 def _powerglow_int(name: str, value: object, minimum: int, maximum: int) -> int:
@@ -818,6 +883,119 @@ def build_powerglow_param_set_payload(
         )
     return _build_powerocean_set_envelope(
         pdata, cmd_id=99, seq=seq, cmd_func=212, device_sn=device_sn
+    )
+
+
+# The PowerPulse 1 settings a PowerOcean carries for its wallbox (#731):
+# builder keyword -> field of the write. Each is read back on the next 209/8
+# report (`remap_ev_charging_keys`).
+_WALLBOX_SETTING_FIELDS: dict[str, int] = {
+    "plug_and_play": 4,
+    "work_mode": 5,
+    "battery_discharge_block": 6,
+    "continuous_charging": 7,
+}
+WALLBOX_WORK_MODES: dict[str, int] = {"fast": 1, "solar": 2}
+
+
+def build_wallbox_param_set_payload(
+    ev_sn: str,
+    device_sn: str,
+    *,
+    seq: int = 0,
+    **setting: bool | int,
+) -> bytes:
+    """Build EVChargingParamSet (209/99): write one PowerPulse 1 setting.
+
+    Sent on the PowerOcean's own set topic, the same way the app writes it
+    (#731, ten app writes of one recording). `pdata` is field 1 the wallbox's
+    16-character serial, field 2 a float 0.0 (the app sends it in every
+    write), then exactly one setting: `plug_and_play` (bool), `work_mode`
+    (1 fast, 2 solar), `battery_discharge_block` (bool, on means the home
+    battery does not feed the car) or `continuous_charging` (bool, written as
+    the whole switch value). A zero is sent explicitly: a write that leaves
+    it out carries no setting at all.
+
+    The envelope is not the PowerOcean default: the recorded writes carry no
+    check type, product id 1, version 19 and an Android client, the same
+    header as the scheduled-task writes.
+
+    Raises:
+        ValueError: if not exactly one setting is given, a value has the
+            wrong type or range, or a serial is not 16 alphanumeric ASCII
+            characters.
+    """
+    if len(setting) != 1 or not setting.keys() <= _WALLBOX_SETTING_FIELDS.keys():
+        raise ValueError(
+            f"exactly one of {sorted(_WALLBOX_SETTING_FIELDS)} must be given, "
+            f"got {sorted(setting)}"
+        )
+    _validate_powerpulse_serial("ev_sn", ev_sn)
+    _validate_powerpulse_serial("device_sn", device_sn)
+    ((name, value),) = setting.items()
+    if name == "work_mode":
+        if type(value) is not int or value not in WALLBOX_WORK_MODES.values():
+            raise ValueError(f"work_mode must be 1 or 2, got {value!r}")
+        wire = value
+    else:
+        if type(value) is not bool:
+            raise ValueError(f"{name} must be a bool, got {value!r}")
+        wire = 1 if value else 0
+
+    pdata = (
+        encode_field_bytes(1, ev_sn.encode("ascii"))
+        + encode_field_fixed32(2, 0.0)
+        + encode_field_varint(_WALLBOX_SETTING_FIELDS[name], wire)
+    )
+    return _build_powerocean_set_envelope(
+        pdata,
+        cmd_id=99,
+        seq=seq,
+        device_sn=device_sn,
+        check_type=None,
+        product_id=1,
+        version=19,
+        source="android",
+        cmd_func=209,
+    )
+
+
+def build_wallbox_charge_action_payload(
+    ev_sn: str,
+    device_sn: str,
+    *,
+    action: Literal["start", "stop"],
+    seq: int = 0,
+) -> bytes:
+    """Build EVChargingAppCtrl (209/100): start or stop a PowerPulse 1 session.
+
+    Sent on the PowerOcean's own set topic, the same way the app writes it
+    (#731, four app writes of one recording). `pdata` is field 1 the wallbox's
+    16-character serial and field 2 the control: 2 starts charging, 1 stops
+    it. The envelope is the one of the setting writes (`cmd_id` aside). The
+    parameter write the app sends after it is not part of this command.
+
+    Raises:
+        ValueError: if `action` is not "start" or "stop", or a serial is not
+            16 alphanumeric ASCII characters.
+    """
+    if action not in ("start", "stop"):
+        raise ValueError(f"action must be 'start' or 'stop', got {action!r}")
+    _validate_powerpulse_serial("ev_sn", ev_sn)
+    _validate_powerpulse_serial("device_sn", device_sn)
+    pdata = encode_field_bytes(1, ev_sn.encode("ascii")) + encode_field_varint(
+        2, 2 if action == "start" else 1
+    )
+    return _build_powerocean_set_envelope(
+        pdata,
+        cmd_id=100,
+        seq=seq,
+        device_sn=device_sn,
+        check_type=None,
+        product_id=1,
+        version=19,
+        source="android",
+        cmd_func=209,
     )
 
 
@@ -1184,9 +1362,11 @@ _TOU_TASK_OPERATIONS = ("arm", "disarm", "power")
 def _tou_task_window(value: object) -> int:
     """Check one packed `start | end << 16` window, in minutes since midnight.
 
-    Refuses anything that cannot be a time of day, with the same bound the
-    read path applies in `_format_window`: an edge is a minute of the day,
-    0 to 1439. Not the device's own answer - no capture has ever shown a
+    Refuses anything that cannot be a time of day: an edge is a minute of the
+    day, 0 to 1439. The read path in `_format_window` is wider on the end half,
+    which may be 1440 (`24:00`, seen on #714), so a window that ends at
+    midnight is shown but not written back until a capture shows the device
+    accepting it. Not the device's own answer - no capture has ever shown a
     rejection, because no capture has ever tried a window outside a day.
     """
     if isinstance(value, bool) or not isinstance(value, int):

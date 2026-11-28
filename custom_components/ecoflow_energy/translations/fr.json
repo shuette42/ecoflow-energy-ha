@@ -468,6 +468,9 @@
       "mppt_pv4_power_w": {
         "name": "Puissance chaîne PV 4"
       },
+      "mppt_pv5_power_w": {
+        "name": "Puissance chaîne PV 5"
+      },
       "mppt_pv4_voltage_v": {
         "name": "Tension chaîne PV 4"
       },
@@ -1660,6 +1663,9 @@
       "scheduled_charge_soc_target": {
         "name": "SoC cible de charge planifiée"
       },
+      "scheduled_tasks": {
+        "name": "Tâches planifiées"
+      },
       "ev_charge_power_w": {
         "name": "Puissance de charge de la wallbox"
       },
@@ -1680,6 +1686,9 @@
       },
       "ev_vehicle_id": {
         "name": "Véhicule wallbox"
+      },
+      "ev_scheduled_tasks": {
+        "name": "Planning de charge de la wallbox"
       },
       "ev_charge_status": {
         "name": "État de charge de la wallbox",
@@ -2823,6 +2832,42 @@
       },
       "other_vehicle_energy": {
         "name": "Énergie des charges terminées de la wallbox (non attribuée)"
+      },
+      "battery_pack_soc_pct": {
+        "name": "SOC pack batterie"
+      },
+      "inverter_ac_l1_voltage_v": {
+        "name": "Tension onduleur L1"
+      },
+      "inverter_ac_l1_current_a": {
+        "name": "Courant onduleur L1"
+      },
+      "inverter_ac_l1_power_w": {
+        "name": "Puissance onduleur L1"
+      },
+      "inverter_ac_l2_voltage_v": {
+        "name": "Tension onduleur L2"
+      },
+      "inverter_ac_l2_current_a": {
+        "name": "Courant onduleur L2"
+      },
+      "inverter_ac_l2_power_w": {
+        "name": "Puissance onduleur L2"
+      },
+      "device_temperature_1_c": {
+        "name": "Température de l'appareil 1"
+      },
+      "device_temperature_2_c": {
+        "name": "Température de l'appareil 2"
+      },
+      "device_temperature_3_c": {
+        "name": "Température de l'appareil 3"
+      },
+      "device_temperature_4_c": {
+        "name": "Température de l'appareil 4"
+      },
+      "device_temperature_5_c": {
+        "name": "Température de l'appareil 5"
       }
     },
     "binary_sensor": {
@@ -2842,10 +2887,10 @@
         "name": "Relais"
       },
       "ac_outlet_1_enabled": {
-        "name": "Prise AC 1"
+        "name": "État de la prise AC 1"
       },
       "ac_outlet_2_enabled": {
-        "name": "Prise AC 2"
+        "name": "État de la prise AC 2"
       },
       "afci_fault_ch1": {
         "name": "Défaut AFCI chaîne 1"
@@ -3110,6 +3155,12 @@
       }
     },
     "switch": {
+      "scheduled_charge_task": {
+        "name": "Tâche de charge planifiée {slot}"
+      },
+      "scheduled_discharge_task": {
+        "name": "Tâche de décharge planifiée {slot}"
+      },
       "ac_switch": {
         "name": "Sortie AC"
       },
@@ -3136,6 +3187,9 @@
       },
       "ac_out_switch": {
         "name": "Sortie AC"
+      },
+      "usb_out_switch": {
+        "name": "Sortie USB"
       },
       "ac2_out_switch": {
         "name": "Sortie AC 2"
@@ -3961,8 +4015,8 @@
     "powerglow_target_temp_range": {
       "message": "Le thermoplongeur accepte une température cible comprise entre {min} et {max} °C."
     },
-    "powerglow_write_in_progress": {
-      "message": "Une commande précédente attend encore la confirmation du thermoplongeur. Réessayez dès qu'il l'a confirmée."
+    "accessory_write_in_progress": {
+      "message": "Une commande précédente attend encore la confirmation de l'appareil. Réessayez dès qu'il l'a confirmée."
     },
     "powerpulse_action_in_progress": {
       "message": "Une commande précédente attend encore la confirmation de la wallbox. Réessayez dès qu'elle l'a confirmée."
@@ -4048,6 +4102,9 @@
     "powerpulse_phase_setting_needs_powerocean": {
       "message": "Le réglage des phases ne peut être modifié que via un PowerOcean du même compte ; cette entrée n'en contient aucun."
     },
+    "powerpulse_setting_not_supported": {
+      "message": "Ce modèle de borne n'accepte pas encore ce réglage depuis Home Assistant ; rien n'a été envoyé."
+    },
     "powerpulse_phase_setting_not_confirmed": {
       "message": "La wallbox n'a pas signalé le nouveau réglage des phases dans le délai imparti. Dernier réglage signalé : {reported}."
     },
@@ -4077,6 +4134,18 @@
     },
     "battery_command_failed": {
       "message": "L'appareil n'a pas confirmé la commande de la batterie. Vérifiez la connexion et réessayez."
+    },
+    "wallbox_not_confirmed": {
+      "message": "La borne de recharge n'a pas signalé le nouveau réglage dans le délai imparti. Ses commandes montrent ce qu'elle signale."
+    },
+    "wallbox_not_delivered": {
+      "message": "La commande de la borne de recharge n'a pas pu être envoyée."
+    },
+    "wallbox_not_reported": {
+      "message": "Le PowerOcean n'a pas encore signalé la borne de recharge. Attendez son prochain rapport."
+    },
+    "wallbox_offline": {
+      "message": "La connexion du PowerOcean n'est pas active, la commande de la borne de recharge ne peut donc pas être envoyée."
     }
   }
 }

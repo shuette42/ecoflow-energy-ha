@@ -575,8 +575,10 @@ class TestES81SharedSmartMeter:
             for entity in sensors
             if hasattr(entity, "_definition")
         }
-        assert len(sensors) == 20  # 18 meter sensors and the two common diagnostics.
-        assert set(values) == {definition.key for definition in SMARTMETER_SENSORS}
+        assert len(sensors) == 19  # 17 meter sensors and the two common diagnostics.
+        assert set(values) == {definition.key for definition in SMARTMETER_SENSORS} - {
+            "grid_power_factor"
+        }
         assert {entity._key for entity in sensors if hasattr(entity, "_key")} == {
             "mqtt_status",
             "connection_mode",
@@ -588,7 +590,6 @@ class TestES81SharedSmartMeter:
         assert values["grid_import_energy_wh"] == 63164
         assert values["grid_export_energy_wh"] == 12049
         assert values["grid_net_energy_wh"] == 51115
-        assert values["grid_power_factor"] is None
         assert values["grid_connection_state"] == "grid_in"
         assert len(binaries) == 3
         assert {entity._definition.key: entity.is_on for entity in binaries} == {

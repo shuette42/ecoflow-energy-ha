@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 import homeassistant.util.dt as dt_util
 from homeassistant.components.sensor import (
@@ -33,6 +34,7 @@ from .const import (
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_DELTA_PRO_ULTRA,
     DEVICE_TYPE_OCEAN2,
+    DEVICE_TYPE_OCEAN_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_POWERSTREAM,
@@ -45,7 +47,9 @@ from .const import (
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_WAVE3,
     DOMAIN,
+    EV_TASK_LIST_KEY,
     OCEAN2_SENSORS,
+    OCEANPRO_SENSORS,
     POWEROCEAN_LOCAL_SENSOR_DEFS,
     POWEROCEAN_SENSORS,
     POWERPULSE2_SENSORS,
@@ -64,6 +68,7 @@ from .const import (
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .ecoflow.const import device_log_tag
+from .ecoflow.parsers.stream_ac5000_proto import TASK_LIST_KEY
 from .entity import (
     EcoFlowWriteGateMixin,
     accessory_ready,
@@ -72,6 +77,8 @@ from .entity import (
 from .fault_codes import FAULT_CODES_KEY, async_load_fault_names
 
 _LOGGER = logging.getLogger(__name__)
+
+TASK_LIST_KEYS = (TASK_LIST_KEY, EV_TASK_LIST_KEY)
 
 # Map string → HA enum
 _STATE_CLASS_MAP = {
@@ -130,7 +137,7 @@ async def async_setup_entry(
             if is_local and sensor_def.key == FAULT_CODES_KEY:
                 entities.append(EcoFlowFaultCodesSensor(coordinator, sensor_def))
                 continue
-            entities.append(EcoFlowSensor(coordinator, sensor_def))
+            entities.append(_create_sensor(coordinator, sensor_def))
 
         # Diagnostic sensors (coordinator properties, not data-driven)
         if not is_local:
@@ -252,6 +259,15 @@ def _drop_stale_accessory_entity(
     registry.async_remove(entity_id)
 
 
+def _create_sensor(
+    coordinator: EcoFlowDeviceCoordinator, definition: EcoFlowSensorDef
+) -> EcoFlowSensor:
+    """Select the sensor class at setup and on the first accessory report."""
+    if definition.key in TASK_LIST_KEYS:
+        return EcoFlowTaskListSensor(coordinator, definition)
+    return EcoFlowSensor(coordinator, definition)
+
+
 @callback
 def _watch_for_accessory(
     config_entry: ConfigEntry,
@@ -288,7 +304,7 @@ def _watch_for_accessory(
             pending.remove(definition)
         if ready:
             async_add_entities(
-                [EcoFlowSensor(coordinator, definition) for definition in ready]
+                [_create_sensor(coordinator, definition) for definition in ready]
             )
         if not cleaned and coordinator.device_data:
             cleaned = True
@@ -399,7 +415,18 @@ class EcoFlowSensor(
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+        """Handle updated data from the coordinator.
+
+        A `write_on_report` sensor writes on every applied report that carried
+        its key, so `last_reported` advances even when the value is the same
+        (#700); every other update takes the write gate.
+        """
+        if (
+            self._definition.write_on_report
+            and self._definition.key in self.coordinator.last_applied_keys
+        ):
+            self._write_state_always(self.native_value)
+            return
         self._write_state_if_changed(self.native_value)
 
     @property
@@ -488,6 +515,54 @@ class EcoFlowFaultCodesSensor(EcoFlowSensor):
         }
 
 
+class EcoFlowTaskListSensor(EcoFlowSensor):
+    """The device's schedule tasks, one entry per task as attribute.
+
+    The state is the number of enabled tasks, 0 for an empty list. It is
+    unknown while the unit's list is unknown (no list seen yet, or one block
+    did not decode), because 0 would claim "no task is on". The list is the
+    device's own readback, so it follows an app edit or a write from Home
+    Assistant with the unit's reporting delay.
+    """
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write when the count or any task changed.
+
+        The state is only the enabled count, so an edit that keeps the count
+        (a power change, a window edit, one task off and another on) would be
+        skipped by a gate that compares the state alone and leave the `tasks`
+        attribute stale. The gate therefore compares the count together with
+        the serialized list.
+        """
+        tasks = self._tasks()
+        signature = (
+            None if tasks is None else json.dumps(tasks, sort_keys=True, default=str)
+        )
+        self._write_state_if_changed((self.native_value, signature))
+
+    def _tasks(self) -> list[dict[str, Any]] | None:
+        data = self.coordinator.data
+        tasks = data.get(self._definition.key) if data is not None else None
+        return list(tasks) if isinstance(tasks, list) else None
+
+    @property
+    def native_value(self) -> int | None:
+        """Return how many tasks are enabled; None while the list is unknown."""
+        tasks = self._tasks()
+        if tasks is None:
+            return None
+        return sum(1 for task in tasks if task.get("enabled") is True)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, list[dict[str, Any]]]:
+        """Return every task; empty while the list is unknown."""
+        tasks = self._tasks()
+        if tasks is None:
+            return {}
+        return {"tasks": tasks}
+
+
 class EcoFlowDiagnosticSensor(
     EcoFlowWriteGateMixin, CoordinatorEntity[EcoFlowDeviceCoordinator], SensorEntity
 ):
@@ -557,6 +632,8 @@ def _get_sensor_defs(device_type: str) -> list[EcoFlowSensorDef]:
         return OCEAN2_SENSORS
     if device_type == DEVICE_TYPE_SMART_PANEL_40:
         return SMARTPANEL40_SENSORS
+    if device_type == DEVICE_TYPE_OCEAN_PRO:
+        return OCEANPRO_SENSORS
     if device_type == DEVICE_TYPE_DELTA_PRO_ULTRA:
         return DELTAPROULTRA_SENSORS
     if device_type == DEVICE_TYPE_SMART_HOME_PANEL_2:

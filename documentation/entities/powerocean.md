@@ -26,6 +26,15 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 > automatically as soon as your system reports data without a heating rod,
 > unless you had enabled them, in which case they are kept along with their
 > history.
+>
+> Heating Rod Power and its three shares (from PV, Battery and Grid) update
+> their `last_reported` time on every report that carries them, even when the
+> value stays the same. This adds no rows to the recorder history. In our
+> recordings the rod sends Heating Rod Power only when it changes, so its
+> `last_reported` time goes stale while the rod is off. The rod sends the three
+> shares about every five seconds. For the three shares an automation can therefore tell a
+> fresh 0 W from missing data: while the rod is known to be off, a share report
+> without any power reads 0 W for all three shares, also right after a restart.
 
 > **The wallbox readings are optional and need Enhanced Mode.** They belong to
 > a PowerPulse 1 wallbox coupled to your PowerOcean, so they are only created once
@@ -36,7 +45,8 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 > five readings describe the **current charging session** and reset when the next
 > one starts, so the session energy restarts at 0 each time. It is a
 > `total_increasing` sensor, so Home Assistant books each restart as a new
-> cycle. There are no wallbox controls.
+> cycle. A PowerPulse 1 also gets four controls and two buttons, see
+> [Wallbox Controls](#wallbox-controls-powerpulse-1-enhanced-mode).
 >
 > **The PowerPulse 2 is a device of its own** and is not listed here. It
 > reports straight from the box on its own channel and needs no PowerOcean
@@ -73,7 +83,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors, 69 binary sensors, 68 numbers, 64 switches and 2 selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors, 69 binary sensors, 68 numbers, 67 switches and 3 selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 
@@ -383,9 +393,26 @@ Created once the PowerOcean reports a PowerGlow heating rod, and only with accou
 
 ---
 
+## Wallbox Controls (PowerPulse 1, Enhanced Mode)
+
+Created once the PowerOcean reports the settings of a coupled PowerPulse 1, and only with account sign-in. They are not created for any other wallbox: a PowerPulse 2 has its own controls on its own device. Each change waits up to 20 seconds for the wallbox's next settings report to carry the new value. If that report does not arrive in time, Home Assistant shows an error and keeps the reported value.
+
+| Entity | Type | Description | Default |
+|:---|:---:|:---|:---:|
+| Wallbox Charging Mode | Select | Fast charging or Solar Mode, as in the EcoFlow app | enabled |
+| Wallbox Plug-and-Play | Switch | As in the EcoFlow app | enabled |
+| Wallbox Continuous Charging | Switch | As in the EcoFlow app | enabled |
+| Wallbox Block Battery Discharge | Switch | On means the home battery does not feed the car ("Disable battery discharge" in the app) | enabled |
+| Wallbox Start Charging | Button | Starts a charging session, as in the EcoFlow app | enabled |
+| Wallbox Stop Charging | Button | Ends the running charging session, as in the EcoFlow app | enabled |
+
+The two buttons are created once the PowerOcean reports the wallbox's charging status. A press is sent only in a matching state: Start while Wallbox Charging Status reads Charging session ended or Vehicle connected, Stop while it reads Charging or Paused by Charger. In any other state Home Assistant shows an error and sends nothing. After a press Home Assistant waits up to 20 seconds for Wallbox Charging Status to follow (Charging or Paused by Charger after a start, Charging session ended or Unplugged after a stop) and shows an error if it does not. The buttons are not counted in the totals above.
+
+---
+
 ## Sensors - PowerPulse Wallbox (accessory, Enhanced Mode)
 
-Created only once a coupled wallbox reports a charging session. See the note at the top. These are the PowerPulse 1; the PowerPulse 2 has [its own page](powerpulse-2.md).
+Session readings are created once a coupled wallbox reports a charging session; the schedule sensor appears once it reports its schedule. See the note at the top. These are the PowerPulse 1; the PowerPulse 2 has [its own page](powerpulse-2.md).
 
 | Entity | Description | Default |
 |---|---|---|
@@ -394,6 +421,7 @@ Created only once a coupled wallbox reports a charging session. See the note at 
 | Wallbox Session Duration | How long the current session has been running, in seconds | enabled |
 | Wallbox Charging Status | Unplugged, vehicle connected, charging, paused by charger, paused by vehicle, charging session ended, or fault | enabled |
 | Wallbox Vehicle | The vehicle the charger has recognized. Empty until a car is identified | enabled |
+| Wallbox Charging Schedule | Number of enabled tasks. The `tasks` attribute lists each task's number, enabled state, current in A, time window, repeat (`daily`, `weekly`, or empty for any other kind), and weekdays (only for weekly, checked against one recording of a Monday and Thursday task). Repeat `once` is shown as empty until a recording shows it. Enhanced Mode only; appears once the wallbox has reported its schedule | enabled |
 
 ---
 
@@ -416,6 +444,6 @@ Backup Reserve and Solar Surplus Threshold are sent to the PowerOcean as one pai
 
 - All power sensors show integers (no decimal places) for clean dashboard display
 - Energy sensors show 2 decimal places (0.01 kWh resolution)
-- Enhanced Mode (~3s updates) unlocks every control (68 numbers, 64 switches, 2 selects) and faster data
+- Enhanced Mode (~3s updates) unlocks every control (68 numbers, 67 switches, 3 selects) and faster data
 - Standard Mode (~30s polling) provides the sensors the Developer API reports. Some readings need Enhanced Mode, for example the schedules, the wallbox, the parallel pair and several diagnostics.
 - Local (Modbus/TCP, three-phase only) refreshes every 2 seconds, needs no account, and creates the shared sensors and Local-only entities listed above.

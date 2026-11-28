@@ -121,6 +121,8 @@ FAMILY_TO_FILE: dict[str, str] = {
     "STREAMFEEDIN": "stream.md",
     "STREAMAC5000": "stream-ac-5000.md",
     "DELTA3": "delta-3-max-plus.md",
+    # The P231 USB output switch shares the Delta 3 page (#685).
+    "DELTA3USB": "delta-3-max-plus.md",
     "POWERSTREAM": "powerstream.md",
     "SMARTMETER": "smart-meter.md",
     "SOLARTRACKER": "solar-tracker.md",
@@ -128,6 +130,10 @@ FAMILY_TO_FILE: dict[str, str] = {
     "POWERPULSE2": "powerpulse-2.md",
     "OCEAN2": "ocean-2.md",
     "SMARTPANEL40": "smart-panel-40.md",
+    # The five system readings the panel and the OCEAN Pro share are one
+    # list (CMSCORE) that both pages document; the panel page is its catalog.
+    "CMSCORE": "smart-panel-40.md",
+    "OCEANPRO": "ocean-pro.md",
     "DELTAPROULTRA": "delta-pro-ultra.md",
     "SMARTHOMEPANEL2": "smart-home-panel-2.md",
     # The sensors that exist only in a PowerOcean Local (Modbus/TCP) entry
@@ -830,17 +836,6 @@ EXCLUDE_FROM_UNDOCUMENTED: tuple[Exclusion, ...] = (
         "'## Binary Sensors' section at all",
     ),
     Exclusion(
-        "STREAM",
-        "switches",
-        re.compile(r"^AC Outlet [12]$"),
-        "FINDING: stream.md's '## Switches' section reads 'None. The AC "
-        "outlets are exposed read-only as binary sensors...', but "
-        "STREAM_SWITCHES defines AC Outlet 1/2 as enhanced_only switches. "
-        "The doc line predates that write path; see stream-ac-pro.md's "
-        "'## Outlet Controls' for the same two switches documented as "
-        "controls, under a different file",
-    ),
-    Exclusion(
         "STREAMAC5000",
         "sensors",
         re.compile(r"^BMS SoC$"),
@@ -936,6 +931,14 @@ EXCLUDE_FROM_ORPHAN: tuple[Exclusion, ...] = (
         "FINDING: doc name for const.py's 'BMS SoC' (key "
         "bms_soc_precise_pct) - see the matching EXCLUDE_FROM_UNDOCUMENTED "
         "entry",
+    ),
+    Exclusion(
+        "STREAMAC5000",
+        "switches",
+        re.compile(r"^Scheduled (Charge|Discharge) Task N$"),
+        "one switch per schedule task, created from the task list the unit "
+        "reports (#681), so there is no fixed const.py name; N is the unit's "
+        "task number. Documented in stream-ac-5000.md, 'Scheduled Task switches'",
     ),
     Exclusion(
         "STREAM",
@@ -1298,7 +1301,7 @@ def test_readme_stream_primary_and_footnote_counts_match_const_py():
     both sides checked against the real per-serial counts."""
     doc_text = README_DOC_PATH.read_text(encoding="utf-8")
     primary, footnote = _primary_and_footnote(_bullet_segment(doc_text, "Stream"))
-    base = _real_counts(const.DEVICE_TYPE_STREAM, "BK11XXXXXXXXXXXX")
+    base = _real_counts(const.DEVICE_TYPE_STREAM, "BK41XXXXXXXXXXXX")
     bk31 = _real_counts(const.DEVICE_TYPE_STREAM, "BK31XXXXXXXXXXXX")
 
     stated_primary = _parse_counts(primary)
@@ -1327,7 +1330,9 @@ def test_readme_delta3_primary_and_footnote_counts_match_const_py():
     primary, footnote = _primary_and_footnote(
         _bullet_segment(doc_text, "Delta 3 Max Plus")
     )
-    base = _real_counts(const.DEVICE_TYPE_DELTA3, "P231XXXXXXXXXXXX")
+    # The base is a prefix without the P231-only USB output switch (#685),
+    # which the bullet names in words rather than in the counts.
+    base = _real_counts(const.DEVICE_TYPE_DELTA3, "P321XXXXXXXXXXXX")
     d3m = _real_counts(const.DEVICE_TYPE_DELTA3, "D3M1XXXXXXXXXXXX")
 
     stated_primary = _parse_counts(primary)

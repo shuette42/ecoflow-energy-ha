@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -57,6 +58,8 @@ from ..const import (
     RAW_FRAME_LOG_KEYS_MAX,
     RAW_FRAME_LOG_PER_KEY_MAX,
     RAW_FRAME_PER_KEY_MAX,
+    RAW_FRAME_WINDOW_KEYS_MAX,
+    RAW_FRAME_WINDOW_WRITE_RESERVE,
     SMARTPLUG_ENERGY_FROM_API,
     SMARTPLUG_POWER_TO_ENERGY,
     STREAM_ENERGY_FROM_API,
@@ -73,6 +76,7 @@ from ..const import (
     raw_capture_window_open,
 )
 from ..ecoflow.energy_integrator import EnergyIntegrator
+from ..ecoflow.energy_stream import powerpulse_controls
 from ..ecoflow.frame_capture import TypedFrameBuffer
 from .availability import AvailabilityMixin
 from .credentials import CredentialsMixin
@@ -90,6 +94,11 @@ if TYPE_CHECKING:
     from .set_commands import _Ocean2Write
 
 _LOGGER = logging.getLogger(__name__)
+
+# Total cap on the Stream push key names kept for diagnostics (#702).
+STREAM_PUSH_UNMAPPED_KEYS_MAX = 128
+# Distinct `num` values whose push values are kept for diagnostics (#702).
+STREAM_PUSH_PEEK_NUM_MAX = 8
 
 
 @dataclass(frozen=True)
@@ -264,6 +273,9 @@ class EcoFlowDeviceCoordinator(
         self._shutdown_task: asyncio.Task[None] | None = None
         self._shutdown_complete = asyncio.Event()
         self._last_flush_ts: float = 0.0
+        # Keys of the report `_apply_data` is notifying listeners about; empty
+        # outside that notify (#700, read by `write_on_report` sensors).
+        self._last_applied_keys: frozenset[str] = frozenset()
         self._last_mqtt_event_ts: float = 0.0
         self._consecutive_http_failures: int = 0
         # Polls the API answered with an error code of its own, in a row.
@@ -280,6 +292,7 @@ class EcoFlowDeviceCoordinator(
         # with a throttled get-all.
         self._unit_batt_unsigned: bool = False
         self._last_unit_batt_get_all_ts: float = 0.0
+        self._last_shp2_battery_refresh_ts: float = 0.0
         # Surplus auto-sync state (PowerOcean Enhanced Mode):
         # the EcoFlow app sets the slider via cmd_id=112 wire field 4 only,
         # which leaves the EMS-side `sys_bat_backup_ratio` unchanged. The
@@ -356,6 +369,9 @@ class EcoFlowDeviceCoordinator(
         # write reads the flag out of the store and would then re-send the
         # reverted one, undoing what the owner just asked for.
         self._schedule_armed_latch: dict[str, tuple[bool, float]] = {}
+        # The task a hold was written for, where the held key does not name it
+        # (STREAM AC 5000, #681): (identity key, value), see latch_schedule_armed.
+        self._schedule_armed_identity: dict[str, tuple[str, Any]] = {}
         # Debounce state for the PowerOcean SoC SET. HA Number-Entity sliders
         # send one SET per 5%-step during a mouse drag, which arrives at the
         # device at ~100 ms cadence. The device cannot keep all SETs in sync
@@ -488,12 +504,20 @@ class EcoFlowDeviceCoordinator(
         # and builds a new coordinator, so the depth is read once here and
         # never has to change underneath a live buffer. Do not add a second
         # path that resizes one.
-        self._raw_frames = TypedFrameBuffer(
-            RAW_FRAME_LOG_KEYS_MAX,
-            RAW_FRAME_PER_KEY_MAX
-            if raw_capture_window_open(entry.data)
-            else RAW_FRAME_LOG_PER_KEY_MAX,
-        )
+        # The window also widens the type budget and the write reserve (#731):
+        # a long settings session in the app outran both. Closed, the buffer
+        # is exactly the always-on one.
+        if raw_capture_window_open(entry.data):
+            self._raw_frames = TypedFrameBuffer(
+                RAW_FRAME_WINDOW_KEYS_MAX,
+                RAW_FRAME_PER_KEY_MAX,
+                write_reserve=RAW_FRAME_WINDOW_WRITE_RESERVE,
+            )
+        else:
+            self._raw_frames = TypedFrameBuffer(
+                RAW_FRAME_LOG_KEYS_MAX,
+                RAW_FRAME_LOG_PER_KEY_MAX,
+            )
         # TypedFrameBuffer.add() is not atomic the way deque.append() was, and
         # it is called from the Paho thread while diagnostics read it on the
         # event loop.
@@ -510,6 +534,19 @@ class EcoFlowDeviceCoordinator(
         # see `unknown_field_summary`.
         self._unknown_proto_fields: dict[str, dict[int, Any]] = {}
         self._unknown_proto_fields_lock = threading.Lock()
+        # Stream in Standard Mode: names of `/quota` push keys the parser
+        # drops in Standard Mode (#702). Names only, never values, kept out of
+        # `_device_data`: this answers whether the push carries a field the
+        # HTTP quota does not, which a raw quota snapshot cannot show.
+        self._stream_push_unmapped_keys: set[str] = set()
+        self._stream_push_withheld_keys: set[str] = set()
+        self._stream_push_unmapped_keys_lock = threading.Lock()
+        # Values of a fixed list of those push keys, per payload `num`
+        # (#702): last, min, max, count. Guarded by the same lock; at most
+        # STREAM_PUSH_PEEK_NUM_MAX `num` values, a push for a further one is
+        # only counted.
+        self._stream_push_peek: dict[str, dict[str, Any]] = {}
+        self._stream_push_peek_num_overflow = 0
         # Stable SN → pack index mapping for proto heartbeats (cmd_id=7).
         # Each heartbeat contains only one pack; this map ensures the same
         # physical pack always maps to the same pack{n}_* sensor keys.
@@ -594,6 +631,16 @@ class EcoFlowDeviceCoordinator(
     def device_data(self) -> dict[str, Any]:
         """Return the current device data dict."""
         return self._device_data
+
+    @property
+    def last_applied_keys(self) -> frozenset[str]:
+        """Return the keys of the report being applied right now (#700).
+
+        Set by `_apply_data` for the duration of its listener notify and empty
+        otherwise, so a notify from the availability or SET paths never reads
+        as a fresh report.
+        """
+        return self._last_applied_keys
 
     def _powerocean_coordinators(self) -> list[EcoFlowDeviceCoordinator] | None:
         """The entry's PowerOcean coordinators, read fresh from `hass.data`.
@@ -744,7 +791,9 @@ class EcoFlowDeviceCoordinator(
         own set topic (ADR-009 addendum of 2026-09-12, from one recording of
         the app doing exactly that). `None`: two or more PowerOceans, where
         the relayed command has no way to pick the parent and the own-topic
-        command has not been observed on such an account - and also while
+        command has not been observed on such an account; with no
+        PowerOcean for a variant whose `POWERPULSE_CONTROLS` row has
+        `own_route` False (`C371`, #725) or that has no row at all - and also while
         the entry is torn down and its coordinator table is gone, so a press
         racing the unload sends nothing on either route. Resolved fresh on
         every call, like `powerocean_sibling()`.
@@ -755,7 +804,10 @@ class EcoFlowDeviceCoordinator(
         if len(matches) == 1:
             return "sibling"
         if not matches:
-            return "own"
+            # The own route only where the variant's row admits it (#725): a
+            # `C371` was never seen written on its own topic.
+            row = powerpulse_controls(self.device_sn)
+            return "own" if row is not None and row.own_route else None
         return None
 
     @property
@@ -971,6 +1023,106 @@ class EcoFlowDeviceCoordinator(
             for number, value in fields.items():
                 if number in known or len(known) < UNKNOWN_FIELD_NUMBERS_MAX:
                     known[number] = value
+
+    def _note_stream_push_unmapped_keys(
+        self, names: list[str], withheld: list[str]
+    ) -> None:
+        """Add push key names the Stream parser drops, for diagnostics.
+
+        Called from the Paho thread. Both sets hold distinct keys and are
+        capped at 128. A name that no longer fits the shown set is withheld.
+        The withheld keys are only ever counted, never shown.
+        """
+        with self._stream_push_unmapped_keys_lock:
+            held = self._stream_push_unmapped_keys
+            hidden = self._stream_push_withheld_keys
+            for name in names:
+                if name in held:
+                    continue
+                if len(held) < STREAM_PUSH_UNMAPPED_KEYS_MAX:
+                    held.add(name)
+                    # A key counted as withheld earlier is shown now: it
+                    # must not be counted in both.
+                    hidden.discard(name)
+                elif len(hidden) < STREAM_PUSH_UNMAPPED_KEYS_MAX:
+                    hidden.add(name)
+            for name in withheld:
+                if name in held:
+                    continue
+                if len(hidden) >= STREAM_PUSH_UNMAPPED_KEYS_MAX:
+                    break
+                hidden.add(name)
+
+    def _note_stream_push_peek(
+        self, values: dict[str, Any], with_soh: bool, num: int | None
+    ) -> None:
+        """Keep the peeked push values per `num`, for diagnostics (#702).
+
+        Called from the Paho thread. Per key: the last value, the push count
+        and, for numbers, min and max. Values of two `num` values never mix.
+        """
+        if not values:
+            return
+        label = "none" if num is None else str(num)
+        with self._stream_push_unmapped_keys_lock:
+            bucket = self._stream_push_peek.get(label)
+            if bucket is None:
+                if len(self._stream_push_peek) >= STREAM_PUSH_PEEK_NUM_MAX:
+                    self._stream_push_peek_num_overflow += 1
+                    return
+                bucket = {"pushes": 0, "with_soh": 0, "keys": {}}
+                self._stream_push_peek[label] = bucket
+            bucket["pushes"] += 1
+            if with_soh:
+                bucket["with_soh"] += 1
+            keys = bucket["keys"]
+            for key, value in values.items():
+                entry = keys.setdefault(key, {"count": 0})
+                entry["count"] += 1
+                entry["last"] = value
+                if (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                ):
+                    entry["min"] = min(entry.get("min", value), value)
+                    entry["max"] = max(entry.get("max", value), value)
+
+    @property
+    def stream_push_peek(self) -> dict[str, Any]:
+        """Return the peeked push values per `num` and the overflow count."""
+        with self._stream_push_unmapped_keys_lock:
+            return {
+                "by_num": {
+                    label: {
+                        "pushes": bucket["pushes"],
+                        "with_soh": bucket["with_soh"],
+                        "keys": {
+                            key: dict(entry)
+                            for key, entry in sorted(bucket["keys"].items())
+                        },
+                    }
+                    for label, bucket in sorted(self._stream_push_peek.items())
+                },
+                "num_overflow": self._stream_push_peek_num_overflow,
+            }
+
+    @property
+    def stream_push_unmapped_keys_full(self) -> bool:
+        """Return True once no further push key name can be shown."""
+        return len(self._stream_push_unmapped_keys) >= STREAM_PUSH_UNMAPPED_KEYS_MAX
+
+    @property
+    def stream_push_unmapped_keys(self) -> list[str]:
+        """Return the sorted push key names the Stream parser dropped."""
+        with self._stream_push_unmapped_keys_lock:
+            return sorted(self._stream_push_unmapped_keys)
+
+    @property
+    def stream_push_withheld_count(self) -> int:
+        """Return how many dropped push keys are not shown by name."""
+        with self._stream_push_unmapped_keys_lock:
+            return len(self._stream_push_withheld_keys)
 
     @property
     def unknown_proto_fields(self) -> dict[str, dict[str, Any]]:
