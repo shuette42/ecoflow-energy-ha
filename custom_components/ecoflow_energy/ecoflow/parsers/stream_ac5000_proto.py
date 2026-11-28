@@ -18,7 +18,8 @@ Data shape:
 
 - ``f11`` node totals in half-watt units, except `f11.9` (solar) which is
   already watts. A unit with a Smart Meter Dual CT solar clamp sends its
-  solar on `f11.8` in half-watts instead, edges `f12.14`/`f12.16` (#596).
+  solar on `f11.8` in half-watts instead, edges `f12.14`/`f12.15`/`f12.16`
+  (#596).
   `f11.2` and `f11.4`/`f11.6` are unsigned magnitudes and are not mapped;
   the signed sources below are unambiguous. `f11.6` is not a battery
   magnitude on every unit: on the #458 unit, with a load on the AC
@@ -202,10 +203,11 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
         # (309 = 216 + 7 + 86, 319 = 249 + 4 + 66, 197 against 147 + 49,
         # 197 = 168 + 29). `.16` is solar to grid: the one
         # frame that carries it reads 7 with `f11.2` = 13 halved and no `.6`.
-        # Both internal, added to the solar-to-home and export sums in
-        # `_finalize`. `.15` sits between them and would be solar to battery
-        # by position, but no frame carries it, so it stays out like `.8`.
+        # `.15` is solar to battery (verified on 8 of 8 recorded frames,
+        # balance closes within 2 W). All three are internal and folded into
+        # home, battery and export sums in `_finalize`.
         "12.14": ("_solar_2_to_home_w", _TYPE_FLOAT, 1),
+        "12.15": ("_solar_2_to_batt_w", _TYPE_FLOAT, 1),
         "12.16": ("_solar_2_to_grid_w", _TYPE_FLOAT, 1),
         # --- meter block, Tibber Pulse variant (source id 4) ---
         "15.3": ("_meter_net_w", _TYPE_FLOAT, 1),
@@ -477,6 +479,7 @@ _ZERO_FILL_PATHS: dict[tuple[int, int], tuple[str, ...]] = {
         "12.5",
         "12.6",
         "12.7",
+        "12.15",
         # Issue #458: on the unit with a load on the socket every frame that
         # carries `f12` carries `.18` (14 of 16 frames; the other two carry no
         # `f12` at all). A unit with nothing on the socket omits it, and that
@@ -1206,6 +1209,7 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
     mppt_to_grid = result.pop("_mppt_to_grid_w", None)
     solar_to_grid = result.pop("_solar_to_grid_w", None)
     solar_to_batt = result.pop("_solar_to_batt_w", None)
+    solar_2_to_batt = result.pop("_solar_2_to_batt_w", None)
     solar_2_to_grid = result.pop("_solar_2_to_grid_w", None)
 
     # Issue #596: the second solar node and its edge to home are added to
@@ -1273,6 +1277,8 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
         into = float(grid_to_batt)
         if isinstance(solar_to_batt, (int, float)):
             into += float(solar_to_batt)
+        if isinstance(solar_2_to_batt, (int, float)):
+            into += float(solar_2_to_batt)
         # `f12.2` is the same edge for the unit's own strings, and it is zero
         # on a unit that has none, so adding it costs the ES22 nothing.
         if isinstance(mppt_to_batt, (int, float)):
