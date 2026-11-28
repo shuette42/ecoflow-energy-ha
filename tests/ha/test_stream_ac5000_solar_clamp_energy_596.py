@@ -152,6 +152,28 @@ class TestSolarClampEnergy:
         _, totals = _run(hass, enhanced_config_entry, frames)
         assert totals == [None, None, None, 0.03]
 
+    async def test_another_counter_still_publishes_its_zero_total(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        # Grid export on a unit that never exports: restored at 0.00 kWh, then
+        # 0 W. It shows 0.0 as before; only the clamp counter holds it back.
+        frames = [
+            (1000.0, {"grid_export_power_w": 0.0, CLAMP: 100.0}),
+            (1002.0, {"grid_export_power_w": 0.0, CLAMP: 100.0}),
+        ]
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, enhanced_config_entry, ES22_DEVICE)
+        coordinator.seed_energy_total("grid_export_energy_kwh", 0.0)
+        exports = []
+        clock = [0.0]
+        with patch(INTEGRATOR_CLOCK, side_effect=lambda: clock[0]):
+            for at, parsed in frames:
+                clock[0] = at
+                coordinator._apply_data(dict(parsed))
+                exports.append(coordinator._device_data.get("grid_export_energy_kwh"))
+        assert exports[-1] == 0.0
+        assert COUNTER not in coordinator._device_data
+
     async def test_a_restart_at_night_brings_the_counter_back(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
     ) -> None:

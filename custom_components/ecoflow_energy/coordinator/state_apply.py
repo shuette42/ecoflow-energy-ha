@@ -1374,12 +1374,15 @@ class StateApplyMixin(_Base):
             power_w = parsed.get(power_key)
             if power_w is not None:
                 total = self._energy_integrator.integrate(energy_key, abs(power_w))
-                # Never 0.0 as the first published total: Home Assistant
-                # reads a later 0.0 on a total_increasing sensor as a meter
-                # reset, and an accessory counter would be created on it
-                # (#596). The counter appears once it reaches 0.01 kWh.
+                # Never 0.0 as the first published total of the solar clamp
+                # counter, the one counter whose sensor is created on its
+                # first reading: Home Assistant reads a later 0.0 on a
+                # total_increasing sensor as a meter reset (#596). The counter
+                # appears once it reaches 0.01 kWh. Every other counter keeps
+                # publishing its total, 0.0 included.
                 if (
-                    total is not None
+                    power_key == SOLAR_CLAMP_POWER_KEY
+                    and total is not None
                     and round(total, 2) <= 0
                     and energy_key not in self._device_data
                 ):
