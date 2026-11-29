@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage when the unit sends readings for its own battery pack, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
+- A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
 
 ## [1.28.0] - 2026-11-29
 
