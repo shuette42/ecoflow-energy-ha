@@ -1046,6 +1046,56 @@ class TestEnergyIntegratorDiagnostics:
         assert "HJ31TESTSERIAL01" not in json.dumps(result)
 
 
+# Built from the octets of a documentation address, first octet in the low byte.
+_STATION_ADDRESS = int.from_bytes(bytes((192, 0, 2, 10)), "little")
+
+
+class TestRedactStationAddress:
+    """The station address in the quota text is redacted by its key (ADR-038)."""
+
+    @pytest.mark.parametrize("key", ["20_1.staIpAddr", "20_134.staIpAddr", "staIpAddr"])
+    def test_a_number_is_redacted(self, key: str) -> None:
+        assert _redact_serials({key: _STATION_ADDRESS}) == {key: REDACTED}
+
+    def test_it_is_redacted_inside_a_skipped_raw_quota(self) -> None:
+        key = "20_1.staIpAddr"
+
+        out = _redact_serials(
+            {"skipped_devices": [{"raw_quota": {"values": {key: _STATION_ADDRESS}}}]}
+        )
+
+        assert out == {"skipped_devices": [{"raw_quota": {"values": {key: REDACTED}}}]}
+
+    def test_a_string_value_is_redacted(self) -> None:
+        text = ".".join(("192", "0", "2", "10"))
+
+        out = _redact_serials({"20_1.staIpAddr": text})
+
+        assert out == {"20_1.staIpAddr": REDACTED}
+
+    @pytest.mark.parametrize("unset", [0, "", False, None, ".".join("0000")])
+    def test_an_unset_value_stays(self, unset: Any) -> None:
+        out = _redact_serials({"20_1.staIpAddr": unset})
+
+        assert out["20_1.staIpAddr"] is unset or out["20_1.staIpAddr"] == unset
+        assert out["20_1.staIpAddr"] != REDACTED
+
+    @pytest.mark.parametrize(
+        "key", ["20_1.staIpAddrX", "20_1.staipaddr", "staIpAddr.20_1", 7]
+    )
+    def test_another_key_stays(self, key: Any) -> None:
+        out = _redact_serials({key: _STATION_ADDRESS})
+
+        assert out == {key: _STATION_ADDRESS}
+
+    def test_a_serial_beside_it_is_still_aliased(self) -> None:
+        out = _redact_serials(
+            {"20_1.staIpAddr": _STATION_ADDRESS, "20_1.sn": "D3M1TESTAAAABBBB"}
+        )
+
+        assert out == {"20_1.staIpAddr": REDACTED, "20_1.sn": REDACTED}
+
+
 class TestRedactSerials:
     """Unit coverage for the recursive, unanchored serial redactor."""
 

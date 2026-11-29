@@ -25,6 +25,7 @@ from ecoflow_energy.ecoflow.frame_capture import (
     _NO_COMMAND,
     _anchored_string_fields,
     _encrypted_regions,
+    _lan_address_fields,
     _vehicle_id_fields,
     _xor,
     sanitize_frame,
@@ -50,6 +51,40 @@ _MAC = re.compile(r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}")
 # longer, and the shortest identifier anyone has ever pasted into a fixture was
 # a 32 character UUID, which the pattern above catches on its own.
 _RUN = re.compile(r"[0-9A-Za-z]{12,}")
+
+# A network address written as text. Looser than a sanitizer needs to be on
+# purpose (no octet bounds, nothing asked of the byte after), so an address it
+# leaves behind turns this gate red. Applied to frame bytes only: a fixture
+# note may carry a version string of the same shape.
+_ADDRESS_TEXT = re.compile(
+    rb"(?<![0-9])(?<![0-9]\.)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!\.[0-9])"
+)
+
+# Network names and ids in JSON text. All three are wider than the product on
+# purpose, so a variant it leaves behind turns this gate red: any key that
+# contains `ssid` or `mac` in any case with a string value, cut or not, a hyphen
+# and 12 hex digits whatever follows them, and a number under a position key,
+# which the product does not mask (no frame on file has one, ADR-038).
+_JSON_NETWORK_TEXT = re.compile(
+    rb'"([^"\x00-\x1f]*?(?:ssid|mac)[^"\x00-\x1f]*)"\s*:\s*'
+    rb'"((?:\\[^\x00-\x1f]|[^"\\\x00-\x1f])*\\?)',
+    re.IGNORECASE,
+)
+# The product keeps a list under such a key, so the gate reads its strings.
+_JSON_NETWORK_LIST = re.compile(
+    rb'"([^"\x00-\x1f]*?(?:ssid|mac)[^"\x00-\x1f]*)"\s*:\s*\[([^\[\]]*)',
+    re.IGNORECASE,
+)
+_JSON_STRING = re.compile(rb'"((?:\\[^\x00-\x1f]|[^"\\\x00-\x1f])*)"?')
+_NAME_SUFFIX = re.compile(rb"-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])")
+# A UUID whose last group alone was masked: `_UUID` needs all five groups and
+# would pass the four that are left.
+_UUID_HEAD = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-X{12}")
+_JSON_POSITION = re.compile(
+    rb'"(lat|lon|latitude|longitude)"\s*:\s*'
+    rb"(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)",
+    re.IGNORECASE,
+)
 
 # Plaintext under a keyed region that a wire run may stand for without being
 # an identifier: a masked serial with at most one foreign byte on either side,
@@ -177,6 +212,72 @@ def _vehicle_id_findings(raw: bytes) -> list[str]:
     return findings
 
 
+def _lan_address_findings(raw: bytes) -> list[str]:
+    """Unmasked network addresses in a frame, on the wire and under the mask.
+
+    A number counts where the product's walker finds one. Text counts anywhere
+    in the frame bytes, except `0.0.0.0`, which names no host. A finding names
+    the length, never the value.
+    """
+    views = [(raw, _lan_address_fields(raw), "")]
+    for region in _encrypted_regions(raw):
+        if region.key is None:
+            continue
+        inner = _xor(raw[region.start : region.end], region.key)
+        spans = _lan_address_fields(inner, region.cmd or _NO_COMMAND)
+        views.append((inner, spans, " under the mask"))
+    findings: list[str] = []
+    for data, spans, where in views:
+        findings.extend(
+            f"unmasked numeric address{where}, len {end - start}"
+            for start, end in spans
+        )
+        findings.extend(
+            f"unmasked address text{where}, len {len(text)}"
+            for text in _ADDRESS_TEXT.findall(data)
+            # The unset address, also as read into a digit byte behind it.
+            if not text.startswith(b"0.0.0.0")
+        )
+    return findings
+
+
+def _json_network_findings(raw: bytes) -> list[str]:
+    """Network names and ids left in a frame, on the wire and under the mask.
+
+    A finding names the key and the length of the value, never the value.
+    """
+    views = [(raw, "")]
+    views.extend(
+        (_xor(raw[region.start : region.end], region.key), " under the mask")
+        for region in _encrypted_regions(raw)
+        if region.key is not None
+    )
+    findings: list[str] = []
+    for data, where in views:
+        findings.extend(
+            f"unmasked value under {key.decode('latin1')!r}, len {len(value)}{where}"
+            for key, value in _JSON_NETWORK_TEXT.findall(data)
+            if value.strip(b"X")
+        )
+        findings.extend(
+            f"unmasked list value under {key.decode('latin1')!r}, "
+            f"len {len(value)}{where}"
+            for key, body in _JSON_NETWORK_LIST.findall(data)
+            for value in _JSON_STRING.findall(body)
+            if value.strip(b"X")
+        )
+        findings.extend(
+            f"unmasked 12-hex name suffix, len 12{where}"
+            for _ in _NAME_SUFFIX.finditer(data)
+        )
+        findings.extend(
+            f"unmasked number under {key.decode()!r}, len {len(number)}{where}"
+            for key, number in _JSON_POSITION.findall(data)
+            if float(number) != 0
+        )
+    return findings
+
+
 def _leaks(raw: bytes) -> list[str]:
     """Every identifier a masked frame should no longer carry, as messages.
 
@@ -186,13 +287,16 @@ def _leaks(raw: bytes) -> list[str]:
     the frame text, an unmasked identifier run, the same three checks again on
     every region an `enc_type == 1` header XOR-hides (PLAN-128), and a
     neighbour's name or short id sitting beside its own serial
-    (`_anchored_string_fields`, PLAN-133, ADR-025), and a wallbox vehicle id
-    (`_vehicle_id_findings`).
+    (`_anchored_string_fields`, PLAN-133, ADR-025), a wallbox vehicle id
+    (`_vehicle_id_findings`), a network address (`_lan_address_findings`), and
+    network names and ids in JSON text (`_json_network_findings`).
     """
     findings: list[str] = []
     text = raw.decode("latin1")
     if _UUID.search(text):
         findings.append("unmasked UUID")
+    if _UUID_HEAD.search(text):
+        findings.append("partly masked UUID")
     if _MAC.search(text):
         findings.append("unmasked MAC")
     # A serial masked to `X` and then re-masked with the region's key reads
@@ -262,6 +366,8 @@ def _leaks(raw: bytes) -> list[str]:
         region_text = region_raw.decode("latin1")
         if _UUID.search(region_text):
             findings.append("unmasked UUID under the mask")
+        if _UUID_HEAD.search(region_text):
+            findings.append("partly masked UUID under the mask")
         if _MAC.search(region_text):
             findings.append("unmasked MAC under the mask")
         for run in _RUN.findall(region_text):
@@ -281,6 +387,8 @@ def _leaks(raw: bytes) -> list[str]:
             )
 
     findings.extend(_vehicle_id_findings(raw))
+    findings.extend(_lan_address_findings(raw))
+    findings.extend(_json_network_findings(raw))
     return findings
 
 
@@ -769,6 +877,274 @@ def test_the_gate_is_quiet_on_the_no_vehicle_sentinel() -> None:
     assert _leaks(frame) == []
 
 
+def _address(*octets: int) -> int:
+    """An address as the device sends it in a number: first octet in the low byte."""
+    return int.from_bytes(bytes(octets), "little")
+
+
+def _command_frame(cmd: tuple[int, int], pdata: bytes, key: int | None) -> bytes:
+    """One header naming `cmd`, plain or with `pdata` under the XOR key."""
+    if key is None:
+        return _plain_header_frame(cmd, pdata)
+    header = (
+        encode_field_varint(6, 1)
+        + encode_field_varint(8, cmd[0])
+        + encode_field_varint(9, cmd[1])
+        + encode_field_varint(14, key)
+        + encode_field_bytes(1, _xor(pdata, key))
+    )
+    return encode_field_bytes(1, header)
+
+
+@pytest.mark.parametrize(
+    ("value", "size", "key", "where"),
+    [
+        (_address(10, 0, 0, 1), 4, None, ""),
+        (_address(10, 0, 0, 1), 4, 0x41, " under the mask"),
+        # A last octet of 128 or more arrives as a negative int32, in ten bytes.
+        (_address(10, 0, 0, 200) - 2**32, 10, None, ""),
+    ],
+)
+def test_the_gate_sees_a_numeric_lan_address(
+    value: int, size: int, key: int | None, where: str
+) -> None:
+    """Positive control: a made-up private address at a registered place."""
+    frame = _command_frame((2, 1), encode_field_varint(29, value), key)
+    expected = f"unmasked numeric address{where}, len {size}"
+    assert _lan_address_findings(frame) == [expected]
+    assert expected in _leaks(frame)
+    assert _leaks(sanitize_frame(frame, [])) == []
+
+
+@pytest.mark.parametrize(("key", "where"), [(None, ""), (0x41, " under the mask")])
+def test_the_gate_sees_a_lan_address_text(key: int | None, where: str) -> None:
+    """Positive control: a documentation address in a text field."""
+    text = ".".join(("192", "0", "2", "7")).encode()
+    pdata = encode_field_bytes(75, encode_field_bytes(2, text))
+    frame = _command_frame((254, 39), pdata, key)
+    expected = f"unmasked address text{where}, len 9"
+    assert _lan_address_findings(frame) == [expected]
+    assert expected in _leaks(frame)
+    assert _leaks(sanitize_frame(frame, [])) == []
+
+
+@pytest.mark.parametrize(
+    ("cmd", "number", "value"),
+    [
+        # First octet 10, the others 0: a small value, ruled out by the last octet.
+        ((2, 1), 29, _address(10, 0, 0, 0)),
+        # A large value outside every accepted range (a documentation address).
+        ((2, 1), 29, _address(192, 0, 2, 7)),
+        # A registered path shape under another command.
+        ((2, 2), 29, _address(10, 0, 0, 1)),
+        ((254, 21), 1641, _address(10, 0, 0, 1)),
+    ],
+)
+def test_the_gate_is_quiet_on_a_number_that_is_no_lan_address(
+    cmd: tuple[int, int], number: int, value: int
+) -> None:
+    """Negative control: the place and the value both have to match."""
+    frame = _command_frame(cmd, encode_field_varint(number, value), None)
+    assert _lan_address_findings(frame) == []
+    assert sanitize_frame(frame, []) == frame
+
+
+def test_the_gate_is_quiet_on_the_unset_address_text() -> None:
+    """Negative control: `0.0.0.0` says the unit had no address and stays."""
+    pdata = encode_field_bytes(75, encode_field_bytes(2, b"0.0.0.0"))
+    frame = _command_frame((254, 39), pdata, None)
+    assert b"0.0.0.0" in frame
+    assert _lan_address_findings(frame) == []
+    assert sanitize_frame(frame, []) == frame
+
+
+def test_the_gate_reports_an_address_the_field_pass_would_have_masked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A digit tag after the field hides the address from the shape pass alone."""
+    text = ".".join(("192", "0", "2", "99")).encode()
+    after = encode_field_varint(6, 1)
+    pdata = encode_field_bytes(75, encode_field_bytes(2, text) + after)
+    frame = _command_frame((254, 39), pdata, None)
+    assert _leaks(sanitize_frame(frame, [])) == []
+
+    monkeypatch.setattr(frame_capture, "_mask_address_fields", lambda raw: raw)
+    findings = _leaks(sanitize_frame(frame, []))
+    assert [f for f in findings if f.startswith("unmasked address text")]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(b"see .", b" now"), (b"host ", b". next")],
+    ids=["dot_before", "dot_after"],
+)
+def test_the_gate_sees_an_address_beside_a_dot(before: bytes, after: bytes) -> None:
+    address = ".".join(("192", "0", "2", "7")).encode()
+    frame = before + address + after
+    assert _lan_address_findings(frame) == ["unmasked address text, len 9"]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # A field holding the unset address, then the tag of field 6, a digit.
+        encode_field_bytes(2, b"0.0.0.0") + encode_field_varint(6, 1),
+        b"version " + ".".join("12345").encode() + b" ",
+    ],
+    ids=["unset_before_a_digit_tag", "five_numbers"],
+)
+def test_the_gate_is_quiet_on_what_the_product_keeps(frame: bytes) -> None:
+    assert sanitize_frame(frame, []) == frame
+    assert _lan_address_findings(frame) == []
+
+
+# Built at run time from the documentation range of RFC 7042.
+_DOC_MAC = bytes((0x00, 0x00, 0x5E, 0x00, 0x53, 0xA1)).hex()
+
+
+def _network_json() -> bytes:
+    """A made-up JSON status frame."""
+    mac = _DOC_MAC
+    return json.dumps(
+        {
+            "src": f"testdev-{mac}",
+            "dst": f"testdev-{mac}/rpc",
+            "sta": {"ssid": "Test" + "Net"},
+            "mac": mac.upper(),
+        },
+        separators=(",", ":"),
+    ).encode()
+
+
+_SSID_FINDING = "unmasked value under 'ssid', len 7"
+_MAC_FINDING = "unmasked value under 'mac', len 12"
+_SUFFIX_FINDING = "unmasked 12-hex name suffix, len 12"
+
+
+@pytest.mark.parametrize(("key", "where"), [(None, ""), (0x41, " under the mask")])
+def test_the_gate_sees_network_names_in_json(key: int | None, where: str) -> None:
+    """Positive control: every kind of finding, on the wire and under the mask."""
+    text = _network_json()
+    frame = text if key is None else _command_frame((254, 22), text, key)
+    expected = [
+        _SSID_FINDING + where,
+        _MAC_FINDING + where,
+        _SUFFIX_FINDING + where,
+        _SUFFIX_FINDING + where,
+    ]
+    assert _json_network_findings(frame) == expected
+    assert set(expected) <= set(_leaks(frame))
+    assert _json_network_findings(sanitize_frame(frame, [])) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "replacement", "expected"),
+    [
+        (
+            "_mask_json_network_values",
+            lambda raw: raw,
+            [_SSID_FINDING, _MAC_FINDING],
+        ),
+        (
+            "_JOINED_MAC_SUFFIX",
+            re.compile(rb"(?!)()"),
+            [_SUFFIX_FINDING, _SUFFIX_FINDING],
+        ),
+    ],
+    ids=["key_pass_off", "suffix_pass_off"],
+)
+def test_the_gate_reports_what_a_missing_json_pass_leaves(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    replacement: object,
+    expected: list[str],
+) -> None:
+    monkeypatch.setattr(frame_capture, name, replacement)
+    out = sanitize_frame(_network_json(), [])
+    assert _json_network_findings(out) == expected
+    assert set(expected) <= set(_leaks(out))
+
+
+@pytest.mark.parametrize(
+    ("frame", "finding"),
+    [
+        (
+            f'{{"bssid":"{_DOC_MAC}"}}'.encode(),
+            "unmasked value under 'bssid', len 12",
+        ),
+        (b'{"wifiMAC": "abc', "unmasked value under 'wifiMAC', len 3"),
+        (f"x-{_DOC_MAC.upper()} ".encode(), _SUFFIX_FINDING),
+        (b'{"lat":52.5}', "unmasked number under 'lat', len 4"),
+        (b'{"Longitude": -7}', "unmasked number under 'Longitude', len 2"),
+        (
+            b'{"ssid":["XXXX","' + b"Test" + b"Net" + b'"]}',
+            "unmasked list value under 'ssid', len 7",
+        ),
+    ],
+    ids=[
+        "other_mac_key",
+        "cut_value",
+        "suffix_before_a_space",
+        "lat",
+        "longitude",
+        "list",
+    ],
+)
+def test_the_json_gate_is_wider_than_the_product(frame: bytes, finding: str) -> None:
+    assert sanitize_frame(frame, []) == frame
+    assert _json_network_findings(frame) == [finding]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        b'{"ssid":"XXXXXXX","mac":"","bssid":null}',
+        b'{"lat":0,"lon":0.0,"latency":12,"location":"x"}',
+        b'{"id":"t-1700000000000"}',
+        b'{"ssid":[],"mac":["XXXX",""]}',
+    ],
+    ids=["masked_or_empty", "zero_or_other_key", "ms_timestamp", "masked_list"],
+)
+def test_the_json_gate_stays_quiet(frame: bytes) -> None:
+    assert _json_network_findings(frame) == []
+
+
+def _made_up_uuid() -> bytes:
+    return "-".join(("a1b2c3d4", "0000", "4000", "8000", _DOC_MAC)).encode()
+
+
+@pytest.mark.parametrize("key", [None, 0x41], ids=["plain", "under_the_mask"])
+def test_a_uuid_in_a_json_id_is_masked_whole(
+    monkeypatch: pytest.MonkeyPatch, key: int | None
+) -> None:
+    """The pass order carries it: the UUID pass runs ahead of the suffix pass."""
+    suffix = re.compile(rb"-([0-9A-Fa-f]{12})(?=[\"/])")
+    monkeypatch.setattr(frame_capture, "_JOINED_MAC_SUFFIX", suffix)
+    uuid = _made_up_uuid()
+
+    def frame_with(value: bytes) -> bytes:
+        text = b'{"id":"' + value + b'"}'
+        return text if key is None else _command_frame((254, 22), text, key)
+
+    out = sanitize_frame(frame_with(uuid), [])
+
+    assert out == frame_with(b"X" * len(uuid))
+    assert _leaks(out) == []
+
+
+@pytest.mark.parametrize(("key", "where"), [(None, ""), (0x41, " under the mask")])
+def test_the_gate_sees_a_uuid_cut_down_to_its_head(key: int | None, where: str) -> None:
+    """Positive control, built by hand: the last group alone is masked."""
+    text = b'{"id":"' + _made_up_uuid()[:-12] + b"X" * 12 + b'"}'
+    frame = text if key is None else _command_frame((254, 22), text, key)
+    assert f"partly masked UUID{where}" in _leaks(frame)
+
+
+def test_the_json_gate_reads_a_cut_value_up_to_a_control_byte() -> None:
+    frame = b'{"ssid":"ab\\' + b"\x10" + b"cd"
+    assert _json_network_findings(frame) == ["unmasked value under 'ssid', len 3"]
+
+
 # A frame shorter than this has no room for a header and an id beside it.
 _HEX_LITERAL_FLOOR = 16
 
@@ -856,3 +1232,22 @@ def test_no_hex_literal_in_a_test_source_carries_a_vehicle_id() -> None:
     assert len(literals) >= 20, len(literals)
     dirty = {where: f for where, raw in literals if (f := _vehicle_id_findings(raw))}
     assert dirty == {}, dirty
+
+
+def test_no_hex_literal_in_a_test_source_carries_a_lan_address() -> None:
+    literals = _hex_literals()
+    assert len(literals) >= 20, len(literals)
+    dirty = {where: f for where, raw in literals if (f := _lan_address_findings(raw))}
+    assert dirty == {}, dirty
+
+
+def test_the_lan_address_check_of_the_test_sources_can_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Positive control: one made-up dirty frame among the real literals."""
+    pdata = encode_field_varint(29, _address(10, 0, 0, 1))
+    planted = ("planted literal", _command_frame((2, 1), pdata, None))
+    literals = [*_hex_literals(), planted]
+    monkeypatch.setitem(globals(), "_hex_literals", lambda: literals)
+    with pytest.raises(AssertionError, match="planted literal"):
+        test_no_hex_literal_in_a_test_source_carries_a_lan_address()
