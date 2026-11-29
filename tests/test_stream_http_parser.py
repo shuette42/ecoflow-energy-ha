@@ -112,6 +112,49 @@ class TestFieldMapping:
         assert "pv4_w" not in result
 
 
+class TestStandardModeReadings:
+    # Hand-built from a real STREAM Max (BK41) battery push.
+    BATTERY_FIELDS = {
+        "temp": 25,
+        "vol": 19519,
+        "remainCap": 12847,
+        "fullCap": 100000,
+        "maxCellVol": 3255,
+    }
+
+    def test_pack_zero_populates_battery_sensors(self) -> None:
+        result = parse_stream_quota({"num": 0, **self.BATTERY_FIELDS})
+
+        assert result == {
+            "batt_temp_c": 25,
+            "batt_voltage_v": 19.519,
+            "batt_remain_cap_mah": 12847,
+            "batt_full_cap_mah": 100000,
+            "batt_max_cell_vol_mv": 3255,
+        }
+        # `==` alone would accept 12847.0 for 12847.
+        assert type(result["batt_voltage_v"]) is float
+        for key in (
+            "batt_remain_cap_mah",
+            "batt_full_cap_mah",
+            "batt_max_cell_vol_mv",
+        ):
+            assert type(result[key]) is int, key
+
+    @pytest.mark.parametrize("num", [1, False, 0.0, "0", None])
+    def test_other_pack_indices_are_ignored(self, num: object) -> None:
+        assert parse_stream_quota({"num": num, **self.BATTERY_FIELDS}) == {}
+
+    def test_battery_readings_require_an_explicit_pack_index(self) -> None:
+        assert parse_stream_quota(self.BATTERY_FIELDS) == {}
+
+    def test_feed_in_limit_does_not_require_a_pack_index(self) -> None:
+        # Hand-built from a real STREAM Max (BK41) push.
+        assert parse_stream_quota({"feedGridModePowLimit": 1200}) == {
+            "feed_grid_power_limit_w": 1200,
+        }
+
+
 class TestBatterySplit:
     def test_charging_splits_positive(self) -> None:
         result = parse_stream_quota({"powGetBpCms": 640.0})
@@ -483,20 +526,20 @@ class TestUnmappedKeys:
         ]
         assert withheld == []
 
-    def test_battery_keys_in_a_push_are_named_and_read_keys_are_not(self) -> None:
+    def test_only_unmapped_keys_are_named(self) -> None:
         push = {
-            "temp": 23,
-            "vol": 51200,
-            "remainCap": 4100,
-            "fullCap": 5120,
+            "num": 0,
+            **TestStandardModeReadings.BATTERY_FIELDS,
+            "feedGridModePowLimit": 1200,
             "soc": 80,
             "soh": 100,
             "cycles": 12,
+            "gridConnectionSta": "PANEL_GRID_IN",
         }
 
         names, withheld = unmapped_stream_quota_keys(push)
 
-        assert names == ["cycles", "fullCap", "remainCap", "temp", "vol"]
+        assert names == ["cycles", "gridConnectionSta"]
         assert withheld == []
 
     def test_serial_shaped_and_odd_names_are_withheld(self) -> None:
@@ -510,7 +553,7 @@ class TestUnmappedKeys:
             "powSlot2026": 1,
             "a.b.c.d": 1,
             "1leadingDigit": 1,
-            "temp": 23,
+            "amp": 23,
             "powGetPv2": 1,
             "plugInInfoPv4Vol": 1,
         }
@@ -518,7 +561,7 @@ class TestUnmappedKeys:
         names, withheld = unmapped_stream_quota_keys(push)
 
         # `powGetPv2` is read by the parser and named nowhere.
-        assert names == ["plugInInfoPv4Vol", "temp"]
+        assert names == ["amp", "plugInInfoPv4Vol"]
         assert len(withheld) == 9
 
     def test_a_64_character_name_is_shown(self) -> None:
@@ -542,8 +585,7 @@ class TestUnmappedKeys:
 class TestPushValuePeek:
     """Values of a fixed list of push keys, for the diagnostics download (#702).
 
-    The payloads are synthetic: key names from the reporter's posted list of
-    a BK41 push, values invented. No Standard Mode capture with values exists.
+    The payloads are synthetic, with key names from the reporter's BK41 push.
     """
 
     PUSH = {

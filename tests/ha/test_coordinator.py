@@ -8686,7 +8686,7 @@ class TestStreamQuotaRouting:
 
         coordinator = self._coordinator(hass, standard_config_entry)
         payload = json_mod.dumps(
-            {"params": {"powGetPvSum": 819, "temp": 23, "remainCap": 4100}}
+            {"params": {"powGetPvSum": 819, "cycles": 12, "amp": 0}}
         ).encode()
 
         with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
@@ -8695,8 +8695,101 @@ class TestStreamQuotaRouting:
         coordinator._apply_data(posted)
 
         assert coordinator._device_data["solar_w"] == 819.0
-        assert "temp" not in coordinator._device_data
-        assert coordinator.stream_push_unmapped_keys == ["remainCap", "temp"]
+        assert "cycles" not in coordinator._device_data
+        assert coordinator.stream_push_unmapped_keys == ["amp", "cycles"]
+
+    async def test_partial_quota_push_preserves_existing_readings(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        coordinator = self._coordinator(hass, standard_config_entry)
+        # Hand-built from real STREAM Max (BK41) readings.
+        previous = {
+            "batt_temp_c": 25,
+            "batt_voltage_v": 19.519,
+            "batt_remain_cap_mah": 12847,
+            "batt_full_cap_mah": 100000,
+            "batt_max_cell_vol_mv": 3255,
+            "feed_grid_power_limit_w": 1200,
+        }
+        coordinator._device_data.update(previous)
+
+        parsed = coordinator._parse_message(
+            "/open/cert/SN001/quota", b'{"params": {"num": 0, "powGetPvSum": 819}}'
+        )
+        assert parsed is not None
+        coordinator._apply_data(parsed)
+
+        assert coordinator._device_data["solar_w"] == 819.0
+        assert {key: coordinator._device_data[key] for key in previous} == previous
+
+    async def test_quota_push_applies_pack_voltage(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        coordinator = self._coordinator(hass, standard_config_entry)
+
+        parsed = coordinator._parse_message(
+            "/open/cert/SN001/quota", b'{"params": {"num": 0, "vol": 19519}}'
+        )
+        assert parsed is not None
+        coordinator._apply_data(parsed)
+
+        assert coordinator._device_data["batt_voltage_v"] == 19.519
+
+    # Pack 0 readings and the feed-in limit, as both JSON routes carry them.
+    _PROTO_SHARED_QUOTA = (
+        '"num": 0, "temp": 25, "vol": 19519, "remainCap": 12847, '
+        '"fullCap": 100000, "maxCellVol": 3255, '
+        '"feedGridModePowLimit": 1200, "powGetPvSum": 819'
+    )
+    _PROTO_SHARED_READINGS = {
+        "batt_temp_c": 25.0,
+        "batt_voltage_v": 19.519,
+        "batt_remain_cap_mah": 12847,
+        "batt_full_cap_mah": 100000,
+        "batt_max_cell_vol_mv": 3255,
+        "feed_grid_power_limit_w": 1200.0,
+    }
+
+    @pytest.mark.parametrize(
+        ("topic", "payload"),
+        [
+            (
+                "/app/U1/SN001/thing/property/get_reply",
+                '{"data": {"quotaMap": {' + _PROTO_SHARED_QUOTA + "}}}",
+            ),
+            ("/open/cert/SN001/quota", '{"params": {' + _PROTO_SHARED_QUOTA + "}}"),
+        ],
+        ids=["get_reply", "quota"],
+    )
+    @pytest.mark.parametrize(
+        ("entry_fixture", "expect_readings"),
+        [("standard_config_entry", True), ("enhanced_config_entry", False)],
+        ids=["standard", "enhanced"],
+    )
+    async def test_json_pack_and_feed_in_readings_are_standard_mode_only(
+        self,
+        hass: HomeAssistant,
+        request: pytest.FixtureRequest,
+        topic: str,
+        payload: str,
+        entry_fixture: str,
+        expect_readings: bool,
+    ) -> None:
+        """Enhanced Mode reads these from protobuf, never from JSON (#702)."""
+        coordinator = self._coordinator(hass, request.getfixturevalue(entry_fixture))
+
+        parsed = coordinator._parse_message(topic, payload.encode())
+
+        assert parsed is not None
+        assert parsed["solar_w"] == 819.0
+        shared = {
+            key: parsed[key] for key in self._PROTO_SHARED_READINGS if key in parsed
+        }
+        assert shared == (self._PROTO_SHARED_READINGS if expect_readings else {})
 
     async def test_enhanced_quota_push_records_nothing(
         self,
@@ -8746,8 +8839,7 @@ class TestStreamQuotaRouting:
     ) -> None:
         """The names cap leaves the value peek running (#702).
 
-        Synthetic push: key names from the reporter's BK41 list, values
-        invented; no Standard Mode capture with values exists.
+        Synthetic push with key names from the reporter's BK41 list.
         """
         import json as json_mod
 

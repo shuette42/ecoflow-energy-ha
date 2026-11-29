@@ -628,7 +628,11 @@ class MqttIngestMixin(_Base):
                     if self.device_type == DEVICE_TYPE_POWEROCEAN:
                         return parse_powerocean_http_quota(quota_map)
                     if self.device_type == DEVICE_TYPE_STREAM:
-                        parsed = parse_stream_quota(quota_map)
+                        # Enhanced Mode reads the pack and the feed-in
+                        # limit from protobuf only.
+                        parsed = parse_stream_quota(
+                            quota_map, proto_readings=not self._enhanced_mode
+                        )
                         return parsed if parsed else None
                     return quota_map
             except (json.JSONDecodeError, UnicodeDecodeError):
@@ -736,7 +740,9 @@ class MqttIngestMixin(_Base):
                         self._note_stream_push_peek(
                             *peek_stream_quota_values(payload_obj)
                         )
-                    parsed = parse_stream_quota(payload_obj)
+                    parsed = parse_stream_quota(
+                        payload_obj, proto_readings=not self._enhanced_mode
+                    )
                     return parsed if parsed else None
                 # PowerStream in Standard mode: the vendor documents the
                 # report as cmdId 1 / cmdFunc 20 carrying the same `20_1.`
