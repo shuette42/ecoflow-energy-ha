@@ -9,11 +9,11 @@ All notable changes to this project will be documented in this file.
 - The DELTA 3 Classic with serial prefix `P322` is recognised in Enhanced Mode and named "DELTA 3 Classic" when the EcoFlow app API returns an empty product name. An owner's Enhanced Mode diagnostics carry the status and battery messages the existing Delta 3 reader handles, and it gets the same entities as the `P321` DELTA 3 Classic, without port priority. Standard Mode and control writes have not been confirmed on this prefix. (Ref #747)
 - Smart Meter Dual CT (`ES81`) is now available as its own read-only device in Enhanced Mode, using the existing Smart Meter sensors and native energy counters, confirmed on one unit. Hardware recordings and reference measurements provided by @uysy. (Ref #596)
 - STREAM AC 5000 / STREAM 5000: Third-Party Solar Energy, a lifetime counter for the solar clamp of a Smart Meter Dual CT (`ES81`), counted from the update on. It is created only on a unit that reports that clamp. If linked units show it for the same clamp, add only one of them to the Energy Dashboard. (Ref #596)
+- STREAM AC 5000 / STREAM 5000: Battery Charge From Grid (off by default) and Battery Charge Energy From Grid, counted from the update on. Thanks to @NR-Photo for naming the value. (Ref #750)
 
 ### Fixed
 
 - STREAM AC 5000 / STREAM 5000: Battery Power and the battery charge counters now include the charge that comes from a Smart Meter Dual CT (`ES81`) solar clamp. Thanks to @Blackspell01 for the diagnostics download. (Ref #596)
-
 - A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
 
 ## [1.28.0] - 2026-11-29

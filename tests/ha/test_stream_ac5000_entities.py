@@ -13,11 +13,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
-from homeassistant.core import HomeAssistant
+import pytest
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.ecoflow_energy.binary_sensor import (
     async_setup_entry as binary_sensor_setup,
@@ -176,6 +180,76 @@ class TestStreamAC5000EntitySet:
             "max_grid_output_power_w",
         } <= keys
 
+    @pytest.mark.parametrize(
+        ("restored", "restore_first"),
+        [(None, False), (1.23, False), (1.23, True)],
+        ids=["fresh", "restored", "restored_before_first_frame"],
+    )
+    async def test_grid_charge_energy_from_flow_frames(
+        self, hass: HomeAssistant, restored: float | None, restore_first: bool
+    ) -> None:
+        key = "batt_charge_from_grid_energy_kwh"
+        coordinator, created = await _setup_with_coordinator(hass)
+        sensor = next(
+            entity
+            for entity in created
+            if hasattr(entity, "_definition") and entity._definition.key == key
+        )
+        fixture = (
+            Path(__file__).parents[1]
+            / "fixtures"
+            / "stream_ac5000"
+            / "es22_push_capture_masked.json"
+        )
+        frames = json.loads(fixture.read_text(encoding="utf-8"))["frames"]
+        topic = f"/app/1/{ES22_DEVICE['sn']}/thing/property/post"
+
+        def apply_frame(index: int, at: float) -> None:
+            payload = bytes.fromhex(frames[index]["hex"])
+            parsed = coordinator._parse_message(topic, payload)
+            assert parsed is not None
+            with patch(
+                "custom_components.ecoflow_energy.ecoflow.energy_integrator.time.monotonic",
+                return_value=at,
+            ):
+                coordinator._apply_data(parsed)
+
+        async def restore() -> None:
+            sensor.hass = hass
+            sensor.entity_id = "sensor.stream_ac5000_battery_charge_energy_from_grid"
+            mock_restore_cache_with_extra_data(
+                hass,
+                [
+                    (
+                        State(sensor.entity_id, str(restored)),
+                        {"native_value": restored, "native_unit_of_measurement": "kWh"},
+                    )
+                ],
+            )
+            await sensor.async_added_to_hass()
+            assert sensor.native_value == restored
+
+        if restore_first:
+            # Lost state file: the entity restores into an empty integrator.
+            await restore()
+            with patch.object(sensor, "async_write_ha_state"):
+                apply_frame(0, 1000.0)
+            assert coordinator._device_data[key] >= restored
+            assert sensor.native_value == coordinator._device_data[key]
+            return
+
+        apply_frame(0, 1000.0)
+        assert key not in coordinator._device_data
+
+        if restored is not None:
+            await restore()
+
+        with patch.object(sensor, "async_write_ha_state"):
+            apply_frame(10, 1300.0)
+        total = coordinator._device_data[key]
+        assert total == pytest.approx(0.05 if restored is None else 1.28, abs=0.01)
+        assert sensor.native_value == total
+
     async def test_accessory_sensors_are_absent_until_reported(
         self, hass: HomeAssistant
     ) -> None:
@@ -324,9 +398,9 @@ class TestStreamAC5000Definitions:
         # since AC Grid Connection Power (`f50.1.7`), 65 since Scheduled Tasks
         # (#681).
         # 66 since Third-Party Solar Energy for the Dual CT solar clamp (#596).
-        assert len(STREAMAC5000_SENSORS) == 66
+        assert len(STREAMAC5000_SENSORS) == 68
         # 8 since the Dual CT solar clamp counter (#596).
-        assert len(STREAMAC5000_POWER_TO_ENERGY) == 8
+        assert len(STREAMAC5000_POWER_TO_ENERGY) == 9
 
     def test_the_pv_strings_wait_for_a_non_zero_reading(self) -> None:
         """The `f50.1` group arrives on every unit of the family, PV or not.

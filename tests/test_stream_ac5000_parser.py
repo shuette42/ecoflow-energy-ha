@@ -966,6 +966,70 @@ class TestRejectsGarbage:
 class TestCaptureReplay:
     """Replay of the real masked captures through the production entry point."""
 
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            (
+                PUSHES,
+                {
+                    0: (1556, 599, 957),
+                    1: (1556, 599, 957),
+                    7: (1510, 599, 911),
+                    10: (1416, 599, 817),
+                    11: (1435, 600, 835),
+                    13: (1517, 599, 918),
+                    14: (1668, 600, 1068),
+                    17: (1606, 599, 1007),
+                    18: (1514, 599, 915),
+                    22: (1366, 598, 768),
+                    24: (0, -593, 0),
+                    25: (0, -356, 0),
+                    26: (0, -356, 0),
+                    29: (0, -60, 0),
+                },
+            ),
+            (
+                ES21_PAIR,
+                {0: (0, 2391, 0), 1: (0, 2409, 0), 2: (3, 2401, 3), 3: (11, 2390, 11)},
+            ),
+        ],
+    )
+    def test_grid_charge_preserves_existing_flows(
+        self, path: Path, expected: dict[int, tuple[int, int, int]]
+    ) -> None:
+        keys = ("grid_import_power_w", "batt_w", "home_from_grid_w")
+        frames = _load(path)
+        assert len(frames) > max(expected)
+        for index, frame in enumerate(frames):
+            result = parse_stream_ac5000_message(bytes.fromhex(frame["hex"])) or {}
+            assert ("batt_charge_from_grid_w" in result) == ("batt_w" in result), index
+            if index in expected:
+                assert tuple(result[key] for key in keys) == expected[index], index
+
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            (PUSHES, 599.0),
+            (FIXTURES / "es22_681_task_toggle_masked.json", 8.0),
+            (ES21_PAIR_BOTH, 0.0),
+        ],
+    )
+    def test_grid_charge_uses_the_flow_edge(self, path: Path, expected: float) -> None:
+        result = parse_stream_ac5000_message(bytes.fromhex(_load(path)[0]["hex"]))
+        assert result is not None
+        assert result["batt_charge_from_grid_w"] == expected
+
+    def test_grid_charge_is_absent_without_the_flow_block(self) -> None:
+        frames = _load(FIXTURES / "es21_frames_masked.json")
+        result = parse_stream_ac5000_message(bytes.fromhex(frames[0]["hex"]))
+        assert result is not None
+        assert "batt_charge_from_grid_w" not in result
+
+        # Frame 3 carries the flow block: the same capture does yield the key.
+        with_flow = parse_stream_ac5000_message(bytes.fromhex(frames[3]["hex"]))
+        assert with_flow is not None
+        assert with_flow["batt_charge_from_grid_w"] == 0.0
+
     def test_a_real_two_task_frame_reports_both_tasks(self) -> None:
         """The 2026-08-03 22:21:59 get_reply, two app-created tasks in one f40.
 

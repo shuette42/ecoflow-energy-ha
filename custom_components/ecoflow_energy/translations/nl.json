@@ -294,6 +294,9 @@
       "home_from_grid_w": {
         "name": "Huis vanuit net"
       },
+      "batt_charge_from_grid_w": {
+        "name": "Batterijlading uit net"
+      },
       "ac_outlet_1_w": {
         "name": "Vermogen AC-stopcontact 1"
       },
@@ -389,6 +392,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Laadenergie batterij"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Laadenergie batterij uit net"
       },
       "batt_discharge_energy_kwh": {
         "name": "Ontlaadenergie batterij"

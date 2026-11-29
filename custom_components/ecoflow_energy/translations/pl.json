@@ -294,6 +294,9 @@
       "home_from_grid_w": {
         "name": "Zasilanie domu z sieci"
       },
+      "batt_charge_from_grid_w": {
+        "name": "Ładowanie baterii z sieci"
+      },
       "ac_outlet_1_w": {
         "name": "Moc gniazda AC 1"
       },
@@ -389,6 +392,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Energia ładowania baterii"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Energia ładowania baterii z sieci"
       },
       "batt_discharge_energy_kwh": {
         "name": "Energia rozładowania baterii"

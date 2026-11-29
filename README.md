@@ -53,8 +53,8 @@
 | **Stream Micro** | `BK02` | Standard | 25 | none | 2 optional | MQTT bursts |
 | **Stream Micro (US)** | `N011` | Enhanced (Standard untested) | 21 | none | 1 optional | ~3 s |
 | **PowerStream** | `HW51` | Standard only | 25 | none, read-only | 2 + 2 optional | ~30 s |
-| **STREAM AC 5000** | `ES22` | Enhanced only | 66 + 2 binary | 2 switches · 7 numbers · 1 select | 4 + 4 optional | ~2 s |
-| **STREAM 5000** | `ES21` | Enhanced only | 66 + 2 binary | 2 switches · 7 numbers · 1 select | 4 + 4 optional | ~2 s |
+| **STREAM AC 5000** | `ES22` | Enhanced only | 68 + 2 binary | 2 switches · 7 numbers · 1 select | 5 + 4 optional | ~2 s |
+| **STREAM 5000** | `ES21` | Enhanced only | 68 + 2 binary | 2 switches · 7 numbers · 1 select | 5 + 4 optional | ~2 s |
 | **Smart Meter** | `BK21` | Enhanced only | 18 + 3 binary | none, read-only | 2 | ~3 s |
 | **Smart Meter Dual CT** | `ES81` | Enhanced only | 17 + 3 binary | none, read-only | 2 | seconds (power), full reports observed about every 120 s |
 | **Solar Tracker** | `HZ31` `S02F` | Enhanced only | 6 | none, read-only for now | none | ~3 s |
@@ -182,7 +182,7 @@ Battery SoC and its precise reading · input and output power per port · solar 
 <details>
 <summary><b>STREAM AC 5000</b> (`ES22`) and <b>STREAM 5000</b> (`ES21`) - flow-matrix telemetry, scheduled power setpoints</summary>
 
-Despite the name these are not Stream devices. They send none of the BK-series messages and report power as a matrix of flows between grid, battery, house and solar rather than as separate readings, so they have their own parser and their own entity set: 66 sensors and 2 binary sensors.
+Despite the name these are not Stream devices. They send none of the BK-series messages and report power as a matrix of flows between grid, battery, house and solar rather than as separate readings, so they have their own parser and their own entity set: 68 sensors and 2 binary sensors.
 
 Battery state and per-unit readings on a linked installation · grid import and export, each counting in one direction so the Energy Dashboard can use them · house consumption · the power drawn by the AC socket, once a load has used it · the unit's own PV strings (PV 1-4 and their total) where panels are wired to the EcoFlow · Third-Party Solar Power, which is the app's separate "Other" figure and not a measurement of your strings · per-phase smart meter readings where a meter is linked in the app.
 

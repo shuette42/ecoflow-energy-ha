@@ -8,7 +8,7 @@ Full list of all entities created for the STREAM AC 5000.
 
 **This is not the Stream entity set.** Despite the shared product name, an `ES22` speaks a different protocol from the BK-series Stream devices: it sends none of their telemetry messages and describes power as a flow matrix rather than as individual readings. It therefore has its own device type, parser and entity list. See [Stream](stream.md) for the BK series.
 
-**Totals:** 66 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
+**Totals:** 68 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow STREAM AC 5000 > Entities** (click the filter icon and show disabled entities).
 
@@ -49,6 +49,7 @@ Full list of all entities created for the STREAM AC 5000.
 | Grid Export Power | W | - | enabled | Power fed into the grid, derived from the flow matrix. It counts what the battery, the PV strings of this unit or of a linked Stream, and third-party solar feed in |
 | Home From Battery | W | diagnostic | disabled | House load covered by the battery |
 | Home From Grid | W | diagnostic | disabled | House load covered by the grid |
+| Battery Charge From Grid | W | diagnostic | disabled | Battery charging from the grid, from the unit's flow report. Included in Grid Import Power and counted in Battery Power. With units linked this is the group figure, like Battery Charge Energy. At the backup reserve it can include the unit's own consumption, see [the note on Battery Power](#sensors---battery) |
 | Home From Solar | W | diagnostic | *accessory*, disabled | House load covered by solar from the PV strings of this unit or of a linked Stream, or from the solar clamp of a Smart Meter Dual CT (`ES81`). Created once solar has fed the house. It reads 0 W at night |
 | Third-Party Solar Power | W | - | *accessory* | Solar the app attributes to panels that are not wired to this unit. It shows this as "Other" beside the unit's own strings and adds the two for its solar total. The app notes that third-party solar is not detected accurately: the figure is what is left of the house's solar after home consumption, so it is inferred rather than measured. On a unit with no PV wired to the EcoFlow it is the whole solar reading. On a unit whose solar is measured by a Smart Meter Dual CT (`ES81`) with a solar clamp, the unit reports the clamp's figure here instead, close to what the app showed on one owner's unit. Solar from the clamp that charges the battery is included in Battery Power. See the note below |
 
@@ -135,11 +136,12 @@ Each schedule task the unit holds gets its own switch, named **Scheduled Charge 
 
 ## Sensors - Energy Dashboard
 
-All eight are integrated from a power reading, so they only ever count up.
+All nine are integrated from a power reading, so they only ever count up.
 
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
 | Battery Charge Energy | kWh | - | enabled | Lifetime energy into the battery. With units linked this is the group: it counts this unit and every linked unit, such as a STREAM Ultra X, because it is integrated from Battery Charge Power |
+| Battery Charge Energy From Grid | kWh | - | enabled | Lifetime energy into the battery from the grid, integrated from Battery Charge From Grid. It counts from the update on, earlier days are not filled in. With units linked this is the group figure, like Battery Charge Energy. Not the energy stored and not the charging cost: see [the note on Battery Power](#sensors---battery). Grid Import Energy already contains it, so adding both as grid consumption in the Energy Dashboard counts it twice. |
 | Battery Discharge Energy | kWh | - | enabled | Lifetime energy out of the battery. The group figure with units linked, like Battery Charge Energy above |
 | Unit Battery Charge Energy | kWh | diagnostic | disabled | Lifetime energy into this unit's own battery, without the linked units. With units linked, Battery Charge Energy above counts the whole group |
 | Unit Battery Discharge Energy | kWh | diagnostic | disabled | Lifetime energy out of this unit's own battery, without the linked units |
