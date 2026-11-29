@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import json
+import re
 import socket
 import struct
 import subprocess
@@ -257,6 +258,15 @@ def run_scan(fake: FakeInverter, timeout: float = 1.0) -> dict:
         return script.scan(link)
     finally:
         link.close()
+
+
+def without_port(out: str, port: int) -> str:
+    """The output without the port number the OS picked for the fake inverter.
+
+    The report prints that number, and its digits can contain a register word the
+    test expects to be absent (port 51570 contains the word 5157).
+    """
+    return re.sub(rf"\b{port}\b", "<port>", out)
 
 
 def values_of(report: dict) -> dict:
@@ -617,7 +627,8 @@ def test_serial_block_refused_or_incomplete_leaks_nothing(fake_inverter, capsys)
         text_out = capsys.readouterr().out
         assert script.main(_scan_args(fake, "--timeout", "0.3", "--json")) == 0
         json_out = capsys.readouterr().out
-        for out in (text_out, json_out):
+        for raw in (text_out, json_out):
+            out = without_port(raw, fake.port)
             assert SERIAL[4:].lower() not in out.lower()
             for word in struct.unpack(">8H", SERIAL.encode("ascii")):
                 assert f"{word:04x}" not in out
@@ -639,7 +650,8 @@ def test_unknown_model_withholds_the_identity_registers(fake_inverter, capsys):
     assert script.main(_scan_args(fake, "--json")) == 0
     json_out = capsys.readouterr().out
 
-    for out in (text_out, json_out):
+    for raw in (text_out, json_out):
+        out = without_port(raw, fake.port)
         assert spill.lower() not in out.lower()
         for word in struct.unpack(">2H", spill.encode("ascii")):
             assert f"{word:04x}" not in out
