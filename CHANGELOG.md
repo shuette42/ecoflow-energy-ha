@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 
 - STREAM AC 5000 / STREAM 5000 with an expansion battery: the battery temperature, voltage, current, capacity, health, cycle and cell readings no longer switch between the two packs. They describe the unit's own battery. Thanks to @NR-Photo for the two-pack download and the app values. (Ref #751)
 - STREAM AC 5000 / STREAM 5000: Battery Power and the battery charge counters now include the charge that comes from a Smart Meter Dual CT (`ES81`) solar clamp. Thanks to @Blackspell01 for the diagnostics download. (Ref #596)
-- A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
+- A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Cell Voltage (Max) when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
 - The diagnostics download no longer carries these network details of the installation: the unit's local network address in recorded reports, the Wi-Fi name and MAC address in JSON reports, and the station address a PowerStream lists among its readings. They are masked in the download. (Ref #751)
 
 ## [1.28.0] - 2026-11-29
