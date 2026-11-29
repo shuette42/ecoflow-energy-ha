@@ -36,6 +36,7 @@ from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_SETTINGS_KEY,
 )
 from ..ecoflow.parsers.stream_ac5000_proto import (
+    SOLAR_CLAMP_POWER_KEY,
     UNIT_POWER_BY_SN_KEY,
     UNIT_PV_BY_SN_KEY,
     UNIT_PV_ENTRY_SOC_KEY,
@@ -895,6 +896,23 @@ class StateApplyMixin(_Base):
         if self.device_type == DEVICE_TYPE_SMARTPLUG:
             self._hold_plug_current_while_off(parsed)
 
+        # STREAM AC 5000 only (#596): the clamp key exists in no other
+        # device's parser or power map. The parser fills the Dual CT solar
+        # clamp reading with 0 W whenever `f11` arrives: the night zero on a
+        # unit with a clamp, and nothing at all on a unit without one. The
+        # zero is kept only once the clamp's counter is known to the
+        # integrator, which is from the first non-zero reading on and survives
+        # a restart through the integrator state, so a unit with no clamp gets
+        # neither the key nor the counter.
+        clamp_energy_key = self._power_to_energy.get(SOLAR_CLAMP_POWER_KEY)
+        if (
+            self.device_type == DEVICE_TYPE_STREAM_AC5000
+            and clamp_energy_key is not None
+            and parsed.get(SOLAR_CLAMP_POWER_KEY) == 0
+            and self._energy_integrator.get_total(clamp_energy_key) is None
+        ):
+            parsed.pop(SOLAR_CLAMP_POWER_KEY)
+
         self._note_value_change(parsed)
 
         self._device_data.update(parsed)
@@ -1182,6 +1200,20 @@ class StateApplyMixin(_Base):
         if key not in self._energy_integrator_keys:
             return
         self._energy_integrator.restore_total(key, total_kwh)
+        # A frame applied before this sensor was added (an accessory counter
+        # waits for its first reading) may already have published the stale
+        # file total. Republish the raised total, so the first state Home
+        # Assistant writes is never below the restored one (#596).
+        published = self._device_data.get(key)
+        total = self._energy_integrator.get_total(key)
+        if (
+            isinstance(published, (int, float))
+            and total is not None
+            and round(total, 2) > published
+        ):
+            self._device_data[key] = round(total, 2)
+            if self.data is not None and key in self.data:
+                self.data[key] = round(total, 2)
 
     @property
     def _energy_integrator_keys(self) -> set[str]:
@@ -1342,6 +1374,19 @@ class StateApplyMixin(_Base):
             power_w = parsed.get(power_key)
             if power_w is not None:
                 total = self._energy_integrator.integrate(energy_key, abs(power_w))
+                # Never 0.0 as the first published total of the solar clamp
+                # counter, the one counter whose sensor is created on its
+                # first reading: Home Assistant reads a later 0.0 on a
+                # total_increasing sensor as a meter reset (#596). The counter
+                # appears once it reaches 0.01 kWh. Every other counter keeps
+                # publishing its total, 0.0 included.
+                if (
+                    power_key == SOLAR_CLAMP_POWER_KEY
+                    and total is not None
+                    and round(total, 2) <= 0
+                    and energy_key not in self._device_data
+                ):
+                    continue
             elif energy_key in parsed:
                 # F5 (plan-051-052-energy-guards review): the energy key can
                 # arrive without its power key (e.g.

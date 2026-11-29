@@ -18,7 +18,8 @@ Data shape:
 
 - ``f11`` node totals in half-watt units, except `f11.9` (solar) which is
   already watts. A unit with a Smart Meter Dual CT solar clamp sends its
-  solar on `f11.8` in half-watts instead, edges `f12.14`/`f12.16` (#596).
+  solar on `f11.8` in half-watts instead, edges `f12.14`/`f12.15`/`f12.16`
+  (#596).
   `f11.2` and `f11.4`/`f11.6` are unsigned magnitudes and are not mapped;
   the signed sources below are unambiguous. `f11.6` is not a battery
   magnitude on every unit: on the #458 unit, with a load on the AC
@@ -91,6 +92,10 @@ _UNIT_POWER_FIELD = 4
 _UNIT_POWER_SCALE = 0.5
 # Key the coordinator consumes and removes: the serial decides which unit a
 # reading belongs to, and only the coordinator knows which serial it is.
+# The Dual CT solar clamp node (`f11.8`, #596) on its own, kept beside the
+# `solar_w` sum it also feeds so its energy counter integrates only the
+# measured figure.
+SOLAR_CLAMP_POWER_KEY = "solar_clamp_w"
 UNIT_POWER_BY_SN_KEY = "_unit_batt_w_by_sn"
 # `f54.1.4` is a magnitude: a unit discharging 7 W reads 14, the same as one
 # charging 7 W. The direction comes from the same message only; see
@@ -202,10 +207,11 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
         # (309 = 216 + 7 + 86, 319 = 249 + 4 + 66, 197 against 147 + 49,
         # 197 = 168 + 29). `.16` is solar to grid: the one
         # frame that carries it reads 7 with `f11.2` = 13 halved and no `.6`.
-        # Both internal, added to the solar-to-home and export sums in
-        # `_finalize`. `.15` sits between them and would be solar to battery
-        # by position, but no frame carries it, so it stays out like `.8`.
+        # `.15` is solar to battery (verified on 8 of 8 recorded frames,
+        # balance closes within 2 W). All three are internal and folded into
+        # home, battery and export sums in `_finalize`.
         "12.14": ("_solar_2_to_home_w", _TYPE_FLOAT, 1),
+        "12.15": ("_solar_2_to_batt_w", _TYPE_FLOAT, 1),
         "12.16": ("_solar_2_to_grid_w", _TYPE_FLOAT, 1),
         # --- meter block, Tibber Pulse variant (source id 4) ---
         "15.3": ("_meter_net_w", _TYPE_FLOAT, 1),
@@ -458,9 +464,15 @@ _ZERO_FILL_PATHS: dict[tuple[int, int], tuple[str, ...]] = {
     # still what "disabled" looks like on the wire.
     (254, 39): (
         # `.9` also carries the night zero for the second solar node `.8`
-        # (#596): `_finalize` only adds `.8` to `solar_w`, so `.8` needs no
-        # fill of its own. The same holds for `12.14` against `12.1` below.
+        # inside `solar_w` (#596). The same holds for `12.14` against `12.1`
+        # below.
         "11.9",
+        # `.8` is filled as well because it also feeds the clamp's own energy
+        # counter (`solar_clamp_w`, #596): proto3 drops the float 0 at night,
+        # and unfilled the counter would keep adding the last daylight watts.
+        # A unit with no solar clamp gets the same 0 W; the coordinator drops
+        # it there until the unit has reported the clamp once.
+        "11.8",
         # Issue #458: on the unit with a load on the socket all 6 frames that
         # carry `f11` carry `.7`, and the idle unit sends it in none of its 5.
         # Filled so the reading falls to 0 when the load is unplugged instead
@@ -477,6 +489,7 @@ _ZERO_FILL_PATHS: dict[tuple[int, int], tuple[str, ...]] = {
         "12.5",
         "12.6",
         "12.7",
+        "12.15",
         # Issue #458: on the unit with a load on the socket every frame that
         # carries `f12` carries `.18` (14 of 16 frames; the other two carry no
         # `f12` at all). A unit with nothing on the socket omits it, and that
@@ -1206,6 +1219,7 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
     mppt_to_grid = result.pop("_mppt_to_grid_w", None)
     solar_to_grid = result.pop("_solar_to_grid_w", None)
     solar_to_batt = result.pop("_solar_to_batt_w", None)
+    solar_2_to_batt = result.pop("_solar_2_to_batt_w", None)
     solar_2_to_grid = result.pop("_solar_2_to_grid_w", None)
 
     # Issue #596: the second solar node and its edge to home are added to
@@ -1217,6 +1231,11 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
         result.get("solar_w"), (int, float)
     ):
         result["solar_w"] = float(result["solar_w"]) + float(solar_node_2)
+    # The clamp node on its own is the measured figure, so it is the one the
+    # Third-Party Solar Energy counter integrates; `solar_w` is never
+    # integrated on this device.
+    if isinstance(solar_node_2, (int, float)):
+        result[SOLAR_CLAMP_POWER_KEY] = float(solar_node_2)
     solar_2_to_home = result.pop("_solar_2_to_home_w", None)
     if isinstance(solar_2_to_home, (int, float)) and isinstance(
         result.get("home_from_solar_w"), (int, float)
@@ -1273,6 +1292,8 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
         into = float(grid_to_batt)
         if isinstance(solar_to_batt, (int, float)):
             into += float(solar_to_batt)
+        if isinstance(solar_2_to_batt, (int, float)):
+            into += float(solar_2_to_batt)
         # `f12.2` is the same edge for the unit's own strings, and it is zero
         # on a unit that has none, so adding it costs the ES22 nothing.
         if isinstance(mppt_to_batt, (int, float)):

@@ -360,6 +360,9 @@
       "home_energy_kwh": {
         "name": "Energia casa"
       },
+      "third_party_solar_energy_kwh": {
+        "name": "Energia solare di terze parti"
+      },
       "grid_import_energy_kwh": {
         "name": "Energia prelevata dalla rete"
       },

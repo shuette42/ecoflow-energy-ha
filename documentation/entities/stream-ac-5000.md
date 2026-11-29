@@ -8,7 +8,7 @@ Full list of all entities created for the STREAM AC 5000.
 
 **This is not the Stream entity set.** Despite the shared product name, an `ES22` speaks a different protocol from the BK-series Stream devices: it sends none of their telemetry messages and describes power as a flow matrix rather than as individual readings. It therefore has its own device type, parser and entity list. See [Stream](stream.md) for the BK series.
 
-**Totals:** 65 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
+**Totals:** 66 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow STREAM AC 5000 > Entities** (click the filter icon and show disabled entities).
 
@@ -27,7 +27,7 @@ Full list of all entities created for the STREAM AC 5000.
 | BMS SoC | % | diagnostic | disabled | Pack-level SoC, straight from the BMS, and also this unit's own rather than the system figure. It runs slightly above Battery SOC (Precise) directly above it. The two names are easy to confuse |
 | Battery SoH | % | - | enabled | State of health |
 | Battery Cycles | - | - | enabled | Charge cycles the BMS has counted for this unit's pack. It tracks the lifetime energy through the pack divided by its capacity |
-| Battery Power | W | - | enabled | Signed battery power (positive = charging, negative = discharging), derived from the flows the device reports, including the charge from its own PV strings where it has them. With units linked this is the system figure, the sum across them |
+| Battery Power | W | - | enabled | Signed battery power (positive = charging, negative = discharging), derived from the flows the device reports, including the charge from its own PV strings where it has them and from a Smart Meter Dual CT (`ES81`) solar clamp. With units linked this is the system figure, the sum across them |
 | Unit Battery Power | W | diagnostic | disabled | This unit's own share of the battery power above, positive = charging, negative = discharging. On a single unit it repeats that reading, which is why it is off by default. This is the figure the app shows under the unit's name |
 | Unit Battery Charge Power | W | diagnostic | disabled | This unit's own charging power (always >= 0), split from Unit Battery Power |
 | Unit Battery Discharge Power | W | diagnostic | disabled | This unit's own discharging power (always >= 0), split from Unit Battery Power |
@@ -50,7 +50,7 @@ Full list of all entities created for the STREAM AC 5000.
 | Home From Battery | W | diagnostic | disabled | House load covered by the battery |
 | Home From Grid | W | diagnostic | disabled | House load covered by the grid |
 | Home From Solar | W | diagnostic | *accessory*, disabled | House load covered by solar from the PV strings of this unit or of a linked Stream, or from the solar clamp of a Smart Meter Dual CT (`ES81`). Created once solar has fed the house. It reads 0 W at night |
-| Third-Party Solar Power | W | - | *accessory* | Solar the app attributes to panels that are not wired to this unit. It shows this as "Other" beside the unit's own strings and adds the two for its solar total. The app notes that third-party solar is not detected accurately: the figure is what is left of the house's solar after home consumption, so it is inferred rather than measured. On a unit with no PV wired to the EcoFlow it is the whole solar reading. On a unit whose solar is measured by a Smart Meter Dual CT (`ES81`) with a solar clamp, the unit reports the clamp's figure here instead, close to what the app showed on one owner's unit. Solar from the clamp that charges the battery is not in Battery Power yet. See the note below |
+| Third-Party Solar Power | W | - | *accessory* | Solar the app attributes to panels that are not wired to this unit. It shows this as "Other" beside the unit's own strings and adds the two for its solar total. The app notes that third-party solar is not detected accurately: the figure is what is left of the house's solar after home consumption, so it is inferred rather than measured. On a unit with no PV wired to the EcoFlow it is the whole solar reading. On a unit whose solar is measured by a Smart Meter Dual CT (`ES81`) with a solar clamp, the unit reports the clamp's figure here instead, close to what the app showed on one owner's unit. Solar from the clamp that charges the battery is included in Battery Power. See the note below |
 
 ## Sensors - PV Strings
 
@@ -135,7 +135,7 @@ Each schedule task the unit holds gets its own switch, named **Scheduled Charge 
 
 ## Sensors - Energy Dashboard
 
-All seven are integrated from the matching power reading, so they only ever count up.
+All eight are integrated from a power reading, so they only ever count up.
 
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
@@ -146,6 +146,7 @@ All seven are integrated from the matching power reading, so they only ever coun
 | Grid Import Energy | kWh | - | enabled | Lifetime energy drawn from the grid |
 | Grid Export Energy | kWh | - | enabled | Lifetime energy fed into the grid |
 | Home Energy | kWh | diagnostic | disabled | Lifetime house consumption |
+| Third-Party Solar Energy | kWh | - | *accessory* | Lifetime solar measured by the solar clamp of a Smart Meter Dual CT (`ES81`). Created only on a unit that reports that clamp, so a unit without one never gets it. It counts the clamp's own reading, never the inferred Third-Party Solar Power figure, and reads no further at night once the clamp reports nothing. A clamp removed later leaves the counter in place, reading no further, because a report without the clamp looks the same as a report at night |
 
 **Linked units in the Energy Dashboard: use one set, never both.** With a STREAM Ultra X (or another unit) linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy already contain the Ultra X. Adding them next to the Ultra X's own Battery Charge Energy and Battery Discharge Energy counts the Ultra X twice. Pick one of the two:
 
@@ -154,7 +155,9 @@ All seven are integrated from the matching power reading, so they only ever coun
 
 In one owner's data the two sets differed by about 5 percent, in either direction. The same applies to the power readings: Battery Charge Power is the group, Unit Battery Charge Power is this unit's share, so while both units charge the group value is higher than what the app shows under the STREAM AC 5000's own name. The Ultra X's Unit Battery counters exist in Enhanced Mode only.
 
-There is deliberately no Solar Energy counter, see the note below.
+**Linked units sharing one solar clamp: add one counter per clamp.** Third-Party Solar Energy counts the clamp on the unit that reports it. If more than one linked unit shows this counter for the same physical clamp, add only one of them to the Energy Dashboard, otherwise the same production counts twice.
+
+Third-Party Solar Power and the PV strings deliberately have no counter of their own, see the note below. Third-Party Solar Energy above counts only the clamp's measurement.
 
 ## Binary Sensors
 
@@ -236,7 +239,7 @@ Max Charge SoC and Min Discharge SoC are one setting on the wire, so changing ei
 ## Notes
 
 - **Grid import and export come from the flow matrix, not from the meter.** The device reports the grid split as separate paths, so both counters are non-negative by construction, which is what the Energy Dashboard needs. Grid Power carries the signed meter reading alongside them.
-- **Third-party solar can appear on a unit with no PV wired to the EcoFlow.** The device derives this figure from the house flows, and the app shows it too, under "Other" in its solar breakdown. It is reported here as the device reports it. On an installation whose PV is a separate system this figure is the EcoFlow's inference, not a measurement of that system, unless a Smart Meter Dual CT (`ES81`) measures that system with its solar clamp, in which case the figure comes from the clamp. That is also why there is no lifetime Solar Energy counter: a counter of that kind only ever goes up and cannot be corrected later, so an inferred figure would permanently credit the Energy Dashboard with production that never happened. Third-Party Solar Power carries the same information without that risk.
+- **Third-party solar can appear on a unit with no PV wired to the EcoFlow.** The device derives this figure from the house flows, and the app shows it too, under "Other" in its solar breakdown. It is reported here as the device reports it. On an installation whose PV is a separate system this figure is the EcoFlow's inference, not a measurement of that system, unless a Smart Meter Dual CT (`ES81`) measures that system with its solar clamp, in which case the figure comes from the clamp. That is also why Third-Party Solar Power has no lifetime counter of its own: a counter of that kind only ever goes up and cannot be corrected later, so an inferred figure would permanently credit the Energy Dashboard with production that never happened. The one solar counter, Third-Party Solar Energy, counts only the clamp's measurement and exists only on a unit with that clamp.
 - **Cycle count is not reported.** One field looks like one but was observed at 497, 499 and 1311 within minutes, so it is left out rather than exposed as a counter that would read as a meter reset.
 - **The schedule arrives whole.** Every task list the device sends carries all its tasks, an empty one included, so a task deleted in the app takes its readings to unknown with the next list. Until the first list after a start has arrived, a power write is refused as "not ready" for a moment instead of guessing what the schedule holds.
 - **A task set to zero watts reports zero, not nothing.** Zero is a real setpoint on this device rather than an absence, and the wire format leaves a zero out altogether, so a task parked at 0 W arrives with its settings block and no power inside it. It is read back as the zero it is. That matters more than it sounds: the power reading is what says a task of that kind exists at all, so a task whose power went missing would never be replaced and a later setpoint would land on top of it.

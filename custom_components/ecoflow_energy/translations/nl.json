@@ -360,6 +360,9 @@
       "home_energy_kwh": {
         "name": "Huisenergie"
       },
+      "third_party_solar_energy_kwh": {
+        "name": "Zonne-energie van derden"
+      },
       "grid_import_energy_kwh": {
         "name": "Energie netafname"
       },
