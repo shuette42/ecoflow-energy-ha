@@ -120,10 +120,16 @@ class TestStandardModeReadings:
         "remainCap": 12847,
         "fullCap": 100000,
         "maxCellVol": 3255,
+        "maxCellTemp": 29,
+        "minCellTemp": 25,
+        "minCellVol": 3252,
+        # Differs from fullCap so a swap fails; the reporter's real values are equal.
+        "designCap": 100500,
     }
 
     def test_pack_zero_populates_battery_sensors(self) -> None:
-        result = parse_stream_quota({"num": 0, **self.BATTERY_FIELDS})
+        push = {"num": 0, **self.BATTERY_FIELDS}
+        result = parse_stream_quota(push)
 
         assert result == {
             "batt_temp_c": 25,
@@ -131,15 +137,31 @@ class TestStandardModeReadings:
             "batt_remain_cap_mah": 12847,
             "batt_full_cap_mah": 100000,
             "batt_max_cell_vol_mv": 3255,
+            "batt_max_cell_temp_c": 29,
+            "batt_min_cell_temp_c": 25,
+            "batt_min_cell_vol_mv": 3252,
+            "batt_design_cap_mah": 100500,
         }
         # `==` alone would accept 12847.0 for 12847.
         assert type(result["batt_voltage_v"]) is float
+        for key in ("batt_temp_c", "batt_max_cell_temp_c", "batt_min_cell_temp_c"):
+            assert type(result[key]) is float, key
         for key in (
             "batt_remain_cap_mah",
             "batt_full_cap_mah",
             "batt_max_cell_vol_mv",
+            "batt_min_cell_vol_mv",
+            "batt_design_cap_mah",
         ):
             assert type(result[key]) is int, key
+
+        result = parse_stream_quota({**push, "maxCellTemp": 29.5, "minCellTemp": -4})
+        assert result["batt_max_cell_temp_c"] == 29.5
+        assert result["batt_min_cell_temp_c"] == -4
+        assert parse_stream_quota(push, proto_readings=False) == {}
+        assert parse_stream_quota({"num": 0, "maxCellTemp": 27}) == {
+            "batt_max_cell_temp_c": 27
+        }
 
     @pytest.mark.parametrize("num", [1, False, 0.0, "0", None])
     def test_other_pack_indices_are_ignored(self, num: object) -> None:
@@ -534,12 +556,13 @@ class TestUnmappedKeys:
             "soc": 80,
             "soh": 100,
             "cycles": 12,
+            "bmsMaxCellTemp": 29,
             "gridConnectionSta": "PANEL_GRID_IN",
         }
 
         names, withheld = unmapped_stream_quota_keys(push)
 
-        assert names == ["cycles", "gridConnectionSta"]
+        assert names == ["bmsMaxCellTemp", "cycles", "gridConnectionSta"]
         assert withheld == []
 
     def test_serial_shaped_and_odd_names_are_withheld(self) -> None:

@@ -39,10 +39,11 @@ Field notes:
 - `plugInInfoPvVol` is the PV input voltage. It is exposed as a
   disabled-by-default diagnostic because the per-string breakdown, not
   the summed voltage, is what users are after.
-- Pack temperature, voltage, capacities and maximum cell voltage were
-  observed on Stream Max MQTT pushes. Both JSON paths require an explicit
-  integer `num` of 0 for these pack readings. The feed-in power limit is
-  independent of the pack index. Battery cycles remain unmapped here.
+- Pack temperature, voltage, capacities and cell extrema were observed
+  on Stream Max MQTT pushes. Both JSON paths require an explicit integer
+  `num` of 0 for these pack readings. The feed-in power limit is
+  independent of the pack index. Battery cycles remain unmapped here, and
+  `bmsMaxCellTemp` stays unmapped as a second source.
 - The `gridConnection*` keys, `powGetSchuko2` and `relay2Onoff` /
   `relay3Onoff` are the JSON names of fields the protobuf path already
   maps (`grid_connection_power` 616, `grid_connection_vol` 613,
@@ -107,6 +108,10 @@ _STREAM_BATTERY_FIELD_MAP: dict[str, str] = {
     "remainCap": "batt_remain_cap_mah",
     "fullCap": "batt_full_cap_mah",
     "maxCellVol": "batt_max_cell_vol_mv",
+    "maxCellTemp": "batt_max_cell_temp_c",
+    "minCellTemp": "batt_min_cell_temp_c",
+    "minCellVol": "batt_min_cell_vol_mv",
+    "designCap": "batt_design_cap_mah",
 }
 
 # AC socket relays, the same fields the protobuf path reads as 980 and 982.
@@ -314,7 +319,7 @@ def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, A
     Both MQTT pushes and HTTP quota responses use the same field maps.
     The signed battery power also yields separate charge and discharge
     readings, matching the protobuf parser. `proto_readings=False` skips
-    the five pack readings and the feed-in limit, which Enhanced Mode
+    the pack readings and the feed-in limit, which Enhanced Mode
     reads from protobuf, so each keeps one source per mode.
     """
     if not isinstance(raw, dict):
@@ -343,7 +348,7 @@ def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, A
                 continue
             if quota_key == "vol":
                 result[sensor_key] = value / 1000
-            elif quota_key == "temp":
+            elif quota_key in ("temp", "maxCellTemp", "minCellTemp"):
                 result[sensor_key] = value
             else:
                 result[sensor_key] = int(round(value))

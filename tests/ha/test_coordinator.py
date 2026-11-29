@@ -8740,9 +8740,12 @@ class TestStreamQuotaRouting:
         assert coordinator._device_data["batt_voltage_v"] == 19.519
 
     # Pack 0 readings and the feed-in limit, as both JSON routes carry them.
+    # designCap differs from fullCap so a swap fails; the real values are equal.
     _PROTO_SHARED_QUOTA = (
         '"num": 0, "temp": 25, "vol": 19519, "remainCap": 12847, '
         '"fullCap": 100000, "maxCellVol": 3255, '
+        '"maxCellTemp": 29, "minCellTemp": 25, "minCellVol": 3252, '
+        '"designCap": 100500, '
         '"feedGridModePowLimit": 1200, "powGetPvSum": 819'
     )
     _PROTO_SHARED_READINGS = {
@@ -8751,6 +8754,10 @@ class TestStreamQuotaRouting:
         "batt_remain_cap_mah": 12847,
         "batt_full_cap_mah": 100000,
         "batt_max_cell_vol_mv": 3255,
+        "batt_max_cell_temp_c": 29.0,
+        "batt_min_cell_temp_c": 25.0,
+        "batt_min_cell_vol_mv": 3252,
+        "batt_design_cap_mah": 100500,
         "feed_grid_power_limit_w": 1200.0,
     }
 
@@ -8785,10 +8792,10 @@ class TestStreamQuotaRouting:
         parsed = coordinator._parse_message(topic, payload.encode())
 
         assert parsed is not None
-        assert parsed["solar_w"] == 819.0
-        shared = {
-            key: parsed[key] for key in self._PROTO_SHARED_READINGS if key in parsed
-        }
+        coordinator._apply_data(parsed)
+        data = coordinator._device_data
+        assert data["solar_w"] == 819.0
+        shared = {key: data[key] for key in self._PROTO_SHARED_READINGS if key in data}
         assert shared == (self._PROTO_SHARED_READINGS if expect_readings else {})
 
     async def test_enhanced_quota_push_records_nothing(
