@@ -11,11 +11,11 @@ All notable changes to this project will be documented in this file.
 - STREAM AC 5000 / STREAM 5000: Third-Party Solar Energy, a lifetime counter for the solar clamp of a Smart Meter Dual CT (`ES81`), counted from the update on. It is created only on a unit that reports that clamp. If linked units show it for the same clamp, add only one of them to the Energy Dashboard. (Ref #596)
 - STREAM AC 5000 / STREAM 5000: Battery Charge From Grid (off by default) and Battery Charge Energy From Grid, counted from the update on. Thanks to @NR-Photo for naming the value. (Ref #750)
 - STREAM AC 5000 / STREAM 5000: Expansion Battery 1 SOC and Expansion Battery 1 Temp on units that report an expansion battery. (Ref #751)
+- RIVER 3 Plus Wireless (`R635`) is recognised, read-only and in Enhanced Mode, with the RIVER 3 Plus sensors. Thanks to @roosbpalm-ops for the diagnostics download. (Ref #704)
 
 ### Fixed
 
 - STREAM AC 5000 / STREAM 5000 with an expansion battery: the battery temperature, voltage, current, capacity, health, cycle and cell readings no longer switch between the two packs. They describe the unit's own battery. Thanks to @NR-Photo for the two-pack download and the app values. (Ref #751)
-
 - STREAM AC 5000 / STREAM 5000: Battery Power and the battery charge counters now include the charge that comes from a Smart Meter Dual CT (`ES81`) solar clamp. Thanks to @Blackspell01 for the diagnostics download. (Ref #596)
 - A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
 
