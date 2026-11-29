@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 - The DELTA 3 Classic with serial prefix `P322` is recognised in Enhanced Mode and named "DELTA 3 Classic" when the EcoFlow app API returns an empty product name. An owner's Enhanced Mode diagnostics carry the status and battery messages the existing Delta 3 reader handles, and it gets the same entities as the `P321` DELTA 3 Classic, without port priority. Standard Mode and control writes have not been confirmed on this prefix. (Ref #747)
 - Smart Meter Dual CT (`ES81`) is now available as its own read-only device in Enhanced Mode, using the existing Smart Meter sensors and native energy counters, confirmed on one unit. Hardware recordings and reference measurements provided by @uysy. (Ref #596)
 
+### Fixed
+
+- A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity and Max Cell Voltage when the unit sends readings for its own battery pack, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
+
 ## [1.28.0] - 2026-11-29
 
 ### Added
