@@ -95,7 +95,7 @@ Full list of all entities created for Stream devices.
 | Full Capacity | mAh | - | disabled | Full charge capacity |
 | Max Cell Temp / Min Cell Temp | C | diagnostic | disabled | Cell temperature range |
 | Max MOSFET Temp | C | diagnostic | disabled | MOSFET temperature |
-| Cell Voltage (Max) / Cell Voltage (Min) | mV | diagnostic | disabled | Cell voltage range |
+| Max Cell Voltage / Min Cell Voltage | mV | diagnostic | disabled | Cell voltage range |
 
 ## Sensors - Energy Dashboard
 
