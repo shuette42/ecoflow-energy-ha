@@ -37,6 +37,7 @@ from ecoflow_energy.const import (
     RAW_FRAME_WINDOW_KEYS_MAX,
     RAW_FRAME_WINDOW_WRITE_RESERVE,
     SCHEDULE_MAX_INDEX,
+    SMARTMETER_SENSORS,
     SMARTPLUG_NUMBERS,
     SMARTPLUG_SENSORS,
     SMARTPLUG_SWITCHES,
@@ -52,6 +53,7 @@ from ecoflow_energy.const import (
     WAVE3_SELECTS,
     WAVE3_SENSORS,
     WAVE3_SWITCHES,
+    filter_defs_for_serial,
     get_delta_profile,
     get_device_name,
     get_device_type,
@@ -382,16 +384,30 @@ class TestDeviceTypeRouting:
             ), powerstream_keyword
             assert get_device_type(powerstream_keyword, "") == "powerstream"
 
-    def test_bk21_is_the_smart_meter(self) -> None:
-        """The Smart Meter is reached by prefix only (#331).
+    @pytest.mark.parametrize(
+        ("prefix", "name"),
+        [("BK21", "Smart Meter"), ("ES81", "Smart Meter Dual CT")],
+    )
+    def test_smart_meter_models_are_reached_by_prefix(
+        self, prefix: str, name: str
+    ) -> None:
+        """An empty app product name still selects the shared Smart Meter path."""
+        serial = f"{prefix}TEST00000001"
+        assert get_device_type("", serial) == "smart_meter"
+        assert _SN_PREFIX_MAP[prefix] == "smart_meter"
+        assert get_device_name("", serial) == f"{name} (0001)"
 
-        Its product name arrives empty from the app API, and "Smart Meter"
-        matches none of the keyword lists, so without the prefix entry the
-        device is skipped as unsupported.
-        """
-        assert get_device_type("", "BK21TEST00000001") == "smart_meter"
-        assert _SN_PREFIX_MAP["BK21"] == "smart_meter"
-        assert get_device_name("", "BK21TEST00000001") == "Smart Meter (0001)"
+    def test_only_the_dual_ct_smart_meter_drops_power_factor(self) -> None:
+        def keys(serial: str) -> set[str]:
+            return {
+                definition.key
+                for definition in filter_defs_for_serial(SMARTMETER_SENSORS, serial)
+            }
+
+        assert "grid_power_factor" in keys("BK21TEST00000001")
+        assert keys("ES81TEST00000001") == keys("BK21TEST00000001") - {
+            "grid_power_factor"
+        }
 
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:
         # The BK prefixes are enumerated one by one on purpose: a family

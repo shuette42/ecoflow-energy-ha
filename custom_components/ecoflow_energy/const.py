@@ -6159,6 +6159,8 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     # and the entities could never fill. Its capture carries no port priority
     # field either (#304).
     "P351": DELTA3_PORT_PRIORITY_KEYS,
+    # The Dual CT read a power factor of 0.0 in every full report recorded so far.
+    "ES81": frozenset({"grid_power_factor"}),
 }
 
 
