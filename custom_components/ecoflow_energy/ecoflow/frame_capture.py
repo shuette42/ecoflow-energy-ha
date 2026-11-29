@@ -218,6 +218,43 @@ _IPV4_FIELD = re.compile(_IPV4_FULL.pattern + rb"\.?")
 _ADDRESS_MIN, _ADDRESS_MAX = 7, 16
 _UNSET_ADDRESS = b"0.0.0.0"
 
+# A JSON status frame names the network a unit is on: the name of the joined
+# network and of the unit's own access point under `ssid`, and a hardware
+# address without separators under `mac`. A name has no shape and 12 hex digits
+# are below every shape floor, so they go by their key: these two, exact case, at
+# any depth, and only a string value. Every byte of the value goes to `X`,
+# escapes included; the quotes, the key and the colon stay, so the frame still
+# parses. The value ends at a quote that no backslash consumed, at a byte below
+# 0x20 (a JSON string holds none raw, RFC 8259 section 7, and a backslash does
+# not take one) or at the end of the payload, so a cut frame shows nothing of it.
+# When JSON text sits inside a protobuf field and is cut, the control byte stops
+# the scan only in front of fields 1 to 3, whose tags are below 0x20; in front of
+# a later field the mask runs on to the next quote or control byte. The passes
+# that read fields have run by then, so this hides bytes but switches no other
+# mask off. A key escaped
+# inside another string is not matched. `null`, numbers, booleans, objects and
+# lists stay, and so does every other key: a widening needs a frame (ADR-016,
+# ADR-038).
+_JSON_NETWORK_KEYS = ("ssid", "mac")
+_JSON_NETWORK_VALUE = re.compile(
+    rb'("(?:%s)"[ \t\r\n]*:[ \t\r\n]*")'
+    rb'((?:\\[^\x00-\x1f]|[^"\\\x00-\x1f])*\\?)' % "|".join(_JSON_NETWORK_KEYS).encode()
+)
+
+# The same address also ends a name: a model name, a hyphen and 12 hex digits,
+# in the ids and topics of those frames and in the access point name. This is not
+# the free 12-hex run the `_JOINED_HEX_RUN` comment rejects, since it is bounded
+# on both sides: a hyphen in front, a quote or a slash behind. A millisecond
+# timestamp has 13 digits and fails the exact width. Only the 12 digits go.
+# Measured over 19055 frames on file, 266 of them JSON: 31 hits in one
+# diagnostics download, 0 in every other frame. A 12-digit date and time in the
+# same place would be masked too (none on file), a small cost next to an address.
+# On protobuf bytes the quote is also the tag of a length-delimited field 4.
+#
+# `_UUID_RUN` runs first, so the last group of a UUID is already masked when
+# this pass runs.
+_JOINED_MAC_SUFFIX = re.compile(rb"-([0-9A-Fa-f]{12})(?=[\"/])")
+
 # A device also reports the owner's time zone, as an IANA name like
 # `Europe/Budapest`. It is not an identifier and the pass above cannot see
 # it: lower case and a slash are outside that alphabet, by design, because
@@ -670,6 +707,13 @@ def _mask_vehicle_ids(payload: bytes, cmd: tuple[int, int] | None) -> bytes:
     return bytes(out)
 
 
+def _mask_json_network_values(payload: bytes) -> bytes:
+    """Mask the string under every `_JSON_NETWORK_KEYS` key, length preserved."""
+    return _JSON_NETWORK_VALUE.sub(
+        lambda m: m.group(1) + _MASK_BYTE * len(m.group(2)), payload
+    )
+
+
 def _mask_address_text(match: re.Match[bytes]) -> bytes:
     """Mask one dotted address, unless it is the unset one."""
     text = match.group()
@@ -961,8 +1005,10 @@ def _plain_passes(
     written as a UUID, then a lower-case hex run a hyphen joins to a
     serial-shaped run, then the city half of any time zone the device
     reports, then anything a device presents as a whole length-delimited
-    field of identifier-shaped characters, and last every span
-    `_coordinate_spans` found. The MAC pass sits ahead of the anchored one
+    field of identifier-shaped characters, then the network names and ids of a
+    JSON frame by their key, then 12 hex digits a hyphen joins to a name, and
+    last every span `_coordinate_spans` found. The MAC pass sits ahead of the
+    anchored one
     because the `X` run it writes is itself
     serial-shaped and anchors its message: run after the anchored pass, it
     left a neighbouring string for a second `sanitize_frame` to mask. Hex
@@ -985,7 +1031,9 @@ def _plain_passes(
     attachment before anyone noticed. Masking preserves length, so byte
     offsets survive every pass and a field-layout analysis still works. A
     numeric address is the one value not filled with `X` (see
-    `_mask_lan_addresses`).
+    `_mask_lan_addresses`). The two JSON passes run last, before the coordinate
+    fill: a cut JSON value inside a protobuf field can run over the tags behind
+    it, and every pass that reads fields has to have seen them first.
 
     The coordinate spans are found on the incoming bytes, before any pass
     runs, and every pass sees them as lower-case filler until the last one
@@ -1028,6 +1076,13 @@ def _plain_passes(
         lambda m: m.group(1) + _MASK_BYTE * len(m.group(2)), sanitized
     )
     sanitized = _mask_delimited_identifiers(sanitized)
+    # Last before the coordinate fill: a cut JSON value inside a protobuf field
+    # can run over the tags behind it, and every pass that reads fields has to
+    # have seen them first (ADR-038).
+    sanitized = _mask_json_network_values(sanitized)
+    sanitized = _JOINED_MAC_SUFFIX.sub(
+        lambda m: b"-" + _MASK_BYTE * len(m.group(1)), sanitized
+    )
     return _fill_spans(sanitized, spans, _MASK_BYTE)
 
 

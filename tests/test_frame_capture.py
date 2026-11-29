@@ -19,6 +19,7 @@ from ecoflow_energy.const import (
     RAW_FRAME_WINDOW_KEYS_MAX,
     RAW_FRAME_WINDOW_WRITE_RESERVE,
 )
+from ecoflow_energy.ecoflow import frame_capture
 from ecoflow_energy.ecoflow.frame_capture import (
     _ANCHOR_DEPTH,
     _COORDINATE_PAIR,
@@ -4237,3 +4238,412 @@ class TestLanAddressMasking:
 
         assert once == message(b"X" * 14, b"X" * 15)
         assert _plain_passes(once, []) == once
+
+
+# --- Network names in JSON frames --------------------------------------------
+
+# Built here at run time: a hardware address from the documentation range of
+# RFC 7042 and a made-up network name.
+_DOC_MAC = bytes((0x00, 0x00, 0x5E, 0x00, 0x53, 0xA1)).hex()
+_DOC_SSID = "Test" + "Net"
+
+
+def _compact_json(value: Any, *, ensure_ascii: bool = True) -> bytes:
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=ensure_ascii)
+    return text.encode()
+
+
+def _status_frame(device: str, ssid: str, ap_ssid: str, mac: str) -> bytes:
+    """A JSON status frame with every place a network name or id is sent."""
+    return _compact_json(
+        {
+            "id": f"testdev-{device}",
+            "src": f"testdev-{device}",
+            "dst": f"testdev-{device}/rpc",
+            "result": {
+                "sta": {"ssid": ssid, "rssi": -41},
+                "ap": {"ssid": f"Testdev-{ap_ssid}"},
+                "mac": mac,
+            },
+        }
+    )
+
+
+def _dirty_status_frame() -> bytes:
+    return _status_frame(_DOC_MAC, _DOC_SSID, _DOC_MAC.upper(), _DOC_MAC.upper())
+
+
+def _clean_status_frame() -> bytes:
+    """`_dirty_status_frame` with every value that has to go overwritten."""
+    suffix = "X" * len(_DOC_MAC)
+    ap_value = "X" * len(f"Testdev-{_DOC_MAC}")
+    out = _status_frame(suffix, "X" * len(_DOC_SSID), suffix, suffix)
+    return out.replace(f"Testdev-{suffix}".encode(), ap_value.encode())
+
+
+class TestJsonNetworkMasking:
+    """Network names and ids in a JSON frame (ADR-038)."""
+
+    def test_every_name_and_id_goes_and_the_frame_still_parses(self) -> None:
+        frame = _dirty_status_frame()
+
+        out = sanitize_frame(frame, [])
+
+        assert out == _clean_status_frame()
+        assert len(out) == len(frame)
+        parsed = json.loads(out)
+        assert parsed["id"] == "testdev-" + "X" * 12
+        assert parsed["result"]["sta"]["rssi"] == -41
+
+    def test_whitespace_around_the_colon_is_read(self) -> None:
+        frame = b'{"ssid" :\r\n\t "TestNet","mac": "abc"}'
+
+        out = sanitize_frame(frame, [])
+
+        assert out == b'{"ssid" :\r\n\t "XXXXXXX","mac": "XXX"}'
+
+    @pytest.mark.parametrize(
+        ("value", "ensure_ascii"),
+        [
+            ('Te"st', True),
+            ('Test"', True),
+            ("Test\\", True),
+            ("T\u00fcst", True),
+            ("T\u00fcst", False),
+        ],
+        ids=["quote", "quote_last", "backslash_last", "u_escape", "utf8"],
+    )
+    @pytest.mark.parametrize("key", ["ssid", "mac"])
+    def test_an_escaped_value_is_masked_to_its_true_end(
+        self, key: str, value: str, ensure_ascii: bool
+    ) -> None:
+        frame = _compact_json({key: value, "rssi": -41}, ensure_ascii=ensure_ascii)
+        inner = _compact_json(value, ensure_ascii=ensure_ascii)[1:-1]
+
+        out = sanitize_frame(frame, [])
+
+        assert out == frame.replace(inner, b"X" * len(inner))
+        assert json.loads(out) == {key: "X" * len(inner), "rssi": -41}
+
+    @pytest.mark.parametrize(
+        ("cut", "expected"),
+        [
+            (b'{"ssid":"Test', b'{"ssid":"XXXX'),
+            (b'{"ssid":"Test\\', b'{"ssid":"XXXXX'),
+            (b'{"ssi', b'{"ssi'),
+            (b'{"ssid"', b'{"ssid"'),
+            (b'{"ssid":', b'{"ssid":'),
+            (b'{"ssid":"', b'{"ssid":"'),
+        ],
+        ids=[
+            "inside_value",
+            "after_backslash",
+            "inside_key",
+            "after_key",
+            "after_colon",
+            "after_quote",
+        ],
+    )
+    def test_a_cut_frame_shows_nothing_of_the_value(
+        self, cut: bytes, expected: bytes
+    ) -> None:
+        assert sanitize_frame(cut, []) == expected
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            b'{"ssid":null,"mac":12,"sta":{"ssid":true},"ap":{"mac":{"a":"b"}}}',
+            b'{"name":"Kitchen","lat":52.5}',
+            f'{{"SSID":"abc","bssid":"{_DOC_MAC}","staMac":"abc","ssid2":"abc"}}'.encode(),
+            rb'{"body":"{\"ssid\":\"abc\"}"}',
+        ],
+        ids=["no_string", "name_and_lat", "other_keys", "escaped_nested_key"],
+    )
+    def test_what_is_not_a_listed_string_stays(self, frame: bytes) -> None:
+        assert sanitize_frame(frame, []) == frame
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            b"t-1700000000000",
+            b"t-1700000000000/rpc",
+            f"testdev-{_DOC_MAC[:-1]}".encode(),
+            f"testdev-{_DOC_MAC}z".encode(),
+            f"testdev-{_DOC_MAC} ".encode(),
+            f"testdev{_DOC_MAC}".encode(),
+        ],
+        ids=[
+            "ms_timestamp",
+            "ms_timestamp_slash",
+            "eleven_hex",
+            "letter_behind",
+            "space_behind",
+            "no_hyphen",
+        ],
+    )
+    def test_a_suffix_of_another_shape_stays(self, value: bytes) -> None:
+        frame = b'{"id":"' + value + b'"}'
+        assert sanitize_frame(frame, []) == frame
+
+    def test_a_twelve_digit_date_time_is_masked_as_an_accepted_limit(self) -> None:
+        frame = b'{"id":"run-202611291200"}'
+
+        assert sanitize_frame(frame, []) == b'{"id":"run-XXXXXXXXXXXX"}'
+
+    def test_json_inside_a_protobuf_field_is_masked_up_to_the_next_tag(
+        self,
+    ) -> None:
+        after = encode_field_varint(2, 55)
+        assert after[0] < 0x20
+
+        def frame_with(value: bytes) -> bytes:
+            text = encode_field_bytes(1, b'{"ssid":"' + value)
+            return _header(254, 22, text + after)
+
+        out = sanitize_frame(frame_with(b"TestNet"), [])
+
+        assert out == frame_with(b"XXXXXXX")
+
+    def test_sanitizing_twice_changes_nothing(self) -> None:
+        once = sanitize_frame(_dirty_status_frame(), [])
+
+        assert sanitize_frame(once, []) == once
+
+    def test_the_names_under_every_key_stay_masked(self) -> None:
+        """A second pass may write the filler straight onto the wire.
+
+        So the invariants for values of any length are that no value byte comes
+        back, the length stays and nothing outside the XOR-masked region moves.
+        """
+        dirty, clean = _dirty_status_frame(), _clean_status_frame()
+        masked = [
+            i for i, (a, b) in enumerate(zip(dirty, clean, strict=True)) if a != b
+        ]
+        for key in range(1, 256):
+            frame, start, end = _device_order_frame(dirty, key)
+            once = sanitize_frame(frame, [])
+            twice = sanitize_frame(once, [])
+            assert len(once) == len(twice) == len(frame)
+            plain = _xor(once[start:end], key)
+            assert all(plain[i] == ord("X") for i in masked), key
+            plain_twice = _xor(twice[start:end], key)
+            assert all(
+                ord("X") in (plain_twice[i], twice[start + i]) for i in masked
+            ), key
+            for out in (once, twice):
+                assert out[:start] == frame[:start], key
+                assert out[end:] == frame[end:], key
+
+    @pytest.mark.parametrize("name", [_DOC_SSID, _DOC_SSID + "1"], ids=["7", "8"])
+    def test_a_short_name_under_every_key_is_stable(self, name: str) -> None:
+        """Up to 8 characters; from 9 a second pass moves the JSON around it."""
+        dirty = _compact_json({"ssid": name, "rssi": -41})
+        clean = _compact_json({"ssid": "X" * len(name), "rssi": -41})
+        for key in range(1, 256):
+            frame, start, end = _device_order_frame(dirty, key)
+            once = sanitize_frame(frame, [])
+            assert _xor(once[start:end], key) == clean, key
+            assert sanitize_frame(once, []) == once, f"key {key:#x}: second pass"
+
+    def test_a_cut_through_a_suffix_stores_none_of_it(self) -> None:
+        head = b'{"id":"testdev-'
+        payload = head + _DOC_MAC.encode() + b'","rssi":-41}'
+
+        entry = build_frame_entry("t/property", payload, [], len(head) + 6)
+
+        assert entry["truncated"] is True
+        assert bytes.fromhex(entry["hex"]) == head + b"X" * 6
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (b'{"id":"', b'"}'),
+            (b'{"dst":"', b'/rpc"}'),
+        ],
+        ids=["quote_behind", "slash_behind"],
+    )
+    def test_a_uuid_in_json_still_goes_whole(self, before: bytes, after: bytes) -> None:
+        """The last group of a UUID is a hyphen and 12 hex digits too."""
+        uuid = _synthetic_uuid()
+
+        out = sanitize_frame(before + uuid + after, [])
+
+        assert out == before + b"X" * len(uuid) + after
+
+    def test_a_uuid_before_field_4_still_goes_whole(self) -> None:
+        """The tag of a length-delimited field 4 is the byte of a quote."""
+        uuid = _synthetic_uuid()
+        after = encode_field_bytes(4, b"ab")
+        assert after[:1] == b'"'
+
+        def frame_with(value: bytes) -> bytes:
+            return _header(254, 22, encode_field_bytes(1, value) + after)
+
+        out = sanitize_frame(frame_with(uuid), [])
+
+        assert out == frame_with(b"X" * len(uuid))
+
+    def test_a_cut_behind_a_backslash_keeps_the_next_tag(self) -> None:
+        after = encode_field_varint(2, 55)
+
+        def frame_with(value: bytes) -> bytes:
+            return encode_field_bytes(1, b'{"ssid":"' + value) + after
+
+        out = sanitize_frame(frame_with(b"Test\\"), [])
+
+        assert out == frame_with(b"XXXXX")
+        assert _read_varint(memoryview(out), len(out) - 1) == (55, len(out))
+
+    def test_a_cut_value_before_a_later_field_is_masked_past_its_tag(
+        self,
+    ) -> None:
+        """Accepted limit: only the tag of fields 1 to 3 is a control byte."""
+        text = encode_field_bytes(1, b'{"ssid":"Test')
+        after = encode_field_varint(5, 55)
+        assert min(after) >= 0x20
+
+        out = sanitize_frame(text + after, [])
+
+        assert out == encode_field_bytes(1, b'{"ssid":"Test')[:-4] + b"XXXXXX"
+
+
+def _synthetic_uuid() -> bytes:
+    return "-".join(("a1b2c3d4", "0000", "4000", "8000", _DOC_MAC)).encode()
+
+
+# The stand-in for a named identifier the caller passes to the sanitizer.
+_NAMED = "test_password"
+
+
+def _older_shapes() -> dict[str, bytes]:
+    """One made-up value for every shape an earlier pass masks."""
+    serial = "TESTSERIAL000001"
+    colon = ":".join(_DOC_MAC[i : i + 2] for i in range(0, 12, 2))
+    uuid = _synthetic_uuid().decode()
+    shapes = {
+        "named": _NAMED,
+        "mac_colon": colon,
+        "mac_hyphen": colon.replace(":", "-"),
+        "mac_eight_octets": colon + ":00:01",
+        "address": ".".join(("192", "0", "2", "7")),
+        "serial": serial,
+        "uuid": uuid,
+        "uuid_upper": uuid.upper(),
+        "uuid_behind_a_name": "model-" + uuid,
+        "hex_joined_to_serial": f"{_DOC_MAC}-{serial}",
+        "serial_then_hex": f"{serial}-{_DOC_MAC}",
+        "time_zone": "Europe/Testville",
+        "coordinates": "-71.1234,42.1234",
+    }
+    return {name: value.encode() for name, value in shapes.items()}
+
+
+def _older_frames() -> dict[str, bytes]:
+    """Every shape in every place a new pass reads, and the masks by place."""
+    frames: dict[str, bytes] = {}
+    for name, value in _older_shapes().items():
+        frames[f"{name}-quote"] = b'{"id":"' + value + b'"}'
+        frames[f"{name}-slash"] = b'{"id":"' + value + b'/rpc"}'
+        frames[f"{name}-suffix"] = b'{"id":"model-' + value + b'"}'
+        frames[f"{name}-ssid"] = b'{"ssid":"' + value + b'"}'
+        frames[f"{name}-mac"] = b'{"mac":"' + value + b'"}'
+        frames[f"{name}-field4"] = _header(
+            254, 22, encode_field_bytes(1, value) + encode_field_bytes(4, b"ab")
+        )
+    serial = encode_field_bytes(1, b"TESTSERIAL000001")
+    for name, neighbour in (
+        ("anchored", b"neighbour_01"),
+        ("anchored_suffix", f"model-{_DOC_MAC}".encode()),
+        ("anchored_json", b'{"ssid":"TestNet"}'),
+    ):
+        pdata = serial + encode_field_bytes(2, neighbour)
+        frames[name] = _header(254, 22, pdata + encode_field_bytes(4, b"ab"))
+    frames["delimited"] = _header(254, 22, encode_field_bytes(3, b"ABCDEF012345"))
+    frames["vehicle_id"] = _header(2, 133, encode_field_bytes(4, b"1234"))
+    frames["numeric_address"] = _header(
+        254,
+        22,
+        encode_field_bytes(1, b'{"ssid":"TestNet"}')
+        + encode_varint(1641 << 3)
+        + _lan_varint(192, 168, 1, 20),
+    )
+    return frames
+
+
+@pytest.mark.parametrize("name", sorted(_older_frames()))
+def test_the_json_passes_switch_no_older_mask_off(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every byte masked without the two JSON passes is masked with them."""
+    frame = _older_frames()[name]
+    on = sanitize_frame(frame, [_NAMED])
+    monkeypatch.setattr(frame_capture, "_mask_json_network_values", lambda raw: raw)
+    monkeypatch.setattr(frame_capture, "_JOINED_MAC_SUFFIX", re.compile(rb"(?!)()"))
+    off = sanitize_frame(frame, [_NAMED])
+
+    # A bare value with no pass of its own in this place proves nothing.
+    assert off != frame, "the older passes found nothing to compare"
+    assert len(on) == len(off) == len(frame)
+    shrunk = [i for i, byte in enumerate(frame) if off[i] != byte and on[i] == byte]
+    assert shrunk == []
+
+
+# A JSON value cut off inside a protobuf field, with no closing quote.
+_CUT_VALUE = b'{"ssid":"Te'
+_LATER_FIELDS = (5, 9, 15)
+
+
+def _assert_stable(frame: bytes, out: bytes) -> None:
+    assert len(out) == len(frame)
+    assert sanitize_frame(out, []) == out
+
+
+@pytest.mark.parametrize("later", _LATER_FIELDS)
+def test_a_cut_value_keeps_the_name_beside_a_serial_masked(later: int) -> None:
+    name = b"neighbour_01"
+    pdata = (
+        encode_field_bytes(1, b"TESTSERIAL000001")
+        + encode_field_bytes(2, _CUT_VALUE)
+        + encode_field_bytes(later, name)
+    )
+    frame = _header(254, 22, pdata)
+
+    out = sanitize_frame(frame, [])
+
+    assert name not in out
+    _assert_stable(frame, out)
+
+
+@pytest.mark.parametrize("later", _LATER_FIELDS)
+def test_a_cut_value_keeps_a_whole_field_identifier_masked(later: int) -> None:
+    identifier = b"ABCDEF012345"
+    pdata = encode_field_bytes(2, _CUT_VALUE) + encode_field_bytes(later, identifier)
+    frame = _header(254, 22, pdata)
+
+    out = sanitize_frame(frame, [])
+
+    assert identifier not in out
+    _assert_stable(frame, out)
+
+
+@pytest.mark.parametrize("before", ["cmd_func", "cmd_id"])
+@pytest.mark.parametrize("value", ["numeric_address", "vehicle_id"])
+def test_a_cut_value_keeps_the_masks_by_place(value: str, before: str) -> None:
+    """The cut value runs over a command tag of the header that names the place."""
+    if value == "numeric_address":
+        command, tag = (2, 1), encode_varint(29 << 3)
+        dirty = _lan_varint(192, 168, 1, 20)
+        clean = _zero_of(len(dirty))
+    else:
+        command, tag = (209, 8), encode_varint(13 << 3 | 2) + encode_varint(4)
+        dirty, clean = b"1234", b"XXXX"
+    cut = encode_field_bytes(25, _CUT_VALUE)
+    func = encode_field_varint(8, command[0])
+    ident = encode_field_varint(9, command[1])
+    tail = cut + func + ident if before == "cmd_func" else func + cut + ident
+    frame = encode_field_bytes(1, encode_field_bytes(1, tag + dirty) + tail)
+
+    out = sanitize_frame(frame, [])
+
+    assert tag + clean in out
+    _assert_stable(frame, out)
