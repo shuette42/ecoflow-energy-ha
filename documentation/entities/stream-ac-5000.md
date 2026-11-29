@@ -154,10 +154,15 @@ All nine are integrated from a power reading, so they only ever count up.
 | Home Energy | kWh | diagnostic | disabled | Lifetime house consumption |
 | Third-Party Solar Energy | kWh | - | *accessory* | Lifetime solar measured by the solar clamp of a Smart Meter Dual CT (`ES81`). Created only on a unit that reports that clamp, so a unit without one never gets it. It counts the clamp's own reading, never the inferred Third-Party Solar Power figure, and reads no further at night once the clamp reports nothing. A clamp removed later leaves the counter in place, reading no further, because a report without the clamp looks the same as a report at night |
 
-**Linked units in the Energy Dashboard: use one set, never both.** With a STREAM Ultra X (or another unit) linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy already contain the Ultra X. Adding them next to the Ultra X's own Battery Charge Energy and Battery Discharge Energy counts the Ultra X twice. Pick one of the two:
+**Linked units in the Energy Dashboard: use one set, never both.** With units linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy count the whole group. Each unit computes them from the system's flow report. Which units carry that group figure depends on what is linked:
 
-- **The group figure alone.** Add only the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy. Leave the Ultra X's out of the battery section.
-- **Each battery by itself.** Enable the STREAM AC 5000's Unit Battery Charge Energy and Unit Battery Discharge Energy (both are disabled by default) and add them together with the Ultra X's Unit Battery Charge Energy and Unit Battery Discharge Energy (enabled by default on a Stream, Enhanced Mode only). The Ultra X's own Battery Charge Energy and Battery Discharge Energy no longer count while it is linked, because it does not compute the system figure. Leave the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy out.
+- **A STREAM Ultra X (or another Stream) linked.** Only the STREAM AC 5000 carries it. The Stream's own Battery Charge Energy and Battery Discharge Energy stop counting while it is linked, because it does not compute the system figure.
+- **Two STREAM AC 5000 or STREAM 5000 units linked.** Both units receive the same flow report, so both carry it. Each unit's Battery Charge Energy and Battery Discharge Energy count the whole pair, and adding both counts the pair twice.
+
+Pick one of the two set-ups:
+
+- **The group figure alone.** Add Battery Charge Energy and Battery Discharge Energy of one STREAM AC 5000 only. Leave every other unit's battery counters out of the battery section.
+- **Each battery by itself.** Enable Unit Battery Charge Energy and Unit Battery Discharge Energy on every STREAM AC 5000 (both are disabled by default). Add them together with a linked Stream's Unit Battery Charge Energy and Unit Battery Discharge Energy (enabled by default on a Stream, Enhanced Mode only). Leave every Battery Charge Energy and Battery Discharge Energy out. This needs Unit Battery Power to show a value on each STREAM AC 5000's device page.
 
 In one owner's data the two sets differed by about 5 percent, in either direction. The same applies to the power readings: Battery Charge Power is the group, Unit Battery Charge Power is this unit's share, so while both units charge the group value is higher than what the app shows under the STREAM AC 5000's own name. The Ultra X's Unit Battery counters exist in Enhanced Mode only.
 
