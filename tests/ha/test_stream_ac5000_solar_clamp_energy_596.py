@@ -221,7 +221,11 @@ async def _restart_at_night(
     """Count 0.06 kWh by day, then restart through setup into a night frame."""
     day = [(1000.0, {CLAMP: 3600.0}), (1060.0, {CLAMP: 3600.0})]
     before, _ = _run(hass, entry, day)
-    await hass.async_add_executor_job(before._energy_integrator.flush)
+    # The coordinator's own background save runs in a thread while the frames
+    # are applied and can write the seed-only state: wait for it, then write
+    # the final state, whatever the throttle or the dirty flag say.
+    await hass.async_block_till_done()
+    await hass.async_add_executor_job(before._energy_integrator._save_state)
 
     after = EcoFlowDeviceCoordinator(hass, entry, ES22_DEVICE)
     # Only the transport is stubbed: the state file preload runs for real.
