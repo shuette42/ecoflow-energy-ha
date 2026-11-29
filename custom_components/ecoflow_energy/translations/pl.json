@@ -743,6 +743,12 @@
       "batt_temp_c": {
         "name": "Temp. baterii"
       },
+      "expansion_batt_1_soc_pct": {
+        "name": "SOC dodatkowej baterii 1"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Temp. dodatkowej baterii 1"
+      },
       "inv_out_temp_c": {
         "name": "Temp. falownika"
       },

@@ -5709,6 +5709,27 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:thermometer",
         suggested_display_precision=1,
     ),
+    # Keep the system SoC as the battery-class sensor on the device card.
+    EcoFlowSensorDef(
+        "expansion_batt_1_soc_pct",
+        "Expansion Battery 1 SOC",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery",
+        suggested_display_precision=0,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "expansion_batt_1_temp_c",
+        "Expansion Battery 1 Temp",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        suggested_display_precision=0,
+        accessory=True,
+    ),
     EcoFlowSensorDef(
         "batt_max_cell_temp_c",
         "Max Cell Temp",
