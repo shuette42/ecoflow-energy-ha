@@ -553,6 +553,11 @@ SMARTPLUG_GET_ALL_KEEPALIVE_S = (
 # `get_reply` carries the signed `f50.1.4`, and without a request of our own
 # the next one came when somebody opened the EcoFlow app - hours later.
 STREAM_AC5000_UNSIGNED_GET_ALL_S = 60.0
+# Smart Home Panel 2 battery block (#754). SOC, remaining energy and the
+# storage-channel SOC arrive only in a full get_reply, and property pushes are
+# deltas. Power pushes keep the stale re-send from firing, so the battery
+# values froze until the app was opened. Ask for a full state this often.
+SHP2_BATTERY_REFRESH_S = 300.0
 CREDENTIAL_REFRESH_CHECK_S = (
     43200.0  # Check every 12h whether credentials need proactive refresh
 )
@@ -2931,6 +2936,15 @@ POWERPULSE1_SWITCH_KEYS: frozenset[str] = frozenset(
     {"ev_plug_and_play", "ev_continuous_charging", "ev_battery_discharge_block"}
 )
 
+# Every PowerOcean control that belongs to a PowerPulse 1: the switches, the
+# charging mode and the Start/Stop Charging buttons. A PowerOcean coupled to a
+# PowerPulse 2 withholds all of them (`wallbox_control_withheld`).
+POWERPULSE1_CONTROL_KEYS: frozenset[str] = POWERPULSE1_SWITCH_KEYS | {
+    "ev_charge_mode",
+    "ev_start_charging",
+    "ev_stop_charging",
+}
+
 
 # --- Scheduled charge task controls ---
 #
@@ -4221,10 +4235,10 @@ SMARTPLUG_SWITCHES: list[EcoFlowSwitchDef] = [
 
 STREAM_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
     EcoFlowBinarySensorDef(
-        "ac_outlet_1_enabled", "AC Outlet 1", "power", "mdi:power-socket-eu"
+        "ac_outlet_1_enabled", "AC Outlet 1 State", "power", "mdi:power-socket-eu"
     ),
     EcoFlowBinarySensorDef(
-        "ac_outlet_2_enabled", "AC Outlet 2", "power", "mdi:power-socket-eu"
+        "ac_outlet_2_enabled", "AC Outlet 2 State", "power", "mdi:power-socket-eu"
     ),
 ]
 
@@ -6268,7 +6282,24 @@ def supports_stream_controls(device_sn: str) -> bool:
 # record (app frame and device acknowledgement identical to the BK31 write,
 # read-back field 980 following within two seconds, #677) but none of the
 # SoC limits, LED brightness or Backup Reserve floor that set also claims.
-STREAM_OUTLET_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK31", "BK11"})
+# The BK61 (Stream Ultra X) joined on its own recordings (#753, promise on
+# #677): the app's outlet 2 write with the device acknowledgement under the
+# same sequence and field 982 following, the outlet 1 write from an iOS app
+# with its acknowledgement, and an outlet 1 acknowledgement followed by field
+# 980. The BK61 keeps its Feed-in switch (Standard Mode) beside the two outlets
+# (Enhanced Mode).
+# The BK12 (Stream Pro) joined on a recording (#761): the app's outlet 2 on
+# write with the device acknowledgement under the same sequence and field 982
+# following 0.2 s after the write, the outlet 1 off write with its ack, and an
+# outlet 1 on acknowledgement followed by field 980 two seconds later (the
+# write itself is on record as the app's repeat), and an acknowledgement of
+# outlet 2 off. The two off states are not in the recording (it kept 14 of 45
+# status reports) and rest on the owner's Logbook: the read-only outlet states
+# went Off within about two seconds of each acknowledgement. The integration's
+# own write has not been tried on a BK12.
+STREAM_OUTLET_CONTROL_PREFIXES: frozenset[str] = frozenset(
+    {"BK31", "BK11", "BK61", "BK12"}
+)
 
 
 def supports_stream_outlet_switches(device_sn: str) -> bool:
@@ -10477,7 +10508,8 @@ POWERPULSE2_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # same accessory gate as the cable lock binary sensor above, and send through
 # that PowerOcean; without one they are created on the first heartbeat and
 # send on the wallbox's own topic (PLAN-140). Two or more PowerOceans get no
-# buttons. The platform setup decides the route, not this list.
+# buttons. The platform setup decides the route, not this list. A PowerOcean
+# that reports a PowerPulse 1 gets the same two buttons from this list (#731).
 POWERPULSE2_BUTTONS: list[EcoFlowButtonDef] = [
     EcoFlowButtonDef(
         "ev_start_charging",

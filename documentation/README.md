@@ -12,7 +12,7 @@ Complete list of all sensors, switches, numbers, and binary sensors per device:
 - [Delta 2 Max](entities/delta-2-max.md) - 94 sensors, 4 binary sensors, 7 switches, 8 numbers (`R351`, `R331`)
 - [Delta 3 Max Plus](entities/delta-3-max-plus.md) - 47 sensors, 7 switches, 4 numbers, 5 selects (`D3M1`, `D3N1`, `P321`, `P231`, `P322`, `P351`), plus 3 switches, 3 numbers and 1 binary sensor for port priority on `D3M` serials, and a USB output switch on `P231` in Enhanced Mode
 - [Smart Plug](entities/smart-plug.md) - 11 sensors, 1 binary sensor, 1 switch, 2 numbers (`HW52`)
-- [Stream](entities/stream.md) - 65 sensors, 2 binary sensors, 0 numbers (`BK11`, `BK12`, `BK31`, `BK41`, `BK51`, `BK61`), plus 4 numbers and 2 switches on `BK31`
+- [Stream](entities/stream.md) - 65 sensors, 2 binary sensors, 0 numbers (`BK11`, `BK12`, `BK31`, `BK41`, `BK51`, `BK61`), plus 4 numbers on `BK31`, 2 outlet switches on `BK31`, `BK11`, `BK12` and `BK61` (Enhanced Mode), and 1 feed-in switch on `BK61` (Standard Mode)
 - [Stream AC Pro outlet notes](entities/stream-ac-pro.md) - Enhanced Mode outlet controls and telemetry (`BK31`)
 - [Stream Micro](entities/stream.md#stream-micro-bk01-bk02) - 25 sensors (`BK01`, `BK02`), 21 on the US model (`N011`) - a grid-tie inverter without a battery, so it gets a reduced version of the Stream entity set
 - [PowerStream](entities/powerstream.md) - 25 sensors (`HW51`) - a microinverter, read-only, Standard Mode only
@@ -44,3 +44,4 @@ Counts are the device-specific entity definitions. Every account entry additiona
 - [A caravan on a limited campsite hookup](guides/caravan-limited-shore-power.md) - buffering a small pillar fuse with a Delta and a smart plug, the charge power regulation that keeps the plug from tripping, and the load shedding that keeps the lights on when it does anyway
 - [Charging an electric car from solar surplus](guides/pv-surplus-ev-charging.md) - a package that hands PowerOcean surplus to a third-party wallbox, with the one number that decides between the car and the home battery, why the thresholds sit above the 6 A floor, and why a PowerPulse owner does not need any of it
 - [Connecting a PowerOcean locally over Modbus](guides/powerocean-local-modbus.md) - the Local connection for a three-phase PowerOcean: what EcoFlow support has to enable, what it shows and leaves out, the Modbus Control switch and the two numbers it can set, why three energy sensors are separate, and how to switch with Reconfigure
+- [Running a PowerOcean with Predbat](guides/powerocean-predbat.md) - charging a PowerOcean battery from Predbat in Enhanced mode: the daily energy helpers, the scripts that switch an EcoFlow schedule, the `apps.yaml` inverter section, and what the guide leaves out (export control)

@@ -1316,6 +1316,10 @@ Three structural numbers decide the shape. 535 frames carry more than one header
 
 *Addendum 2026-09-09 (ADR-025), corrected 2026-09-10:* the six passes became seven. The anchored-string pass runs second in `_plain_passes`, right after the named secrets and before every free-running pass (ADR-025 amendment), so every string beside a serial is masked under the XOR mask by the same route; the last pass is still the length-delimited one, and nothing else in this decision moves.
 
+*Addendum 2026-11-20 (ADR-035):* the MAC-address pass joins the list in `_plain_passes`, after the named secrets and before the anchored pass, so a MAC inside an XOR-masked region is masked by the same route.
+
+*Addendum 2026-11-26 (ADR-036):* the wallbox vehicle id pass joins the list in `_plain_passes`, right after the anchored pass and before the serial pass. It is the one pass that needs to know which command a payload belongs to, so the region loop in `sanitize_frame` hands it the command the header names (`_EncRegion.cmd`).
+
 ---
 
 ### Addendum 2026-09-11: a masked region survives a second pass unchanged
@@ -1698,6 +1702,16 @@ Smart is shown and not written. The app never sends the Smart mode without a dep
 
 **Consequences:** `POWERPULSE2_RELAYED_SETTINGS_MAX_AGE_S` (300 s) and `POWERPULSE2_RELAYED_SETTINGS_WINDOW_S` (60 s); ADR-033's ten-second hold of the settings report over the heartbeat is unchanged. An unconfirmed Charge Mode write on the relayed route now holds the other wallbox writes (start, stop, currents, mode) for up to 60 s instead of 20 s before they stop being refused as in progress.
 
+### Addendum 2026-11-26: a PowerPulse 1 on a PowerOcean gets the same two buttons (#731)
+
+**What arrived.** A timed recording of the app starting and stopping a PowerPulse 1 on a PowerOcean: two starts and two stops, each acknowledged (#731). The PowerPulse 1 has no channel and no device of its own, so the PowerOcean carries both the command and the wallbox status.
+
+**What changes.** The confirming statuses of decision 4 and the allowed state sets of decision 5 carry over unchanged, the windows and the order of the checks do not. Decision 4 names 15 s for a stop and 30 s for a start, this path waits twenty seconds (`POWERGLOW_WRITE_WINDOW_S`) for both, the window of the shared accessory write. Decision 5 refuses a press while another is pending before it reads the gate; on this path the state check comes first, so a press in a state that does not fit is refused for the state even while another press is pending. Start is offered on `finishing` and `preparing`, stop on `charging` and `suspended_charger`, a press in any other state is refused before anything is sent, and a press returns only when the charging status reaches the confirming set of its action, within the twenty-second window. The order state report that arrives before the status moves does not confirm. The command goes out on the PowerOcean's own set topic through the PowerOcean coordinator, so decision 2's invariant (a connection publishes only to its own serial) holds without a sibling. The buttons sit on the PowerOcean device, are created once the PowerOcean reports the wallbox status and only for a PowerPulse 1 serial, and are available while the PowerOcean's connection is up and the wallbox serial it reports is a PowerPulse 1: when it reports a wallbox serial that is not a PowerPulse 1, the buttons become unavailable and a press sends nothing. They do not use decision 3's route count, so two PowerOceans in one entry do not take them away. A PowerPulse 2 that a PowerOcean reports keeps its own pair on its own device. Alternative 2 above rejected the PowerOcean device for a wallbox that has its own device, which does not apply here.
+
+**Left out.** After each start and each stop the app sends a parameter message. It carries a single value, 0, and nothing else (the message definition on file names it an energy target), so it is not sent. What leaving it out does is not known until a press on a unit.
+
+**Consequences:** one builder for the command with the PowerOcean's envelope, the existing pending record and confirmation set reused with the wallbox status as the only source, and two buttons on the PowerOcean device that are not counted in its entity totals.
+
 ## ADR-029: A linked STREAM unit's per-unit reading is applied by the coordinator whose serial it carries, on whichever connection it arrives; the own connection is preferred for 60 s after it last delivered the block
 
 **Status:** Accepted (shipped in v1.22.0, first in the v1.22.0-beta.7 pre-release)
@@ -1945,3 +1959,62 @@ Home Assistant 2026.9 added a shared Modbus connection to its `modbus` integrati
 4. Confirm a mode by battery power. Rejected: the setpoint is a limit the device may undershoot, and a full battery or the Backup Reserve would read as a failed command.
 
 **Consequences:** The core library writes the two registers with function code 16 and refuses every other value. The poll decodes bits 7-10 of `0x0211` and reads `0x023A`. The Local entry gains the select platform. The entity page states that the Backup Reserve still applies, that a change passes through Automatic, and what was measured.
+
+## ADR-035: A MAC address in a recorded frame is masked by its shape, to all `X`, separators included; a longer colon-separated run goes whole; frames only, the text path is not widened
+
+**Status:** Accepted. Amends ADR-016 (the pass list) and ADR-023 (the MAC pass joins the list).
+**Date:** 2026-11-20
+
+**Context:** The diagnostics capture keeps raw frames in a memory buffer and masks them at capture time (`sanitize_frame`); the download skips them (`diagnostics._PRE_SANITIZED_KEYS`). A Stream get_reply carries the MAC address of its network interface as a 17-character colon-separated ASCII string, the whole value of field 1643 of the 254/22 header (not 254/21). Measured with the integration's own header decoder and field walker over 19 local diagnostics downloads (BK11, BK31, BK61): 423 hits in 423 frames, every regex hit was exactly that parsed field, 0 anywhere else. Tracked fixtures: 0 hits. No existing pass touched it: the colons and the lower-case or digit-only octets are outside the serial alphabet, it is not a UUID, and no serial sits beside it for the anchored pass. The text path (`diagnostics._redact_serials`) had 0 MAC hits.
+
+**Decision:**
+1. A shape pass, `_MAC_RUN`: two hex digits, one separator (`:` or `-`, the same one throughout), five more such pairs, and any number of further pairs. One separator throughout keeps a recording window such as `18:41:43-18:48:40` readable.
+2. The whole run is masked to `X`, separators included. With the separators kept, `XX:XX:...` under an XOR key such as 0x0a reads `RR0RR0...` on the wire, a 17-character `[A-Z0-9]` run that `_SERIAL_RUN` rewrites, and `_wire_masked_region` then sees a span that is neither all mask bytes nor a masked serial, so a second pass would corrupt a field the first one had masked (the PowerPulse 2 class of failure in ADR-023). All `X` is what `_mask_serial_run` and `_MASKED_SERIAL_SPAN` already treat as masked. A test re-keys a real frame under every key from 1 to 255 and checks that a second pass changes nothing.
+3. A longer run, such as an eight-octet EUI-64, is masked whole. A pattern that stopped at six octets would leave the rest standing, the partial mask the `_JOINED_HEX_RUN` comment already warns against.
+4. The pass runs directly before the anchored pass in `_plain_passes`, after the named secrets, so it also runs inside an XOR-declared region (ADR-023 decision 6). It has to sit ahead of the anchored pass: the 17 `X` it writes fullmatch `_SERIAL_RUN` and so anchor their message. Run after the anchored pass, the first `sanitize_frame` left a neighbouring string of 8 or more characters in clear and a second one masked it, so the result was not idempotent. Hex digits and separators never carry a length or a tag byte, so masking them first does not blind the field walk. A synthetic message (a varint, a 14-character name, a MAC field) pins the order: one pass masks the name, a second pass changes nothing.
+5. Frames only. `diagnostics._redact_serials` is not widened: it had no MAC hit, and a shape pass on free text would match times and dates written with that shape (ADR-016 decision 6).
+
+**Measured:** the local corpus sweep of ADR-016 over the tracked fixtures, the local captures and the local diagnostics downloads. Before the change it had no MAC count and every other number below was the baseline. After: MAC-shaped hits in the raw frames 0 / 24 / 644 in the three corpora and 0 / 0 / 0 on the masked output; length mismatches 0, non-string header fields changed 0, readings changed 0 for every parser; gate failures raw/masked and under the mask unchanged. The only other number that moved is the anchored-message count of the tracked fixtures (1915 to 1918), because the three fixture frames that carry the field now hold 17 `X` where they held `XX:XX:XX:XX:XX:XX`, which the anchored pass counts as a serial-shaped neighbour. No false positive over the local corpora.
+
+**Trade-offs:**
+- (+) The address never reaches a public attachment, at any device type, under any XOR key
+- (+) Length preserved, so the field layout and every reading survive
+- (-) Six two-digit groups under one separator in some other field would be masked too. None exists on file; a date and time written as six hyphen-joined two-digit groups would match, and no frame on file carries one
+- (-) Frames recorded before the update are not re-masked: they live in memory only and are gone with the restart that installs it
+
+**Alternatives considered:**
+1. Keep the separators and mask only the octets. Rejected: not idempotent under XOR keys such as 0x0a (decision 2).
+2. Mask only the field 1643 of 254/22 by position. Rejected: another command or another device family can carry the same string, and a position rule needs the parser's field map on the capture path.
+3. Widen `_redact_serials` to the same shape. Rejected: 0 hits on the text path and a false-positive risk on times and dates.
+
+---
+
+## ADR-036: A wallbox vehicle id in a recorded frame is masked by its place, a table of command and field path; only a digits-only value qualifies; frames only
+
+**Status:** Accepted. Amends ADR-023 (the pass joins the list and the region carries its command) and departs from alternative 2 of ADR-035 for this one value, for the reason given under Context.
+**Date:** 2026-11-26
+
+**Context:** A PowerPulse wallbox reports the id of the vehicle it charges and of the owner's default vehicle. The id is the one the vendor's service gives a vehicle the owner added in the app: the app writes it to the wallbox and the wallbox reports it back with its settings and its charging state. It is a record key on the vendor's side, the same in every download of one household, and nothing a reader of a diagnostics download needs. It reached diagnostics downloads attached to public issues (three downloads on #731) and, with the frames taken from such downloads, the tracked fixtures. Measured with a field walker over the tracked fixtures before this change: 299 id fields in 16 fixture files, every one a whole length-delimited string of three or four ASCII digits, in six commands; a further 12 in recorded frames written into two test sources as hex. No pass saw it. Three or four digits are below every shape floor, and in 251 of the 299 fields the message holds no serial for the anchored pass (ADR-025) to use (counted on the fixtures as they were tracked, where a masked serial still anchors its message). A shape cannot carry the rule here: a short digits-only string is also what a Stream sends in a field of its full state report (5 fields on file), and a packed run of small numbers reads as digits too. That is the difference to the MAC address of ADR-035, whose shape is its own boundary.
+
+**Decision:**
+1. One table, `_VEHICLE_ID_PATHS`, keyed by the command a header names (`cmd_func`, `cmd_id`), holding the field paths counted from the start of that command's payload: 209/8 fields 13 and 14 (PowerPulse 1 on a PowerOcean), 209/103 fields 2 and 3 (the write that sets the id), 241/3 path 4.7.1 and 4.7.2 and 241/44 path 1.4.8.5.1 and 1.4.8.5.2 (PowerPulse 2 on a PowerOcean), 2/34 fields 7 and 8, 2/133 field 4 and 2/37 path 1.7 (standalone PowerPulse 2). Six of the seven rows were measured on recorded frames. The 209/103 row has no frame on file and follows that command's layout as the vendor's web client uses it; it is kept because a miss publishes the id and a false hit can only mask a digits-only string in a write.
+2. A field at a registered path is masked only when its whole value is digits, with no upper bound on the length (a cap would leave the front of a long value standing, the partial mask ADR-016 warns against). The wallbox sends `-1` where no vehicle is set; that is not digits and stays, so a reading of "no vehicle" survives the mask. Repeated fields are walked at every occurrence.
+3. A plain frame is walked header by header, each payload under the command its header names. A header that declares the XOR mask is not walked on the wire: ciphertext read as fields can match a path by chance, and the splice of ADR-023 would keep that damage. Its payload is walked after the mask is undone, and `_EncRegion` carries the command for that (`cmd`). A header that declares the mask but carries no `seq` is read as key 0, because a `seq` of zero is not sent on the wire, and is walked as plain. No such frame is on file, and the parse path returns nothing for such a header. A region whose header names no command is handed a stand-in command, so its plaintext is never read as a whole frame.
+4. The pass runs right after the anchored pass and before the serial pass in `_plain_passes`. The serial pass is greedy and can take the tag byte after a serial, which would blind a walk that reads fields (the same reason ADR-025 gives for the anchored pass).
+5. Frames only. The download's data section carries the key name `ev_vehicle_id` and no value, and the Wallbox Vehicle sensor is untouched: `sanitize_frame` runs on the capture copy, never on the path that parses a frame.
+6. The fixture gate imports `_vehicle_id_fields`, so it sees what the product sees, in a plain frame and under the mask, and reports the length of a finding, never the value. It also reads the hex literals of the test sources, because a recorded frame pasted into a test is tracked like a fixture and the gate did not look there. The 16 fixtures and the two test sources were regenerated through `sanitize_frame`, with only the bytes of the id fields written back; nothing was edited by hand.
+
+**Measured:** every byte that changed in the 16 fixtures lies inside an id field of the frame as it was before (118 frames, 1112 bytes, no other value in any file moved). The corpus sweep of ADR-016 before and after, over the tracked fixtures (82 files, 1001 frames at the time) and the local captures (97 files, 8324 frames): length mismatches 0, non-string header fields changed 0, readings changed 0 for every parser, including the PowerOcean wallbox parser and the PowerPulse parser that joined the sweep with this change (125 and 495 frames parsed in the two corpora); every other count line is identical. Repeated after the sixteenth fixture joined (83 files, 1017 frames): length mismatches 0, readings changed 0. The one expected difference is the id itself: 18 of the 19 frames of the local captures that the PowerOcean wallbox parser reads now yield the mask where they yielded the id. A real frame of each XOR-masked kind, re-keyed under every key from 1 to 255, is masked, changes nowhere else and is stable under a second pass.
+
+**Trade-offs:**
+- (+) The id leaves no download, for a PowerPulse 1 and a PowerPulse 2, relayed by a PowerOcean or standalone, plain or under any XOR key
+- (+) No reading moves: the rule can only reach a digits-only string at a named place in a named command
+- (-) A command that carries the id and is not in the table is not masked. The table is one registration, and a new row needs a frame or the command's layout
+- (-) Two frame shapes keep their id, neither on file: a header that declares the XOR mask with a non-zero key but sends plain bytes, and a bundle of several headers that share one payload outside the headers. Both are read here exactly as `_encrypted_regions` already reads them
+- (-) Frames recorded before the update are not re-masked: they live in memory only and are gone with the restart that installs it. Downloads and fixtures already published keep what they held
+
+**Alternatives considered:**
+1. Mask any whole field of three or four digits. Rejected: it hits a Stream's state report (5 fields on file) and any packed run of small numbers, so it would corrupt readings.
+2. Lower the floor of the anchored pass (ADR-025) from eight characters. Rejected: it reaches 48 of the 299 fields, and at a floor of three it also masks 85 other short strings on file.
+3. Mark the field in the parser's routing table. Rejected: the capture also records commands no parser is registered for, and a second registration of the same distinction would drift.
+4. Decode with the generated message classes and blank the two fields. Rejected: not every one of the seven commands has a message definition in the integration, and a frame is most worth keeping when it does not decode.

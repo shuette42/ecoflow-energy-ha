@@ -2,11 +2,11 @@
 
 Full list of all entities created for Stream devices.
 
-**Models:** Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Pro (`BK12`), Stream Max (`BK41`), Stream AC (`BK51`), Stream Ultra X (`BK61`). All six share the sensor and binary-sensor set below. The hardware-confirmed writable controls are limited to the AC Pro, apart from the two AC outlet switches, which the Stream Ultra (`BK11`) has as well: outlet 1 is confirmed on the Ultra by a recording of the app, outlet 2 so far only on the AC Pro. On the other five models Backup Reserve is no longer a number. The Backup Reserve sensor shows the value. The Stream Pro (`BK12`) has been seen in Enhanced Mode only, in two reports. It has not been tried in Standard Mode. Which of the entities below fill on it is not confirmed yet. On one Stream Pro in Enhanced Mode, AC Current stayed unknown, also while the unit reported about 800 W at its grid connection: the unit did not send a current reading.
+**Models:** Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Pro (`BK12`), Stream Max (`BK41`), Stream AC (`BK51`), Stream Ultra X (`BK61`). All six share the sensor and binary-sensor set below. The hardware-confirmed writable controls are limited to the AC Pro, apart from the two AC outlet switches, which the Stream Ultra (`BK11`), the Stream Ultra X (`BK61`) and the Stream Pro (`BK12`) have as well: outlet 1 is confirmed on the Ultra by a recording of the app; outlet 2 has not been recorded on the Ultra yet. On the Ultra X and the Stream Pro both outlets were recorded. On the other models Backup Reserve is no longer a number. The Backup Reserve sensor shows the value. The Stream Pro (`BK12`) has been seen in Enhanced Mode only. It has not been tried in Standard Mode. Which of the entities below fill on it is not confirmed yet. On one Stream Pro in Enhanced Mode, AC Current stayed unknown, also while the unit reported about 800 W at its grid connection: the unit did not send a current reading.
 
 **The Stream Micro (`BK01`, `BK02`) does not.** It is a grid-tie inverter with two solar strings and no battery, and it gets a reduced set. See [Stream Micro (BK01, BK02)](#stream-micro-bk01-bk02) at the end of this page.
 
-**Totals:** 65 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode. Eight of the 65 are *accessory* entities (PV 3 and PV 4, power, voltage, current and energy) and exist only on a unit that reports those strings.
+**Totals:** 65 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eight of the 65 are *accessory* entities (PV 3 and PV 4, power, voltage, current and energy) and exist only on a unit that reports those strings.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Stream > Entities** (click the filter icon and show disabled entities).
 
@@ -119,19 +119,19 @@ Also available as disabled diagnostics: **Battery Charge Capacity** and **Batter
 
 | Entity | Default | Description |
 |:---|:---:|:---|
-| AC Outlet 1 | enabled | Outlet 1 on/off state (read-only) |
-| AC Outlet 2 | enabled | Outlet 2 on/off state (read-only) |
+| AC Outlet 1 State | enabled | Outlet 1 on/off state (read-only) |
+| AC Outlet 2 State | enabled | Outlet 2 on/off state (read-only) |
 
 ---
 
 ## Switches
 
-Stream AC Pro (`BK31`) and Stream Ultra (`BK11`): two switches, `AC Outlet 1` and `AC Outlet 2`, in Enhanced Mode. Both are confirmed writable on a live AC Pro. On the Ultra, switching outlet 1 is confirmed by a recording of the app; outlet 2 uses the same message with its own field and has not been recorded on the Ultra yet. Stream Ultra X (`BK61`): one switch, `Feed-in Control`, in Standard Mode only. The other models keep the read-only binary sensors above, since nothing confirms their write path.
+Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Ultra X (`BK61`) and Stream Pro (`BK12`): two switches, `AC Outlet 1` and `AC Outlet 2`, in Enhanced Mode. Both are confirmed writable on a live AC Pro. On the Ultra, switching outlet 1 is confirmed by a recording of the app; outlet 2 uses the same message with its own field and has not been recorded on the Ultra yet. On the Ultra X, recordings of three units confirm both outlets: the app switching outlet 2 on and off, and the app switching outlet 1 on and off, each time acknowledged by the unit, which reported the new outlet state (recordings by @KEV-github for outlet 1 and by @StudioCuda for both outlets on two units). On the Stream Pro, a recording of the app shows outlet 2 switched on and outlet 1 switched off and on, each write acknowledged by the unit, with the report of outlet 2 on following 0.2 s after the write and the report of outlet 1 on two seconds after its acknowledgement. The recording does not hold the two off states, which come from the owner's Logbook in Home Assistant (the read-only outlet states went Off within about two seconds of each acknowledgement). Switching from Home Assistant has not been tried on a Stream Pro yet, so a note from an owner would settle it. Stream Ultra X (`BK61`) also has one switch, `Feed-in Control`, in Standard Mode only. The other models have only the read-only binary sensors above and no switch, since nothing confirms their write path.
 
 | Entity | Default | Description |
 |:---|:---:|:---|
-| AC Outlet 1 | enabled | Outlet 1 on/off control (BK31 and BK11, Enhanced Mode) |
-| AC Outlet 2 | enabled | Outlet 2 on/off control (BK31 and BK11, Enhanced Mode) |
+| AC Outlet 1 | enabled | Outlet 1 on/off control (BK31, BK11, BK61 and BK12, Enhanced Mode) |
+| AC Outlet 2 | enabled | Outlet 2 on/off control (BK31, BK11, BK61 and BK12, Enhanced Mode) |
 | Feed-in Control | enabled | Feed-in control on/off (BK61 only, **Standard Mode only**). Reads the unit's feed-in mode (2 = on, 1 = off, any other value shows as unknown). The write follows the IoT Developer API description of the feed-in command. Switching off from Home Assistant has been confirmed on a unit, and the app followed. Switching on from Home Assistant has not been reported yet, so a note from an owner would settle it. After a change the switch keeps the new state and follows the next report from the unit; if the unit did not take the change, the next poll (about every 30 seconds) puts the old state back. Tested only on a system with a single unit: in a system with several Stream units the setting may have to be sent to the main unit, which is not handled yet, so if the switch returns to its old state there, please report it. |
 
 ---
@@ -159,7 +159,7 @@ The LED control reproduces the hardware-confirmed app ConfigWrite field `384` wi
 - Solar strings 3 and 4 are reported in both modes. In Enhanced Mode they also carry input voltage and current. One owner compared them with the app and reports that string 3 and string 4 are the right way round.
 - Home, grid and total solar values depend on an EcoFlow-compatible meter being paired in the app. Without one they may be absent or misleading, so they ship as disabled diagnostics.
 - The Standard Mode values are read as plain watts. If a power reading looks off by a constant factor compared to the EcoFlow app, please report it with a diagnostics download so the scaling can be corrected.
-- In Standard Mode, AC Grid Connection Power and the AC Outlet 1 and AC Outlet 2 states come from the regular poll. AC Voltage, AC Current, AC Frequency and AC Outlet 2 Power are filled only when the unit sends them, which the regular poll of a Stream AC Pro, Ultra and Ultra X has not been seen to do. On a STREAM Ultra and a STREAM AC Pro in Standard Mode, an owner still saw AC Voltage and AC Frequency with values on both units and AC Outlet 2 Power on the Ultra, while AC Current stayed unknown on both. AC Grid Connection Power is the unit's own figure in Standard Mode, so on the leading unit of linked units it can differ from what Enhanced Mode shows.
+- In Standard Mode, AC Grid Connection Power and the AC Outlet 1 State and AC Outlet 2 State sensors come from the regular poll. AC Voltage, AC Current, AC Frequency and AC Outlet 2 Power are filled only when the unit sends them, which the regular poll of a Stream AC Pro, Ultra and Ultra X has not been seen to do. On a STREAM Ultra and a STREAM AC Pro in Standard Mode, an owner still saw AC Voltage and AC Frequency with values on both units and AC Outlet 2 Power on the Ultra, while AC Current stayed unknown on both. AC Grid Connection Power is the unit's own figure in Standard Mode, so on the leading unit of linked units it can differ from what Enhanced Mode shows.
 - Switching a device between Standard and Enhanced Mode does not duplicate entities, since both paths produce the same entity keys.
 
 ---
