@@ -569,14 +569,20 @@ class TestHistoryFetchTimeout:
     async def test_timeout_is_per_fetch_not_per_entry(self, monkeypatch):
         """Each charger gets its own budget once it holds the entry-wide lock.
 
-        A's fetch hangs and is cut off at the timeout. B queued behind A for
-        that whole time and then needs 0.25 s of its own, so A's wait plus B's
-        fetch exceeds the 0.3 s budget; B only succeeds when the budget starts
-        at the fetch, not at the queue.
+        A's fetch hangs and is cut off at the timeout. B is queued behind A
+        for longer than the whole budget and then needs three quarters of it
+        for its own fetch, so B only succeeds when the budget starts at the
+        fetch, not at the queue. The loop clock is advanced by hand, so a
+        loaded machine does not eat into either margin.
         """
-        monkeypatch.setattr(app_api, "HISTORY_FETCH_TIMEOUT_S", 0.3)
+        budget = app_api.HISTORY_FETCH_TIMEOUT_S
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        skipped = 0.0
+        monkeypatch.setattr(loop, "time", lambda: real_time() + skipped)
         client, session = _make_client()
         client._token = "tok"
+        hanging = asyncio.Event()
 
         def get(url, *, params, headers, timeout):
             serial = params["sn"]
@@ -586,9 +592,14 @@ class TestHistoryFetchTimeout:
             resp.json = AsyncMock(return_value=json.loads(_EMPTY_PAGE))
 
             async def enter():
+                nonlocal skipped
                 if serial == "HANG":
+                    hanging.set()
                     await asyncio.Event().wait()
-                await asyncio.sleep(0.25)
+                skipped += budget * 0.75
+                # Give an expired deadline the loop turns it needs to cancel.
+                for _ in range(3):
+                    await asyncio.sleep(0)
                 return resp
 
             ctx = AsyncMock()
@@ -597,13 +608,18 @@ class TestHistoryFetchTimeout:
             return ctx
 
         session.get = MagicMock(side_effect=get)
+        first = asyncio.create_task(client.get_powerpulse_orders("HANG"))
+        await asyncio.wait_for(hanging.wait(), timeout=5)
+        second = asyncio.create_task(client.get_powerpulse_orders("SLOW"))
+        await asyncio.sleep(0)  # B is now waiting for the lock
+        assert not second.done()
+        assert session.get.call_count == 1
+
+        skipped += budget + 1
+        # The guard runs on the same clock, so it must outlast B's own skip.
         hung, slow = await asyncio.wait_for(
-            asyncio.gather(
-                client.get_powerpulse_orders("HANG"),
-                client.get_powerpulse_orders("SLOW"),
-                return_exceptions=True,
-            ),
-            timeout=5,
+            asyncio.gather(first, second, return_exceptions=True),
+            timeout=budget,
         )
         assert isinstance(hung, TimeoutError)
         assert slow == []
