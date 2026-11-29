@@ -2,7 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.28.0] - 2026-11-12
+## [1.29.0] - 2026-11-29
+
+### Added
+
+- The DELTA 3 Classic with serial prefix `P322` is recognised in Enhanced Mode and named "DELTA 3 Classic" when the EcoFlow app API returns an empty product name. An owner's Enhanced Mode diagnostics carry the status and battery messages the existing Delta 3 reader handles, and it gets the same entities as the `P321` DELTA 3 Classic, without port priority. Standard Mode and control writes have not been confirmed on this prefix. (Ref #747)
+- Smart Meter Dual CT (`ES81`) is now available as its own read-only device in Enhanced Mode, using the existing Smart Meter sensors and native energy counters, confirmed on one unit. Hardware recordings and reference measurements provided by @uysy. (Ref #596)
+
+## [1.28.0] - 2026-11-29
 
 ### Added
 
@@ -22,24 +29,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The diagnostics download of a Stream in Standard Mode now lists the names of the keys in the device's push messages that the integration does not read, without their values. A `withheld` count gives the number of such keys whose names are not shown because they look like a serial number or not like a field name, or because the list was already full when they arrived (the count stops growing once the list is full), so a key the device did not send can be told apart from one that was left out of the list. This shows whether the device sends battery temperature, voltage and capacity in Standard Mode at all, which the quota snapshot in the download cannot answer. (Ref #702)
 - The `last_reported` time of Heating Rod Power, Heating Rod Power from PV, Heating Rod Power from Battery and Heating Rod Power from Grid (PowerGlow on a PowerOcean) now advances on every report that carries the reading, even when the value is the same, so an automation can tell a confirmed reading from missing data. Only these four sensors do this, and it adds no rows to the recorder history. In our recordings Heating Rod Power is reported only when it changes, so its time goes stale while the rod is off; the three shares are reported about every five seconds. While Heating Rod Power is known to be 0 W, a share report that carries no power now sets the three shares to 0 W, so after a restart with the rod off they read 0 W instead of unavailable. While the rod draws power, or before its power is known, such a report still leaves the shares as they were. Thanks to @Xygen for the write-up and for noticing the unavailable shares after a restart. (Ref #700)
 - The diagnostics download of a Stream in Standard Mode now also shows the values of a fixed list of battery, cell, grid and feed-in keys that the device pushes, as the last, lowest and highest value seen, the number of pushes and whether the same push carried the state of health, kept apart per `num` value of the push. The block also says whether its list of key names reached its limit of 128, so a key missing from the list can be told apart from one that was cut off. Only the listed keys are shown, and a string longer than 32 characters is left out. Nothing is mapped to a sensor yet, because the unit, the scale and the meaning of `num` for these keys are not known until one download shows them. Thanks to @dariogobbi for the list of key names. (Ref #702)
 - While the 24-hour diagnostic recording is on, it keeps up to 32 message types and 16 write message types per device instead of 20 and 8, so a long settings session in the vendor app is no longer cut short. Thanks to @rhaschke for the timed recording of the PowerPulse in the app that showed where it ran out. (Ref #731)
 - The read-only AC Outlet 1 and AC Outlet 2 binary sensors of the Stream are now named AC Outlet 1 State and AC Outlet 2 State, so they no longer share their name with the AC Outlet 1 and AC Outlet 2 switches on the STREAM AC Pro, STREAM Ultra, STREAM Ultra X and STREAM Pro. Existing entities keep their entity ID, and their shown name changes unless you renamed the entity yourself. A Stream added from now on gets entity IDs ending in `_state` for these two. (Ref #753)
-
-### Fixed
-
-- Smart Home Panel 2 (`HD31`): the battery level, remaining energy and the level of each storage channel no longer freeze in Enhanced Mode while grid, home and circuit power stay live. The panel sends these values only in its full state report, and its regular power reports kept the integration from asking for one again as long as the connection stayed up. It now asks the panel for its full state every 5 minutes. Thanks to @mhill556 for the diagnosis from the debug log and for testing the same approach on a live installation. (Ref #754)
-- The diagnostics download no longer contains the MAC address that a Stream sends in its full state report. Frames kept for the diagnostics download are now masked for any text shaped like a MAC address, for every device type, in the same way serial numbers already were. Frames recorded before the update are held in memory only, so they are gone after the restart that installs it.
-- The diagnostics download no longer contains the vehicle id that a PowerPulse wallbox reports with its settings and its charging state. Frames kept for the diagnostics download are now masked for that id, for a PowerPulse 1 and a PowerPulse 2 on a PowerOcean and for a standalone PowerPulse 2. The Wallbox Vehicle sensor in Home Assistant is unchanged. Frames recorded before the update are held in memory only, so they are gone after the restart that installs it.
-- PowerOcean with a PowerGlow heating rod or a PowerPulse 1 (Enhanced Mode): changing a setting no longer ends with "The heating rod command could not be sent." or "The wallbox command could not be sent." when the device had already reported the new value while EcoFlow's server was slow to acknowledge the command. The reported value now settles the change.
-- PowerPulse 2 wallbox (Enhanced Mode): Start Charging, Stop Charging and a changed setting no longer end with "The wallbox command could not be sent." when the wallbox had already reported the new state while EcoFlow's server was slow to acknowledge the command. The reported state now settles the change, as it does for the PowerGlow and the PowerPulse 1.
-
-## [1.27.1] - 2026-11-11
-
-### Changed
-
-- The diagnostics download of a Stream in Standard Mode now lists the names of the keys in the device's push messages that the integration does not read, without their values. A `withheld` count gives the number of such keys whose names are not shown because they look like a serial number or not like a field name, or because the list was already full when they arrived (the count stops growing once the list is full), so a key the device did not send can be told apart from one that was left out of the list. This shows whether the device sends battery temperature, voltage and capacity in Standard Mode at all, which the quota snapshot in the download cannot answer. (Ref #702)
 
 ### Fixed
 
@@ -48,6 +42,11 @@ All notable changes to this project will be documented in this file.
 - PowerOcean schedules that the unit numbers above 8 (seen up to 18 on a PowerOcean Plus) now get their schedule entities. Until now every schedule with a number above 8 was dropped, so its controls never appeared. Thanks to @rhaschke for the debug log and for testing the larger limit. A schedule whose time window is not set yet still shows unknown. (Ref #714)
 - A PowerOcean schedule or feed-to-grid schedule that runs until midnight now shows its time window, for example `22:30-24:00`, instead of unknown. Changing such a feed-to-grid schedule from Home Assistant is still refused, because no recording shows the unit accepting that end value. The unit reports the end as minute 1440, which the reading used to refuse. Thanks to @rhaschke for the diagnostic that carries the window. (Ref #714)
 - A change of Scheduled Charge Power or Scheduled Discharge Power on a STREAM AC 5000 (`ES21`/`ES22`) now sends the task's repeat back as the device reported it, so a weekly, monthly or once task set in the app no longer becomes a daily one. A task switched off in the app no longer gets the device's own "active now" flag set on the write; it goes out as 0, as in every write the app makes. Until the device has reported the task's repeat, the power cannot be set yet, the same as for other values the device has not reported. Thanks to @sciurius for the recordings that showed what the device sends. (Ref #653)
+- Smart Home Panel 2 (`HD31`): the battery level, remaining energy and the level of each storage channel no longer freeze in Enhanced Mode while grid, home and circuit power stay live. The panel sends these values only in its full state report, and its regular power reports kept the integration from asking for one again as long as the connection stayed up. It now asks the panel for its full state every 5 minutes. Thanks to @mhill556 for the diagnosis from the debug log and for testing the same approach on a live installation. (Ref #754)
+- The diagnostics download no longer contains the MAC address that a Stream sends in its full state report. Frames kept for the diagnostics download are now masked for any text shaped like a MAC address, for every device type, in the same way serial numbers already were. Frames recorded before the update are held in memory only, so they are gone after the restart that installs it.
+- The diagnostics download no longer contains the vehicle id that a PowerPulse wallbox reports with its settings and its charging state. Frames kept for the diagnostics download are now masked for that id, for a PowerPulse 1 and a PowerPulse 2 on a PowerOcean and for a standalone PowerPulse 2. The Wallbox Vehicle sensor in Home Assistant is unchanged. Frames recorded before the update are held in memory only, so they are gone after the restart that installs it.
+- PowerOcean with a PowerGlow heating rod or a PowerPulse 1 (Enhanced Mode): changing a setting no longer ends with "The heating rod command could not be sent." or "The wallbox command could not be sent." when the device had already reported the new value while EcoFlow's server was slow to acknowledge the command. The reported value now settles the change.
+- PowerPulse 2 wallbox (Enhanced Mode): Start Charging, Stop Charging and a changed setting no longer end with "The wallbox command could not be sent." when the wallbox had already reported the new state while EcoFlow's server was slow to acknowledge the command. The reported state now settles the change, as it does for the PowerGlow and the PowerPulse 1.
 
 ## [1.27.0] - 2026-11-08
 
