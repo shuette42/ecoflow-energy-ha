@@ -22,6 +22,9 @@ The RIVER 3 Plus (`R631`) has its own recording, one unit on 2026-10-07, in
 of about 70 W on the AC output, a phone on USB-C at about 27 W and falling,
 64 %. It shares the RIVER 3 entity set; `TestRiver3PlusRecording` checks what
 its own frames back of that set, and names the one key they do not.
+
+The RIVER 3 Plus Wireless (`R635`, #704) shares that set and has its own AC
+charging recording in `tests/fixtures/delta3/r635_frames_issue704.json`.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from typing import Any, ClassVar
 import pytest
 
 from custom_components.ecoflow_energy.const import (
+    _SN_PREFIX_EXCLUDED_KEYS,
     DELTA3_BINARY_SENSORS,
     DELTA3_NUMBERS,
     DELTA3_POWER_TO_ENERGY,
@@ -61,6 +65,7 @@ from custom_components.ecoflow_energy.ecoflow.proto.runtime import (
 # Fictional serials - never a real device.
 R655_SN = "R655TEST0000ABCD"
 R631_SN = "R631TEST0000ABCD"
+R635_SN = "R635TEST0000ABCD"
 D3M1_SN = "D3M1TEST00000001"
 P231_SN = "P231TEST00000001"
 
@@ -79,6 +84,9 @@ _RUN2: list[dict[str, Any]] = json.loads(_RUN2_PATH.read_text())["frames"]
 # refrigerator of about 70 W on the AC output, a phone on USB-C, 64 %.
 _R631_PATH = _FIXTURE_PATH.with_name("r631_frames_issue296.json")
 _R631: list[dict[str, Any]] = json.loads(_R631_PATH.read_text())["frames"]
+
+_R635_PATH = _FIXTURE_PATH.with_name("r635_frames_issue704.json")
+_R635: list[dict[str, Any]] = json.loads(_R635_PATH.read_text())["frames"]
 
 # Sensors the coordinator integrates from a live power key, so they are not in
 # any frame and cannot be checked against the recording.
@@ -136,6 +144,10 @@ class TestRouting:
         """R631 is routed on its own recording, see TestRiver3PlusRecording."""
         assert get_device_type("", R631_SN) == DEVICE_TYPE_DELTA3
         assert get_device_name("", R631_SN) == "RIVER 3 Plus"
+
+    def test_river3_plus_wireless_routes_to_delta3(self) -> None:
+        assert get_device_type("", R635_SN) == DEVICE_TYPE_DELTA3
+        assert get_device_name("", R635_SN) == "RIVER 3 Plus Wireless"
 
     def test_routing_control_unknown_prefix(self) -> None:
         """The negative control: a neighbouring prefix nobody recorded stays unknown."""
@@ -395,9 +407,30 @@ class TestReadOnlyEntitySet:
         )
         assert f"- {count} sensors and {binary} binary sensor" in bullet
 
+    def test_river3_plus_wireless_documented_count_matches(self) -> None:
+        count = len(filter_defs_for_serial(DELTA3_SENSORS, R635_SN))
+        binary = len(readback_binary_defs_for_serial(DELTA3_SWITCHES, R635_SN))
+        root = Path(__file__).resolve().parents[1]
+
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        row = next(
+            line
+            for line in readme.splitlines()
+            if line.startswith("| **RIVER 3 Plus Wireless** |")
+        )
+        assert f"| {count} + {binary} binary |" in row
+
+        reference = (root / "documentation" / "README.md").read_text(encoding="utf-8")
+        bullet = next(
+            line
+            for line in reference.splitlines()
+            if line.startswith("- [RIVER 3 Plus Wireless]")
+        )
+        assert f"- {count} sensors and {binary} binary sensor" in bullet
+
 
 class TestRiver3SolarInput:
-    """Solar Input and Solar Energy on the RIVER 3 and RIVER 3 Plus (#586).
+    """Solar Input and Solar Energy on the RIVER 3 family (#586).
 
     First non-zero reading: an owner's RIVER 3 charging from a solar panel,
     69 W in the app, 68.0 W in the integrator. The shape below is that
@@ -413,7 +446,7 @@ class TestRiver3SolarInput:
     }
     SOLAR_KEYS: ClassVar[set[str]] = {"pv1_in_w", "solar_energy_kwh"}
 
-    @pytest.mark.parametrize("serial", [R655_SN, R631_SN])
+    @pytest.mark.parametrize("serial", [R655_SN, R631_SN, R635_SN])
     def test_both_solar_sensors_are_offered(self, serial: str) -> None:
         offered = {
             d.key: d
@@ -435,7 +468,7 @@ class TestRiver3SolarInput:
             "total_increasing",
         )
 
-    @pytest.mark.parametrize("serial", [R655_SN, R631_SN])
+    @pytest.mark.parametrize("serial", [R655_SN, R631_SN, R635_SN])
     def test_what_the_recording_does_not_back_stays_off(self, serial: str) -> None:
         offered = _keys(filter_defs_for_serial(DELTA3_SENSORS, serial))
 
@@ -520,13 +553,64 @@ class TestRiver3PlusRecording:
         assert missing == {"chg_remain_time_min"}
         assert raw["cms_chg_rem_time"] > 0
 
-    def test_gets_the_river3_entity_set(self) -> None:
+    @pytest.mark.parametrize("serial", [R631_SN, R635_SN])
+    def test_gets_the_river3_entity_set(self, serial: str) -> None:
         """Same exclusion as the RIVER 3: same sensors, AC output, no control."""
-        assert _keys(filter_defs_for_serial(DELTA3_SENSORS, R631_SN)) == set(
+        assert _keys(filter_defs_for_serial(DELTA3_SENSORS, serial)) == set(
             RIVER3_SENSOR_KEYS
         )
-        readback = readback_binary_defs_for_serial(DELTA3_SWITCHES, R631_SN)
+        readback = readback_binary_defs_for_serial(DELTA3_SWITCHES, serial)
         assert [d.key for d in readback] == ["ac_out_flow"]
-        assert filter_defs_for_serial(DELTA3_SWITCHES, R631_SN) == []
-        assert filter_defs_for_serial(DELTA3_NUMBERS, R631_SN) == []
-        assert filter_defs_for_serial(DELTA3_SELECTS, R631_SN) == []
+        assert filter_defs_for_serial(DELTA3_SWITCHES, serial) == []
+        assert filter_defs_for_serial(DELTA3_NUMBERS, serial) == []
+        assert filter_defs_for_serial(DELTA3_SELECTS, serial) == []
+
+
+class TestRiver3PlusWirelessRecording:
+    """R635 frames captured while the unit charged from AC (#704)."""
+
+    def test_shares_the_river3_plus_exclusions(self) -> None:
+        assert _SN_PREFIX_EXCLUDED_KEYS["R635"] is _SN_PREFIX_EXCLUDED_KEYS["R631"]
+
+    @pytest.mark.parametrize(
+        ("key", "minimum", "maximum"),
+        [("ac_in_w", 591, 600), ("cms_batt_soc", 77, 80)],
+    )
+    def test_charging_readings_across_frames(
+        self, key: str, minimum: int, maximum: int
+    ) -> None:
+        readings = []
+        for frame in _R635:
+            _, parsed, _ = _replay("U0", [frame])
+            if key in parsed:
+                readings.append(parsed[key])
+
+        assert readings
+        assert all(minimum <= value <= maximum for value in readings)
+
+    def test_bms_block_is_a_seven_cell_pack(self) -> None:
+        _, parsed, _ = _replay("U0", _R635)
+
+        assert parsed["bms_cell_count"] == 7
+        assert parsed["bms_design_cap_mah"] == 12800
+
+    def test_extra_battery_frame_produces_no_keys(self) -> None:
+        # The frame still decodes as the second pack's battery heartbeat, so
+        # the empty result below comes from the drop and not from a decode miss.
+        (result,) = decode_proto_runtime_headers(
+            bytes.fromhex(_R635[18]["hex"]), device_type=DEVICE_TYPE_DELTA3
+        )
+        assert result.mapped["_is_delta3_bms_heartbeat"] is True
+        assert result.mapped["num"] == 1
+        assert result.mapped["design_cap"] == 25600
+
+        _, parsed, _ = _replay("U0", [_R635[18]])
+
+        assert parsed == {}
+
+    def test_parsed_keys_are_a_subset_of_the_river3_plus_keys(self) -> None:
+        _, wireless, _ = _replay("U0", _R635)
+        _, plus, _ = _replay("U0", _R631)
+
+        assert wireless
+        assert wireless.keys() <= plus.keys()
