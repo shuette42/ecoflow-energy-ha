@@ -641,6 +641,20 @@
           "third_party": "Podmiot zewnętrzny"
         }
       },
+      "power_saving_mode": {
+        "name": "Tryb oszczędzania energii",
+        "state": {
+          "deep": "Głęboki",
+          "standard": "Standardowy",
+          "off": "Wyłączony"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Próg wejścia w oszczędzanie energii"
+      },
+      "power_saving_exit_w": {
+        "name": "Próg wyjścia z oszczędzania energii"
+      },
       "max_charge_soc_pct": {
         "name": "Maks. SoC ładowania"
       },

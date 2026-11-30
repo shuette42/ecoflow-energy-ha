@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from ..const import (
+    CONNECTION_BOUND_KEYS,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_WAVE3,
@@ -163,6 +164,23 @@ class AvailabilityMixin(_Base):
             "running"
         )
 
+    def _drop_connection_bound_values(self) -> bool:
+        """Set every reported connection-bound value to unknown.
+
+        Both stores are written: the sensors read `data`, which is a copy of
+        the persistent store. A key never reported is not created. Returns
+        whether a value changed.
+        """
+        changed = False
+        for key in CONNECTION_BOUND_KEYS:
+            if self._device_data.get(key) is None:
+                continue
+            self.set_device_value(key, None)
+            if self.data is not None and key in self.data:
+                self.data[key] = None
+            changed = True
+        return changed
+
     def _check_stale(self) -> None:
         """Check MQTT data freshness and manage graduated availability.
 
@@ -286,6 +304,7 @@ class AvailabilityMixin(_Base):
                         f"age={age_str}, attempts={reconnect_attempts}",
                     )
                     self._device_available = False
+                    self._drop_connection_bound_values()
                     self._snapshot = DeviceSnapshot(
                         data={},
                         captured_at=self._snapshot.captured_at,
@@ -309,6 +328,11 @@ class AvailabilityMixin(_Base):
                     self.async_update_listeners()
                 self._last_stale_reconnect_ts = 0.0
                 self._stale_reactivate_tried = False
+
+            # The broker session is gone: what it reported about the current
+            # connection no longer holds.
+            if not mqtt_connected and self._drop_connection_bound_values():
+                self.async_update_listeners()
 
         # Tier 2+3: try MQTT reconnect if disconnected
         if self._mqtt_client is not None and not mqtt_connected:

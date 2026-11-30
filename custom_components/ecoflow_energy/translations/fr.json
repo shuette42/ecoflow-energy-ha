@@ -641,6 +641,20 @@
           "third_party": "Tiers"
         }
       },
+      "power_saving_mode": {
+        "name": "Mode d'économie d'énergie",
+        "state": {
+          "deep": "Profond",
+          "standard": "Standard",
+          "off": "Désactivé"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Seuil d'entrée en économie d'énergie"
+      },
+      "power_saving_exit_w": {
+        "name": "Seuil de sortie de l'économie d'énergie"
+      },
       "max_charge_soc_pct": {
         "name": "SoC de charge max"
       },

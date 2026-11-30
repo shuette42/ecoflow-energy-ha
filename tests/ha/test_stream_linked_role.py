@@ -6,7 +6,9 @@ value 0, and only in Enhanced Mode.
 
 from __future__ import annotations
 
+import time
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -101,3 +103,67 @@ def test_the_stream_micro_does_not_get_it() -> None:
     micro = filter_defs_for_serial(STREAM_SENSORS, "BK01TEST00000001")
 
     assert KEY not in {definition.key for definition in micro}
+
+
+def _check_stale(
+    coordinator: EcoFlowDeviceCoordinator, *, age_s: float, connected: bool
+) -> None:
+    """One health check with the given data age and broker state."""
+    client = MagicMock()
+    client.is_connected.return_value = connected
+    client.reconnect_attempts = 0
+    coordinator._mqtt_client = client
+    coordinator._last_mqtt_ts = time.monotonic() - age_s
+    coordinator._check_stale()
+    assert coordinator._stale_check_unsub is not None
+    coordinator._stale_check_unsub.cancel()
+
+
+@pytest.mark.parametrize(
+    ("age_s", "connected"),
+    [(100_000.0, True), (0.0, False)],
+    ids=["hard_unavailable", "broker_disconnected"],
+)
+async def test_a_lost_connection_clears_the_role_until_the_next_report(
+    hass: HomeAssistant, age_s: float, connected: bool
+) -> None:
+    coordinator, created = await _setup(hass)
+    await _report(hass, coordinator, "main")
+    (sensor,) = _roles(created)
+    published: list[str | None] = []
+    coordinator.async_add_listener(lambda: published.append(sensor.native_value))
+
+    _check_stale(coordinator, age_s=age_s, connected=connected)
+
+    assert coordinator.device_data[KEY] is None
+    assert sensor.native_value is None
+    assert published[-1] is None
+    await _report(hass, coordinator, "main")
+    assert sensor.native_value == "main"
+
+
+async def test_a_healthy_connection_keeps_the_role(hass: HomeAssistant) -> None:
+    coordinator, created = await _setup(hass)
+    await _report(hass, coordinator, "main")
+
+    _check_stale(coordinator, age_s=0.0, connected=True)
+
+    assert _roles(created)[0].native_value == "main"
+
+
+async def test_a_never_reported_role_is_not_created(hass: HomeAssistant) -> None:
+    coordinator, _ = await _setup(hass)
+
+    _check_stale(coordinator, age_s=100_000.0, connected=False)
+
+    assert KEY not in coordinator.device_data
+
+
+async def test_standard_mode_has_no_role_reset(hass: HomeAssistant) -> None:
+    coordinator, _ = await _setup(hass, MODE_STANDARD)
+    coordinator._http_client = MagicMock()
+    coordinator.set_device_value(KEY, "main")
+
+    _check_stale(coordinator, age_s=100_000.0, connected=False)
+
+    assert coordinator.device_data[KEY] == "main"

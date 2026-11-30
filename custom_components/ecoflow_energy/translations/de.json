@@ -641,6 +641,20 @@
           "third_party": "Drittanbieter"
         }
       },
+      "power_saving_mode": {
+        "name": "Energiesparmodus",
+        "state": {
+          "deep": "Tief",
+          "standard": "Standard",
+          "off": "Aus"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Energiesparmodus Eintrittsschwelle"
+      },
+      "power_saving_exit_w": {
+        "name": "Energiesparmodus Austrittsschwelle"
+      },
       "max_charge_soc_pct": {
         "name": "Max. Lade-SoC"
       },

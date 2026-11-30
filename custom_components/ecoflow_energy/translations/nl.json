@@ -641,6 +641,20 @@
           "third_party": "Derde partij"
         }
       },
+      "power_saving_mode": {
+        "name": "Energiebesparingsmodus",
+        "state": {
+          "deep": "Diep",
+          "standard": "Standaard",
+          "off": "Uit"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Instapdrempel energiebesparing"
+      },
+      "power_saving_exit_w": {
+        "name": "Uitstapdrempel energiebesparing"
+      },
       "max_charge_soc_pct": {
         "name": "Maximale laad-SoC"
       },

@@ -60,6 +60,7 @@ from .ecoflow.parsers.ocean2_proto import (
 )
 from .ecoflow.parsers.ocean2_proto import (  # noqa: E402
     OCEAN2_CONTROL_MODES,
+    OCEAN2_POWER_SAVING_MODES,
     OCEAN2_WORK_MODES,
 )
 from .ecoflow.parsers.powerocean_http import (  # noqa: E402
@@ -2422,6 +2423,11 @@ POWEROCEAN_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
     ),
 ]
 
+
+# Values that are only true for the connection that reported them. They are
+# dropped (unknown, never zeroed) when it ends, and set again by the next
+# report that carries them.
+CONNECTION_BOUND_KEYS: tuple[str, ...] = ("linked_system_role",)
 
 # --- Scheduled charge tasks ---
 #
@@ -8637,6 +8643,44 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         enhanced_only=True,
         options=list(OCEAN2_CONTROL_MODES.values()),
+        accessory=True,
+    ),
+    # The power saving settings (254/39 field 67), read only. They are
+    # settings, not measurements, so the thresholds have no state class.
+    EcoFlowSensorDef(
+        "power_saving_mode",
+        "Power Saving Mode",
+        None,
+        "enum",
+        None,
+        "mdi:leaf",
+        "diagnostic",
+        enhanced_only=True,
+        options=list(OCEAN2_POWER_SAVING_MODES.values()),
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "power_saving_entry_w",
+        "Power Saving Entry Threshold",
+        "W",
+        "power",
+        None,
+        "mdi:transmission-tower-import",
+        "diagnostic",
+        suggested_display_precision=0,
+        enhanced_only=True,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "power_saving_exit_w",
+        "Power Saving Exit Threshold",
+        "W",
+        "power",
+        None,
+        "mdi:transmission-tower-export",
+        "diagnostic",
+        suggested_display_precision=0,
+        enhanced_only=True,
         accessory=True,
     ),
     EcoFlowSensorDef(

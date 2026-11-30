@@ -111,6 +111,13 @@ _OCEAN2_FIELD_MAP: dict[str, tuple[str, str, float]] = {
     "3.2": ("_ems_work_mode", _TYPE_INT, 1),
     "3.3": ("_ems_work_state", _TYPE_INT, 1),
     "3.10": ("_ems_control_mode", _TYPE_INT, 1),
+    # Field 67 is the power saving record: 67.1 the mode, 67.2 and 67.3 the
+    # entry and exit thresholds in watts. It rides on the full get_reply
+    # snapshot, rarely on a property push, so an absent key means "no update".
+    # 67.4 to 67.7 are not mapped, their meaning is not known.
+    "67.1": ("_power_saving_mode", _TYPE_INT, 1),
+    "67.2": ("power_saving_entry_w", _TYPE_FLOAT, 1),
+    "67.3": ("power_saving_exit_w", _TYPE_FLOAT, 1),
 }
 
 #: Wire value -> state name for 3.2, the work mode the app shows. The wire
@@ -142,6 +149,14 @@ OCEAN2_CONTROL_MODES: dict[int, str] = {
     9: "standby",
     10: "frequency_response",
     11: "third_party",
+}
+
+#: Wire value -> state name for 67.1, the power saving mode. 0 is a real mode.
+#: A value this table does not name is dropped.
+OCEAN2_POWER_SAVING_MODES: dict[int, str] = {
+    0: "deep",
+    2: "standard",
+    3: "off",
 }
 
 #: Temporary walker key -> (sensor key, wire table). `ems_work_mode` and
@@ -492,6 +507,13 @@ def _parse_telemetry(pdata: bytes) -> dict[str, Any]:
         wire = walked.get(walker_key)
         if wire is not None and wire in table:
             out[sensor_key] = table[wire]
+    saving_mode = walked.get("_power_saving_mode")
+    if saving_mode is not None and saving_mode in OCEAN2_POWER_SAVING_MODES:
+        out["power_saving_mode"] = OCEAN2_POWER_SAVING_MODES[saving_mode]
+    for key in ("power_saving_entry_w", "power_saving_exit_w"):
+        threshold = walked.get(key)
+        if threshold is not None:
+            out[key] = threshold
     remaining = walked.get("batt_remaining_wh")
     if remaining is not None:
         out["batt_remaining_wh"] = remaining

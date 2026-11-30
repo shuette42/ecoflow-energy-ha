@@ -641,6 +641,20 @@
           "third_party": "Third Party"
         }
       },
+      "power_saving_mode": {
+        "name": "Power Saving Mode",
+        "state": {
+          "deep": "Deep",
+          "standard": "Standard",
+          "off": "Off"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Power Saving Entry Threshold"
+      },
+      "power_saving_exit_w": {
+        "name": "Power Saving Exit Threshold"
+      },
       "max_charge_soc_pct": {
         "name": "Max Charge SoC"
       },
