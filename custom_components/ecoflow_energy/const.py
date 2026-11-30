@@ -4882,8 +4882,8 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:battery-heart-variant",
         suggested_display_precision=0,
     ),
-    # From the BMS heartbeat (`32/50` field 14), which only the real-time
-    # connection carries; the Developer API quota has no cycle count.
+    # Enhanced Mode reads the BMS heartbeat (`32/50` field 14).
+    # Standard Mode reads the `cycles` push key for pack 0 (#702).
     EcoFlowSensorDef(
         "bms_cycles",
         "Battery Cycles",
@@ -4891,7 +4891,6 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "total_increasing",
         "mdi:counter",
-        enhanced_only=True,
         suggested_display_precision=0,
     ),
     EcoFlowSensorDef(

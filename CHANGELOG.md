@@ -7,6 +7,11 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - OCEAN Pro: Solar Energy and Home Energy counters for the Energy Dashboard, calculated from Solar Power and Home Power. Grid energy counters follow once Grid Power has been checked against the EcoFlow app. (Ref #427)
+- Stream, Standard Mode: Battery Cycles, read from the unit's own report for its first battery pack. (Ref #702)
+
+### Fixed
+
+- Stream and Stream Micro, Standard Mode: Grid Connection State shows "grid_in" when the unit reports it, instead of staying unknown. Other states stay unknown until one has been seen. (Ref #702)
 
 ## [1.29.0] - 2026-11-29
 
