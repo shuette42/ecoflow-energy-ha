@@ -5918,6 +5918,7 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:solar-power",
         suggested_display_precision=2,
         accessory=True,
+        accessory_needs_nonzero=True,
     ),
 ]
 

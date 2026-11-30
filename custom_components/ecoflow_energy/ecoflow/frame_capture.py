@@ -679,8 +679,8 @@ def _is_lan_address(
         return False
     address = value & 0xFFFFFFFF
     first, second = address & 0xFF, (address >> 8) & 0xFF
-    # A last octet of 0 is no host, and it rules out every value below 2**24.
-    if address >> 24 == 0:
+    # Readings at these places sit below 2**16: third and fourth octet both 0.
+    if address >> 16 == 0:
         return False
     return (
         first == 10

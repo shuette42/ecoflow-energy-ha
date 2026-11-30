@@ -230,6 +230,32 @@ class TestRejectedInput:
 
         assert result == {}
 
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_a_non_finite_integer_reading_keeps_the_rest(self, bad: float) -> None:
+        """NaN and infinity are not readings and must not lose the report."""
+        result = parse_stream_quota(
+            {
+                "num": 0,
+                "remainCap": bad,
+                "fullCap": 40000,
+                "cmsBattSoc": bad,
+                "soc": 55,
+            }
+        )
+
+        assert result == {
+            "batt_full_cap_mah": 40000,
+            "unit_soc_pct": 55,
+            SOC_FALLBACK_KEY: 55,
+        }
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_a_non_finite_battery_power_writes_no_split(self, bad: float) -> None:
+        """No reading, so no charge or discharge figure is derived from it."""
+        result = parse_stream_quota({"powGetBpCms": bad, "powGetPv": 100.0})
+
+        assert result == {"pv1_w": 100.0}
+
     def test_empty_payload(self) -> None:
         assert parse_stream_quota({}) == {}
 

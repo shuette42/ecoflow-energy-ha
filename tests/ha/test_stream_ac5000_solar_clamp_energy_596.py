@@ -14,6 +14,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     mock_restore_cache_with_extra_data,
@@ -227,16 +228,112 @@ async def _restart_at_night(
     await hass.async_block_till_done()
     await hass.async_add_executor_job(before._energy_integrator._save_state)
 
-    after = EcoFlowDeviceCoordinator(hass, entry, ES22_DEVICE)
-    # Only the transport is stubbed: the state file preload runs for real.
-    with patch.object(after, "_setup_app_auth", AsyncMock()):
-        await after.async_setup()
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {ES22_DEVICE["sn"]: after}
-    created: list[Any] = []
-    await sensor_setup(hass, entry, add_entities_collector(created))
+    after, created = await _start(hass, entry)
     # No reading yet, so the accessory counter waits for one.
     assert not _counters(created)
 
     with patch(INTEGRATOR_CLOCK, return_value=5000.0):
         after._apply_data({CLAMP: 0.0, "solar_w": 0.0})
     return after, created
+
+
+async def _start(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> tuple[EcoFlowDeviceCoordinator, list[Any]]:
+    """Set up a coordinator and the sensor platform, before any frame."""
+    coordinator = EcoFlowDeviceCoordinator(hass, entry, ES22_DEVICE)
+    # Only the transport is stubbed: the state file preload runs for real.
+    with patch.object(coordinator, "_setup_app_auth", AsyncMock()):
+        await coordinator.async_setup()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {ES22_DEVICE["sn"]: coordinator}
+    created: list[Any] = []
+    await sensor_setup(hass, entry, add_entities_collector(created))
+    return coordinator, created
+
+
+def _register_counter(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    disabled_by: er.RegistryEntryDisabler | None = None,
+) -> None:
+    """The registry entry an earlier run on a clamp unit left behind."""
+    er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{ES22_DEVICE['sn']}_{COUNTER}",
+        config_entry=entry,
+        disabled_by=disabled_by,
+    )
+
+
+def _night(coordinator: EcoFlowDeviceCoordinator, at: float) -> None:
+    """Apply one frame with the clamp at 0 W at the given clock second."""
+    with patch(INTEGRATOR_CLOCK, return_value=at):
+        coordinator._apply_data({CLAMP: 0.0, "solar_w": 0.0})
+
+
+class TestLostStateFile:
+    async def test_the_restored_total_shows_and_holds_through_the_night(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity_id = "sensor.es22_third_party_solar_energy"
+        mock_restore_cache_with_extra_data(
+            hass,
+            [
+                (
+                    State(entity_id, "52.4"),
+                    {"native_value": 52.4, "native_unit_of_measurement": "kWh"},
+                )
+            ],
+        )
+        enhanced_config_entry.add_to_hass(hass)
+        _register_counter(hass, enhanced_config_entry)
+        coordinator, created = await _start(hass, enhanced_config_entry)
+        # Added at setup, before the device has reported anything.
+        (sensor,) = _counters(created)
+        sensor.hass = hass
+        sensor.entity_id = entity_id
+        await sensor.async_added_to_hass()
+        assert sensor.native_value == 52.4
+
+        shown = []
+        for i in range(5):
+            _night(coordinator, 5000.0 + 60.0 * i)
+            shown.append(sensor.native_value)
+        assert shown == [52.4] * 5
+        assert coordinator._device_data[COUNTER] == 52.4
+        assert len(_counters(created)) == 1
+
+    async def test_no_registry_entry_means_no_counter_at_night(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator, created = await _start(hass, enhanced_config_entry)
+        for i in range(2):
+            _night(coordinator, 5000.0 + 60.0 * i)
+        assert not _counters(created)
+
+    async def test_an_entry_disabled_by_the_integration_stays_absent(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        enhanced_config_entry.add_to_hass(hass)
+        _register_counter(
+            hass, enhanced_config_entry, er.RegistryEntryDisabler.INTEGRATION
+        )
+        coordinator, created = await _start(hass, enhanced_config_entry)
+        for i in range(2):
+            _night(coordinator, 5000.0 + 60.0 * i)
+        assert not _counters(created)
+
+    async def test_the_first_ever_reading_still_creates_the_counter(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator, created = await _start(hass, enhanced_config_entry)
+        with patch(INTEGRATOR_CLOCK, return_value=5000.0):
+            coordinator._apply_data({CLAMP: 3600.0})
+        assert not _counters(created)
+        with patch(INTEGRATOR_CLOCK, return_value=5060.0):
+            coordinator._apply_data({CLAMP: 3600.0})
+        assert len(_counters(created)) == 1
+        assert coordinator._device_data[COUNTER] == 0.06

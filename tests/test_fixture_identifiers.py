@@ -903,6 +903,9 @@ def _command_frame(cmd: tuple[int, int], pdata: bytes, key: int | None) -> bytes
         (_address(10, 0, 0, 1), 4, 0x41, " under the mask"),
         # A last octet of 128 or more arrives as a negative int32, in ten bytes.
         (_address(10, 0, 0, 200) - 2**32, 10, None, ""),
+        # A last octet of 0 under a third octet that is not 0.
+        (_address(10, 0, 1, 0), 3, None, ""),
+        (_address(192, 168, 1, 0), 3, None, ""),
     ],
 )
 def test_the_gate_sees_a_numeric_lan_address(
@@ -931,8 +934,10 @@ def test_the_gate_sees_a_lan_address_text(key: int | None, where: str) -> None:
 @pytest.mark.parametrize(
     ("cmd", "number", "value"),
     [
-        # First octet 10, the others 0: a small value, ruled out by the last octet.
+        # Third and fourth octet 0: below 65536, where the readings sit.
         ((2, 1), 29, _address(10, 0, 0, 0)),
+        ((2, 1), 29, _address(192, 168, 0, 0)),
+        ((2, 1), 29, _address(10, 5, 0, 0)),
         # A large value outside every accepted range (a documentation address).
         ((2, 1), 29, _address(192, 0, 2, 7)),
         # A registered path shape under another command.

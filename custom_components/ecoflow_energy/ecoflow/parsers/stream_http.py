@@ -304,13 +304,9 @@ def _numeric(value: Any) -> float | None:
 
     Booleans are rejected on purpose: `bool` is a subclass of `int` in
     Python and a flag arriving on a power key would otherwise be
-    published as 0 W / 1 W.
+    published as 0 W / 1 W. NaN and infinity are not readings.
     """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    return None
+    return float(value) if _is_number(value) else None
 
 
 def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, Any]:
