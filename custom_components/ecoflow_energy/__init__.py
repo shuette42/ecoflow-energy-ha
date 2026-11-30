@@ -43,7 +43,7 @@ from .const import (
     STREAM_MICRO_EXCLUDED_KEYS,
     get_device_type,
     raw_capture_window_open,
-    supports_stream_controls,
+    stream_reserve_floor_offset,
 )
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
@@ -294,10 +294,12 @@ _STREAM_UNGATED_RESERVE_KEYS_BY_DOMAIN: dict[str, frozenset[str]] = {
 
 
 def _is_stream_outside_control_gate(serial: str) -> bool:
-    """Return True for a Stream serial the write gate does not cover.
+    """Return True for a Stream serial the Backup Reserve gate does not cover.
 
-    Asks the gate itself (`supports_stream_controls`), so the retirement moves
-    with it instead of holding a second list of prefixes.
+    Asks the reserve's own predicate (`stream_reserve_floor_offset`), so the
+    retirement moves with it instead of holding a second list of prefixes.
+    Having a row in STREAM_NUMBER_CONTROLS is not enough: the BK11 and BK61
+    rows admit the LED alone and still retire the old reserve number.
 
     The matcher sees only the serial-prefix table (`get_device_type("", serial)`),
     while the platform setup uses the device type stored in the entry
@@ -305,7 +307,7 @@ def _is_stream_outside_control_gate(serial: str) -> bool:
     table (`ecoflow/const.py`), and the number never existed in Standard Mode.
     """
     return get_device_type("", serial) == DEVICE_TYPE_STREAM and (
-        not supports_stream_controls(serial)
+        stream_reserve_floor_offset(serial) is None
     )
 
 

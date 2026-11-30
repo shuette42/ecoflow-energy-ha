@@ -198,6 +198,9 @@ EMS_CHANGE_TO_SENSOR: dict[str, str] = {
     "eth_wan_stat": "ethernet_status",
     "iot_4g_sta": "cellular_status",
     "grid_is_energized": "grid_is_energized",
+    # Field 152, integer percent as sent (no scaling); the same key the
+    # Standard Mode quota `emsCtrlLedBright` fills (Discussion #638).
+    "ems_ctrl_led_bright": "ems_led_brightness",
     "ems_work_state": "ems_work_state",
     # Previously undecoded, both cmd_id=8 fields.
     "ems_sg_ready_en": "ems_sg_ready_enabled",

@@ -641,6 +641,20 @@
           "third_party": "Terze parti"
         }
       },
+      "power_saving_mode": {
+        "name": "Modalità di risparmio energetico",
+        "state": {
+          "deep": "Profondo",
+          "standard": "Standard",
+          "off": "Disattivato"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Soglia di ingresso nel risparmio energetico"
+      },
+      "power_saving_exit_w": {
+        "name": "Soglia di uscita dal risparmio energetico"
+      },
       "max_charge_soc_pct": {
         "name": "SoC massimo di carica"
       },
@@ -1543,6 +1557,14 @@
       },
       "feed_grid_power_limit_w": {
         "name": "Limite potenza di immissione in rete"
+      },
+      "linked_system_role": {
+        "name": "Ruolo nel sistema collegato",
+        "state": {
+          "main": "Principale",
+          "secondary": "Secondario",
+          "not_leading": "Non alla guida"
+        }
       },
       "grid_connection_state": {
         "name": "Stato connessione rete",
@@ -3777,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Setpoint di potenza della batteria"
+      },
+      "ems_led_brightness": {
+        "name": "Luminosità LED"
       }
     },
     "select": {

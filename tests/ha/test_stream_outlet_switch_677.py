@@ -151,9 +151,10 @@ class TestSwitchSetup:
 
 
 class TestBk31OnlyControlsStayOff:
-    def test_bk11_gets_no_stream_numbers(self) -> None:
-        """No SoC limits, LED brightness or Backup Reserve for the BK11."""
-        assert _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK11")) == []
+    def test_bk11_gets_the_led_number_alone(self) -> None:
+        """No SoC limits or Backup Reserve for the BK11; the LED since #753."""
+        defs = _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK11"))
+        assert {d.key for d in defs} == {"led_brightness"}
 
     def test_bk31_numbers_are_unchanged(self) -> None:
         assert _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK31"))
@@ -169,8 +170,9 @@ class TestBk31OnlyControlsStayOff:
         defs = _get_switch_defs(DEVICE_TYPE_STREAM, _sn("BK12"))
         assert {d.key for d in defs} == OUTLET_KEYS
 
-    def test_bk61_gets_no_stream_numbers(self) -> None:
-        assert _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK61")) == []
+    def test_bk61_gets_the_led_number_alone(self) -> None:
+        defs = _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK61"))
+        assert {d.key for d in defs} == {"led_brightness"}
 
     def test_bk61_switch_lists_combine_outlets_and_feed_in(self) -> None:
         """Both lists reach the platform; the mode filter picks per entry."""

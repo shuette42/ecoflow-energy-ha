@@ -641,6 +641,20 @@
           "third_party": "Podmiot zewnętrzny"
         }
       },
+      "power_saving_mode": {
+        "name": "Tryb oszczędzania energii",
+        "state": {
+          "deep": "Głęboki",
+          "standard": "Standardowy",
+          "off": "Wyłączony"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Próg wejścia w oszczędzanie energii"
+      },
+      "power_saving_exit_w": {
+        "name": "Próg wyjścia z oszczędzania energii"
+      },
       "max_charge_soc_pct": {
         "name": "Maks. SoC ładowania"
       },
@@ -1543,6 +1557,14 @@
       },
       "feed_grid_power_limit_w": {
         "name": "Limit mocy oddawania do sieci"
+      },
+      "linked_system_role": {
+        "name": "Rola w połączonym systemie",
+        "state": {
+          "main": "Urządzenie główne",
+          "secondary": "Urządzenie podrzędne",
+          "not_leading": "Urządzenie nieprowadzące"
+        }
       },
       "grid_connection_state": {
         "name": "Stan połączenia z siecią",
@@ -3777,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Moc zadana baterii"
+      },
+      "ems_led_brightness": {
+        "name": "Jasność LED"
       }
     },
     "select": {

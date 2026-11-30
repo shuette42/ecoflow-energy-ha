@@ -43,10 +43,11 @@ from .const import (
     filter_defs_for_serial,
     ocean2_controls,
     powerpulse_control_allowed,
+    stream_number_allowed,
+    stream_reserve_floor_offset,
     supports_ocean2_reserve,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
-    supports_stream_controls,
 )
 from .coordinator import (
     DeviceValueNotReported,
@@ -61,6 +62,7 @@ from .ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
     schedule_power_max_w,
     schedule_power_min_w,
+    supports_powerocean_led_write,
 )
 from .ecoflow.delta3_commands import (
     BACKUP_RESERVE_SOC_KEY,
@@ -129,7 +131,11 @@ async def async_setup_entry(
         ):
             continue
         defs = filter_defs_for_serial(
-            _get_number_defs(coordinator.device_type, coordinator.device_sn),
+            _get_number_defs(
+                coordinator.device_type,
+                coordinator.device_sn,
+                enhanced_mode=coordinator.enhanced_mode,
+            ),
             coordinator.device_sn,
         )
         if coordinator.device_type == DEVICE_TYPE_POWERPULSE2:
@@ -205,6 +211,11 @@ _POWERPULSE_CURRENT_KEYS: frozenset[str] = frozenset(
     defn.key for defn in POWERPULSE2_NUMBERS if defn.unit == "A"
 )
 
+# Stream models whose LED write is still a test (#753): the device report is
+# its only proof, so an acknowledged write never lands in the shared data. The
+# BK31 write was exercised on hardware and keeps the shared optimistic value.
+_STREAM_LED_READ_BACK_PREFIXES: frozenset[str] = frozenset({"BK11", "BK61"})
+
 _NUMBER_CATEGORY_MAP = {
     "diagnostic": EntityCategory.DIAGNOSTIC,
     "config": EntityCategory.CONFIG,
@@ -245,6 +256,10 @@ class EcoFlowNumber(
         self._last_written_value: float | None = None
         self._last_written_bounds: tuple[float, float] | None = None
         self._optimistic_lock_until: float = 0.0
+        # The requested value of a write whose proof is the read-back: held
+        # by this entity alone during the lock, never written into the shared
+        # coordinator data, so only a device report moves the sensor.
+        self._local_optimistic_value: float | None = None
         # Seeded from the coordinator rather than from zero: an entity added
         # after a rollback already happened must not read that rollback as
         # one of its own.
@@ -332,6 +347,7 @@ class EcoFlowNumber(
             self._optimistic_lock_until = 0.0
         elif time.monotonic() < self._optimistic_lock_until:
             return  # ignore incoming data during optimistic lock
+        self._local_optimistic_value = None
         if self._bounds_moved():
             # Home Assistant snapshots min/max into the state machine only on
             # a state write, and the gate skips writes when the value did not
@@ -354,9 +370,15 @@ class EcoFlowNumber(
         value always beats the restored one.
         """
         data = self.coordinator.data
-        if data is None or self._definition.state_key not in data:
+        if (
+            self._local_optimistic_value is not None
+            and time.monotonic() < self._optimistic_lock_until
+        ):
+            value: Any = self._local_optimistic_value
+        elif data is None or self._definition.state_key not in data:
             return self._restored_value
-        value = data[self._definition.state_key]
+        else:
+            value = data[self._definition.state_key]
         if value is None:
             return None
         try:
@@ -557,16 +579,15 @@ class EcoFlowNumber(
         """Return True for the Stream backup reserve on a write-gated model.
 
         The key alone does not identify it: the STREAM AC 5000 carries a
-        backup reserve of its own. The gate is `supports_stream_controls`, the
-        same allowlist the other Stream writes ride, rather than a second set
-        holding the one model the floor was measured on - see the note at
-        STREAM_CONTROL_PREFIXES. The number is only created behind that gate
+        backup reserve of its own. The gate is the row's reserve floor offset
+        in STREAM_NUMBER_CONTROLS, not the presence of a row: a row may admit
+        the LED alone. The number is only created behind that gate
         (`_get_number_defs`), so the check is a second line of defence.
         """
         return (
             self._definition.key == "backup_reserve"
             and self.coordinator.device_type == DEVICE_TYPE_STREAM
-            and supports_stream_controls(self.coordinator.device_sn)
+            and stream_reserve_floor_offset(self.coordinator.device_sn) is not None
         )
 
     def _is_ocean2_backup_reserve(self) -> bool:
@@ -724,7 +745,13 @@ class EcoFlowNumber(
             ok = await self._async_set_stream_value(self._definition.key, value)
             if not ok:
                 raise_set_failed(self.entity_id)
-            self._apply_optimistic_number(value)
+            if (
+                self._definition.key == "led_brightness"
+                and self.coordinator.device_sn[:4] in _STREAM_LED_READ_BACK_PREFIXES
+            ):
+                self._apply_local_optimistic_number(value)
+            else:
+                self._apply_optimistic_number(value)
             return
         if self.coordinator.device_type == DEVICE_TYPE_STREAM_AC5000:
             ok = await self._async_set_stream_ac5000_value(self._definition.key, value)
@@ -831,6 +858,17 @@ class EcoFlowNumber(
         self._optimistic_lock_until = time.monotonic() + 5.0
         self._write_state_always(float(value))
 
+    def _apply_local_optimistic_number(self, value: float) -> None:
+        """Show the requested value on this entity only, for the lock.
+
+        For a write whose proof is the device's read-back: the shared data
+        (and the read-only sensor on the same key) keeps the reported value,
+        and after the lock the next update shows what the device reports.
+        """
+        self._local_optimistic_value = float(value)
+        self._optimistic_lock_until = time.monotonic() + 5.0
+        self._write_state_always(float(value))
+
     async def _async_set_smartplug_proto(self, key: str, value: float) -> bool:
         """Set a SmartPlug number value via WSS Protobuf (app-auth mode)."""
         sn = self.coordinator.device_sn
@@ -864,6 +902,24 @@ class EcoFlowNumber(
         """
         key = self._definition.key
         int_value = int(value)
+
+        if key == "ems_led_brightness":
+            # LED brightness (Discussion #638), cmd 96/119. The device echoes
+            # the level on 96/8 within a second; the optimistic value covers
+            # that gap and a write of the level already set, which gets no echo.
+            # It stays on this entity: the read-back is the proof of the write.
+            if int_value != value:
+                raise_set_rejected(self.entity_id, "whole numbers only")
+            try:
+                ok = await self.coordinator.async_set_powerocean_led_brightness(
+                    int_value
+                )
+            except ValueError as err:
+                raise_set_rejected(self.entity_id, str(err))
+            if not ok:
+                raise_set_failed(self.entity_id)
+            self._apply_local_optimistic_number(value)
+            return
 
         if key in ("heating_rod_target_power_w", "heating_rod_target_temp_c"):
             # PowerGlow heating rod (#7). No optimistic apply: the coordinator
@@ -1184,34 +1240,41 @@ class EcoFlowLocalNumber(
         self._write_state_if_changed(self.native_value)
 
 
-def _get_number_defs(device_type: str, device_sn: str = "") -> list[EcoFlowNumberDef]:
+def _get_number_defs(
+    device_type: str, device_sn: str = "", *, enhanced_mode: bool = True
+) -> list[EcoFlowNumberDef]:
     """Return number definitions based on device type.
 
     ``device_sn`` gates the STREAM AC 5000, Stream and Ocean 2 controls, each
     confirmed on the variants of its family that have produced a write frame of
-    their own: both for the STREAM AC 5000, one for the Stream, one for the
-    Ocean 2. See STREAM_AC5000_CONTROL_PREFIXES, STREAM_CONTROL_PREFIXES and
-    OCEAN2_CONTROLS (the Backup Reserve is gated on the row's
-    ``reserve_floor``). All three gates are closed on an empty serial: a
-    write entity that cannot be tied to a confirmed model is not created.
+    their own. See STREAM_AC5000_CONTROL_PREFIXES, STREAM_NUMBER_CONTROLS (per
+    model and per number; ``enhanced_mode`` matters only there, for the LED
+    rows on record from Enhanced Mode alone) and OCEAN2_CONTROLS (the Backup
+    Reserve is gated on the row's ``reserve_floor``). All three gates are
+    closed on an empty serial: a write entity that cannot be tied to a
+    confirmed model is not created.
     """
     if device_type == DEVICE_TYPE_DELTA:
         return DELTA2MAX_NUMBERS
     if device_type == DEVICE_TYPE_POWEROCEAN:
-        return POWEROCEAN_NUMBERS
+        if supports_powerocean_led_write(device_sn):
+            return POWEROCEAN_NUMBERS
+        return [d for d in POWEROCEAN_NUMBERS if d.key != "ems_led_brightness"]
     if device_type == DEVICE_TYPE_SMARTPLUG:
         return SMARTPLUG_NUMBERS
     if device_type == DEVICE_TYPE_STREAM:
-        if not supports_stream_controls(device_sn):
-            # An allowlist, not a denylist: every Stream number, the Backup
-            # Reserve included, reaches only the models the write gate lists.
-            # The Backup Reserve number used to stay on the others so existing
-            # registrations were not orphaned; it wrote a bare level to the unit
-            # itself, never confirmed there, so it is gone and the registry
-            # cleanup in `__init__` removes the old entries (#561). The value
-            # stays on the Backup Reserve sensor.
-            return []
-        return STREAM_NUMBERS
+        # An allowlist, not a denylist: every Stream number, the Backup
+        # Reserve included, reaches only the models whose row admits it.
+        # The Backup Reserve number used to stay on the others so existing
+        # registrations were not orphaned; it wrote a bare level to the unit
+        # itself, never confirmed there, so it is gone and the registry
+        # cleanup in `__init__` removes the old entries (#561). The value
+        # stays on the Backup Reserve sensor.
+        return [
+            defn
+            for defn in STREAM_NUMBERS
+            if stream_number_allowed(device_sn, defn.key, enhanced_mode=enhanced_mode)
+        ]
     if device_type == DEVICE_TYPE_DELTA3:
         return DELTA3_NUMBERS
     if device_type == DEVICE_TYPE_STREAM_AC5000:

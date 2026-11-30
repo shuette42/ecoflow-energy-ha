@@ -641,6 +641,20 @@
           "third_party": "Third Party"
         }
       },
+      "power_saving_mode": {
+        "name": "Power Saving Mode",
+        "state": {
+          "deep": "Deep",
+          "standard": "Standard",
+          "off": "Off"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Power Saving Entry Threshold"
+      },
+      "power_saving_exit_w": {
+        "name": "Power Saving Exit Threshold"
+      },
       "max_charge_soc_pct": {
         "name": "Max Charge SoC"
       },
@@ -1543,6 +1557,14 @@
       },
       "feed_grid_power_limit_w": {
         "name": "Feed-in Power Limit"
+      },
+      "linked_system_role": {
+        "name": "Linked System Role",
+        "state": {
+          "main": "Main",
+          "secondary": "Secondary",
+          "not_leading": "Not leading"
+        }
       },
       "grid_connection_state": {
         "name": "Grid Connection State",
@@ -3777,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Battery Power Setpoint"
+      },
+      "ems_led_brightness": {
+        "name": "LED Brightness"
       }
     },
     "select": {

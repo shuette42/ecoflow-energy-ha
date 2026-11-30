@@ -598,7 +598,8 @@ class TestBKSeriesSetIsUntouched:
         # series. 60 since Battery Cycles, the BK series' own BMS heartbeat.
         # 65 since the unit's own pack power moved to Unit Battery Power,
         # its two direction readings and two energy counters (#710).
-        assert len(_get_sensor_defs(DEVICE_TYPE_STREAM)) == 65
+        # 66 since the BK series reports its role in a linked system (#753).
+        assert len(_get_sensor_defs(DEVICE_TYPE_STREAM)) == 66
 
     def test_bk01_still_gets_the_micro_reduced_set(self) -> None:
         defs = _get_sensor_defs(DEVICE_TYPE_STREAM)

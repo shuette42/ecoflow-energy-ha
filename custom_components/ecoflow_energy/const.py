@@ -48,6 +48,7 @@ from .ecoflow.energy_stream import (  # noqa: E402
     POWERGLOW_TARGET_TEMP_C_MIN,
     POWERPULSE_CONTROLS,
     POWERPULSE_MIN_CURRENT_A,
+    STREAM_BACKUP_RESERVE_MARGIN,
     WALLBOX_WORK_MODES,
     powerpulse_controls,
 )
@@ -59,6 +60,7 @@ from .ecoflow.parsers.ocean2_proto import (
 )
 from .ecoflow.parsers.ocean2_proto import (  # noqa: E402
     OCEAN2_CONTROL_MODES,
+    OCEAN2_POWER_SAVING_MODES,
     OCEAN2_WORK_MODES,
 )
 from .ecoflow.parsers.powerocean_http import (  # noqa: E402
@@ -2422,6 +2424,11 @@ POWEROCEAN_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 ]
 
 
+# Values that are only true for the connection that reported them. They are
+# dropped (unknown, never zeroed) when it ends, and set again by the next
+# report that carries them.
+CONNECTION_BOUND_KEYS: tuple[str, ...] = ("linked_system_role",)
+
 # --- Scheduled charge tasks ---
 #
 # A PowerOcean has a schedule only when its owner created one in the app, and
@@ -2806,6 +2813,21 @@ POWEROCEANLOCALONLY_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 ]
 
 POWEROCEAN_NUMBERS: list[EcoFlowNumberDef] = [
+    # LED brightness, cmd 96/119 (Discussion #638). Same key and name as the
+    # sensor of the same value; created only for the prefixes in
+    # POWEROCEAN_LED_WRITE_PREFIXES (see _get_number_defs in number.py).
+    EcoFlowNumberDef(
+        "ems_led_brightness",
+        "EMS LED Brightness",
+        "ems_led_brightness",
+        "%",
+        "mdi:brightness-6",
+        10,
+        100,
+        1,
+        enhanced_only=True,
+        entity_category="config",
+    ),
     # Backup-Reserve (App-slider): minimum SoC kept in reserve. Wire field 2
     # in cmd_id=112 SysBatChgDsgSet, sent as an app-replay payload (fields 1, 2,
     # 3 and 4; except R37x: fields 1, 2 and 4).
@@ -4992,6 +5014,20 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
     ),
+    # Field 990 (#753, #776). Created on the first report: a unit that never
+    # sends it gets no entity.
+    EcoFlowSensorDef(
+        "linked_system_role",
+        "Linked System Role",
+        None,
+        "enum",
+        None,
+        "mdi:sitemap",
+        "diagnostic",
+        enhanced_only=True,
+        accessory=True,
+        options=["main", "secondary", "not_leading"],
+    ),
     EcoFlowSensorDef(
         "wifi_rssi_dbm",
         "WiFi Signal",
@@ -6164,6 +6200,9 @@ STREAM_MICRO_EXCLUDED_KEYS: frozenset[str] = frozenset(
         # lifetime total on the device that can never move off zero.
         "solar_w",
         "solar_energy_kwh",
+        # Role in a linked battery system: not in any recorded frame of this
+        # unit.
+        "linked_system_role",
     }
 )
 
@@ -6279,24 +6318,63 @@ def excluded_keys_for_serial(device_sn: str) -> frozenset[str]:
 # them - including the two SoC limits an ES21 demonstrably reports.
 STREAM_AC5000_CONTROL_PREFIXES: frozenset[str] = frozenset({"ES21", "ES22"})
 
-# Serial prefixes whose Stream (BK-series) writes have been confirmed on
-# hardware. Every config write this integration sends to that family was
-# reproduced from a frame captured on a Stream AC Pro and then exercised on
-# one, so a variant that merely reports the same telemetry stays read-only
-# until one of its own frames says otherwise. Same allowlist reasoning as
-# STREAM_AC5000_CONTROL_PREFIXES above: a prefix added later gets no controls
-# until someone decides here.
+
+@dataclass(frozen=True)
+class StreamNumberControls:
+    """Which Stream (BK-series) numbers one model may expose.
+
+    `soc_limits` admits the charge and discharge limits, `led` the LED
+    brightness. `reserve_floor_offset` admits the Backup Reserve number and
+    is the distance its lowest setting keeps above the discharge limit; None
+    withholds the number. `led_enhanced_only` keeps the LED number out of
+    Standard Mode on a model whose LED write and read-back are on record from
+    Enhanced Mode alone.
+    """
+
+    soc_limits: bool
+    led: bool
+    reserve_floor_offset: int | None
+    led_enhanced_only: bool
+
+
+# Stream (BK-series) number controls, admitted per model and per control (ADR-039).
+# An allowlist: a prefix without a row gets no number, so a variant that merely
+# reports the same telemetry stays read-only until one of its own frames says
+# otherwise. Same reasoning as STREAM_AC5000_CONTROL_PREFIXES above.
 #
-# The outlet switches, SoC limits and LED brightness share this one gate rather
-# than holding a set each. All were confirmed on the same hardware, so separate
-# sets would be several names for one fact and would have to stay in step.
-#
-# The backup reserve floor derivation rides this gate too, and it is the one
-# rider that is not a write: the reserve's lowest setting follows the discharge
-# limit by three points, measured on a BK31 (#264). Adding a prefix here on
-# confirmed writes alone therefore also claims that relation for it, so check
-# the floor on that hardware before widening the set.
-STREAM_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK31"})
+# BK31 (Stream AC Pro): every write was reproduced from a frame captured on
+# one and then exercised on one. The reserve floor is the one entry that is
+# not a write: the reserve's lowest setting follows the discharge limit by
+# three points, measured on a BK31 (#264), so a new row claims that relation
+# only with a measurement on its own hardware.
+# BK11 (Stream Ultra) and BK61 (Stream Ultra X): the LED alone (#753). Both
+# units acknowledged the app's field 384 write with the value echoed and
+# reported the new level in field 994, from 0 to 20 and back, each unit on
+# its own. The BK11 recording also holds the app's write itself. All of it is
+# Enhanced Mode, hence `led_enhanced_only`. The integration's own LED write
+# has not been tried on either model. Neither has the SoC limits or the
+# reserve floor on record.
+STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
+    "BK31": StreamNumberControls(
+        soc_limits=True,
+        led=True,
+        reserve_floor_offset=STREAM_BACKUP_RESERVE_MARGIN,
+        led_enhanced_only=False,
+    ),
+    "BK11": StreamNumberControls(
+        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+    ),
+    "BK61": StreamNumberControls(
+        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+    ),
+}
+
+# Which row field admits each Stream number. A key not listed here and not
+# `led_brightness` or `backup_reserve` is not admitted on any model, so a
+# number added to STREAM_NUMBERS stays hidden until someone decides its column.
+_STREAM_SOC_LIMIT_KEYS: frozenset[str] = frozenset(
+    {"stream_charge_limit", "stream_discharge_limit"}
+)
 
 
 # Which PowerPulse variants may expose controls, with their current ceiling,
@@ -6328,18 +6406,45 @@ def supports_stream_ac5000_controls(device_sn: str) -> bool:
     return device_sn[:4].upper() in STREAM_AC5000_CONTROL_PREFIXES
 
 
-def supports_stream_controls(device_sn: str) -> bool:
-    """Return whether this Stream variant may be written to."""
+def stream_number_controls(device_sn: str) -> StreamNumberControls | None:
+    """Return the number-control row of this Stream variant, if it has one."""
     if not device_sn:
+        return None
+    return STREAM_NUMBER_CONTROLS.get(device_sn[:4].upper())
+
+
+def stream_number_allowed(
+    device_sn: str, key: str, *, enhanced_mode: bool = True
+) -> bool:
+    """Return whether this Stream variant may expose the number `key`."""
+    row = stream_number_controls(device_sn)
+    if row is None:
         return False
-    return device_sn[:4].upper() in STREAM_CONTROL_PREFIXES
+    if key in _STREAM_SOC_LIMIT_KEYS:
+        return row.soc_limits
+    if key == "led_brightness":
+        return row.led and (enhanced_mode or not row.led_enhanced_only)
+    if key == "backup_reserve":
+        return row.reserve_floor_offset is not None
+    return False
 
 
-# Stream variants that get the two AC outlet switches. Its own set, not a rider
-# on STREAM_CONTROL_PREFIXES: the BK11 (Stream Ultra) has the outlet write on
+def stream_reserve_floor_offset(device_sn: str) -> int | None:
+    """Return the Backup Reserve floor offset of this Stream variant.
+
+    None means the variant gets no Backup Reserve number. This is the one
+    question the reserve's floor and its registry retirement may ask: having
+    a row is not enough, a row may admit the LED alone.
+    """
+    row = stream_number_controls(device_sn)
+    return None if row is None else row.reserve_floor_offset
+
+
+# Stream variants that get the two AC outlet switches. Its own set, not a column
+# of STREAM_NUMBER_CONTROLS: the BK11 (Stream Ultra) has the outlet write on
 # record (app frame and device acknowledgement identical to the BK31 write,
-# read-back field 980 following within two seconds, #677) but none of the
-# SoC limits, LED brightness or Backup Reserve floor that set also claims.
+# read-back field 980 following within two seconds, #677) but neither the
+# SoC limits nor the Backup Reserve floor.
 # The BK61 (Stream Ultra X) joined on its own recordings (#753, promise on
 # #677): the app's outlet 2 write with the device acknowledgement under the
 # same sequence and field 982 following, the outlet 1 write from an iOS app
@@ -6368,10 +6473,9 @@ def supports_stream_outlet_switches(device_sn: str) -> bool:
 
 
 # Stream variants whose Feed-in control switch is offered. It is its own set,
-# not a rider on STREAM_CONTROL_PREFIXES: that set claims writes reproduced from
-# frames on a Stream AC Pro, and the BK61 (Stream Ultra X) has only the
-# Developer API's documented SET body plus two read snapshots (#509), so the
-# BK31 write gate must not open for it.
+# not a column of STREAM_NUMBER_CONTROLS: the BK61 (Stream Ultra X) has only the
+# Developer API's documented SET body plus two read snapshots (#509), not a
+# frame reproduced from the app.
 STREAM_FEED_IN_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK61"})
 
 
@@ -8554,6 +8658,44 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         enhanced_only=True,
         options=list(OCEAN2_CONTROL_MODES.values()),
+        accessory=True,
+    ),
+    # The power saving settings (254/39 field 67), read only. They are
+    # settings, not measurements, so the thresholds have no state class.
+    EcoFlowSensorDef(
+        "power_saving_mode",
+        "Power Saving Mode",
+        None,
+        "enum",
+        None,
+        "mdi:leaf",
+        "diagnostic",
+        enhanced_only=True,
+        options=list(OCEAN2_POWER_SAVING_MODES.values()),
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "power_saving_entry_w",
+        "Power Saving Entry Threshold",
+        "W",
+        "power",
+        None,
+        "mdi:transmission-tower-import",
+        "diagnostic",
+        suggested_display_precision=0,
+        enhanced_only=True,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "power_saving_exit_w",
+        "Power Saving Exit Threshold",
+        "W",
+        "power",
+        None,
+        "mdi:transmission-tower-export",
+        "diagnostic",
+        suggested_display_precision=0,
+        enhanced_only=True,
         accessory=True,
     ),
     EcoFlowSensorDef(

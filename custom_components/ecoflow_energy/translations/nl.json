@@ -641,6 +641,20 @@
           "third_party": "Derde partij"
         }
       },
+      "power_saving_mode": {
+        "name": "Energiebesparingsmodus",
+        "state": {
+          "deep": "Diep",
+          "standard": "Standaard",
+          "off": "Uit"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Instapdrempel energiebesparing"
+      },
+      "power_saving_exit_w": {
+        "name": "Uitstapdrempel energiebesparing"
+      },
       "max_charge_soc_pct": {
         "name": "Maximale laad-SoC"
       },
@@ -1543,6 +1557,14 @@
       },
       "feed_grid_power_limit_w": {
         "name": "Limiet terugleververmogen"
+      },
+      "linked_system_role": {
+        "name": "Rol in gekoppeld systeem",
+        "state": {
+          "main": "Hoofdapparaat",
+          "secondary": "Secundair apparaat",
+          "not_leading": "Niet leidend"
+        }
       },
       "grid_connection_state": {
         "name": "Netaansluitingsstatus",
@@ -3777,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Instelwaarde batterijvermogen"
+      },
+      "ems_led_brightness": {
+        "name": "LED-helderheid"
       }
     },
     "select": {

@@ -52,6 +52,7 @@ from ..ecoflow.const import (
     powerpulse2_display_value_valid,
     schedule_power_max_w,
     schedule_power_min_w,
+    supports_powerocean_led_write,
 )
 from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
@@ -1019,6 +1020,34 @@ class SetCommandsMixin(_Base):
                 return False
             self._seed_device_values(backup_reserve_pct=reserve_pct)
             return True
+
+    async def async_set_powerocean_led_brightness(self, brightness_pct: int) -> bool:
+        """Write the PowerOcean LED brightness (cmd 96/119, Discussion #638).
+
+        The device answers with a 96/8 report carrying field 152, which lands
+        on `ems_led_brightness` through the normal read path. The refusals
+        below log at debug: the number does not exist in any of these states.
+        """
+        if self._shutdown:
+            return False
+        if not self._enhanced_mode or not supports_powerocean_led_write(self.device_sn):
+            _LOGGER.debug("PowerOcean LED write not available (%s)", self.device_tag)
+            return False
+        if self._mqtt_client is None or not self._mqtt_client.is_connected():
+            _LOGGER.debug(
+                "Cannot send PowerOcean LED brightness - MQTT not connected (%s)",
+                self.device_tag,
+            )
+            return False
+
+        from ..ecoflow.energy_stream import build_powerocean_led_brightness_payload
+
+        payload = build_powerocean_led_brightness_payload(
+            brightness_pct, device_sn=self.device_sn
+        )
+        return await self.async_send_proto_set_command(
+            payload, label="powerocean_led_brightness"
+        )
 
     async def async_set_stream_led_brightness(self, brightness_pct: int) -> bool:
         """Write Stream LED brightness without racing another config write.

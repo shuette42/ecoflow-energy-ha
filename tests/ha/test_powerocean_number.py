@@ -37,8 +37,11 @@ from .conftest import (
 
 class TestGetNumberDefs:
     def test_powerocean_returns_powerocean_numbers(self):
+        """An HJ31 gets the whole list; every other serial loses only the
+        LED brightness number, whose write is on record for HJ31 alone."""
+        assert _get_number_defs(DEVICE_TYPE_POWEROCEAN, "HJ31") is POWEROCEAN_NUMBERS
         defs = _get_number_defs(DEVICE_TYPE_POWEROCEAN)
-        assert defs is POWEROCEAN_NUMBERS
+        assert defs == [d for d in POWEROCEAN_NUMBERS if d.key != "ems_led_brightness"]
 
     def test_powerocean_number_keys(self):
         """Two sliders every PowerOcean has, plus one power per scheduled

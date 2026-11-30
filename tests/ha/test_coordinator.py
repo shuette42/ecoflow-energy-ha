@@ -6997,6 +6997,13 @@ class TestAppAuthMode:
             assert mqtt_cls.call_args is not None
             assert "auth_error_handler" in mqtt_cls.call_args.kwargs
             assert mqtt_cls.call_args.kwargs["auth_error_handler"] is not None
+            # The broker disconnect reaches the coordinator directly, so a
+            # connection-bound value is dropped even when the reconnect
+            # completes between two health checks.
+            assert (
+                mqtt_cls.call_args.kwargs.get("status_handler")
+                == coordinator._on_mqtt_status
+            )
 
         await coordinator.async_shutdown()
 

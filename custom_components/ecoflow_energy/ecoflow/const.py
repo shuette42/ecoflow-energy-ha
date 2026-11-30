@@ -583,6 +583,18 @@ def powerocean_soc_surplus_field(sn: str) -> str:
     return "both"
 
 
+# PowerOcean prefixes whose LED brightness write (cmd 96/119) is on record.
+# Only an HJ31 has a recorded app write with acknowledgement and read-back
+# (Discussion #638); other prefixes stay read-only until a frame of their own
+# shows the same write.
+POWEROCEAN_LED_WRITE_PREFIXES: tuple[str, ...] = ("HJ31",)
+
+
+def supports_powerocean_led_write(sn: str) -> bool:
+    """Return True when this PowerOcean gets the LED brightness number."""
+    return bool(sn) and sn[:4].upper() in POWEROCEAN_LED_WRITE_PREFIXES
+
+
 def schedule_power_min_w(online_battery_packs: int | None) -> int:
     """Return the scheduled charge power floor, in watts.
 

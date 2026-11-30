@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from ecoflow_energy.const import (
     STREAM_SWITCHES,
-    supports_stream_controls,
+    stream_reserve_floor_offset,
     supports_stream_outlet_switches,
 )
 from ecoflow_energy.ecoflow.energy_stream import build_stream_ac_outlet_payload
@@ -71,10 +71,10 @@ class TestOutletGate:
         assert not supports_stream_outlet_switches("")
 
     @pytest.mark.parametrize("prefix", ["BK11", "BK61", "BK12"])
-    def test_outlet_gate_does_not_open_the_bk31_write_gate(self, prefix: str) -> None:
-        """Limits, LED and Backup Reserve stay on the BK31 alone."""
-        assert not supports_stream_controls(f"{prefix}TEST00000001")
-        assert supports_stream_controls("BK31TEST00000001")
+    def test_outlet_gate_does_not_open_the_reserve_gate(self, prefix: str) -> None:
+        """The Backup Reserve and its floor stay on the BK31 alone."""
+        assert stream_reserve_floor_offset(f"{prefix}TEST00000001") is None
+        assert stream_reserve_floor_offset("BK31TEST00000001") == 3
 
 
 class TestOutlet1AgainstTheRecording:
