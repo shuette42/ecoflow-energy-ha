@@ -46,3 +46,16 @@ def test_a_report_without_the_field_does_not_update_the_role() -> None:
 
     assert "ac_outlet_1_enabled" in parsed
     assert KEY not in parsed
+
+
+def test_every_unit_of_the_group_reports_the_same_group_id() -> None:
+    """Field 984 tells which units form one group: equal on all of them."""
+    ids = {
+        _parse("bk_linked_system_role_753.json", role).get("linked_group_id")
+        for role in ("main", "secondary", "not_leading")
+    }
+
+    assert len(ids) == 1
+    (group_id,) = ids
+    assert isinstance(group_id, int)
+    assert not isinstance(group_id, bool)

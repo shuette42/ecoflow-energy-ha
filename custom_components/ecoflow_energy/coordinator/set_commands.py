@@ -39,6 +39,7 @@ from ..const import (
     POWERPULSE2_SETTINGS_WINDOW_S,
     ocean2_controls,
     powerpulse_control_allowed,
+    stream_number_controls,
 )
 from ..ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
@@ -218,6 +219,15 @@ class DeviceValueNotReported(Exception):
     Raised where the value is read rather than where the user-facing error is
     built, because the read has to happen inside the write lock. Platforms
     translate it into `raise_set_not_ready`.
+    """
+
+
+class StreamMainUnitUnavailable(ValueError):
+    """A linked-system Stream write has no single main unit to go to (#753).
+
+    No main with the writer's group id in the writer's config entry, more
+    than one, or a main whose model does not take the routed frame. Nothing
+    was sent. A ValueError, so the number reports it as a rejected value.
     """
 
 
@@ -978,6 +988,11 @@ class SetCommandsMixin(_Base):
         substituted for a missing one would rewrite a setting nobody asked to
         change, which is why an unreported value refuses the write instead.
         """
+        row = stream_number_controls(self.device_sn)
+        if row is not None and row.soc_target == "main":
+            return await self._async_set_stream_soc_limits_routed(
+                charge=charge, discharge=discharge
+            )
         from ..ecoflow.energy_stream import build_stream_soc_limits_payload
 
         async with self._device_config_lock:
@@ -1007,6 +1022,92 @@ class SetCommandsMixin(_Base):
                 backup_reserve_pct=backup,
             )
             return True
+
+    async def _async_set_stream_soc_limits_routed(
+        self,
+        *,
+        charge: int | None,
+        discharge: int | None,
+    ) -> bool:
+        """Write the limits of a linked Stream group to its main unit (#753).
+
+        On a Stream Ultra or Ultra X the limits are a system value: the app
+        sends both of them, without the backup reserve, to the main unit and
+        the members follow by their own reports. The untouched limit is read
+        from the main, the source of the system value. Only the main's lock is
+        held: asyncio locks are not reentrant, and the writer may be the main.
+        """
+        from ..ecoflow.energy_stream import build_stream_system_soc_limits_payload
+
+        if not self._enhanced_mode:
+            _LOGGER.debug(
+                "Stream system SoC limits need Enhanced Mode (%s)", self.device_tag
+            )
+            return False
+        target = self._resolve_stream_main_coordinator()
+        async with target._device_config_lock:
+            data = target.data or {}
+            current_charge = as_known_int(data.get("max_charge_soc_pct"))
+            current_discharge = as_known_int(data.get("min_discharge_soc_pct"))
+            if current_charge is None or current_discharge is None:
+                raise DeviceValueNotReported("Stream system SoC limits")
+
+            requested_charge = current_charge if charge is None else charge
+            requested_discharge = current_discharge if discharge is None else discharge
+
+            payload = build_stream_system_soc_limits_payload(
+                requested_charge, requested_discharge, target.device_sn
+            )
+            if not await target.async_send_proto_set_command(
+                payload, label="stream_soc_limits_main"
+            ):
+                return False
+            target._seed_device_values(
+                max_charge_soc_pct=requested_charge,
+                min_discharge_soc_pct=requested_discharge,
+            )
+            return True
+
+    def _resolve_stream_main_coordinator(self) -> EcoFlowDeviceCoordinator:
+        """The one main unit of this unit's linked group, within this entry.
+
+        Read fresh on every call, never cached: the role and the group id
+        are dropped when a connection ends. The writer itself is a candidate.
+        A main outside this entry is never found; matching by group id keeps
+        a second group of the same account out of reach.
+        """
+        data = self.data or {}
+        group_id = data.get("linked_group_id")
+        if data.get("linked_system_role") is None or not isinstance(group_id, int):
+            raise DeviceValueNotReported("Stream linked group")
+
+        coordinators = self._entry_coordinators() or {}
+        mains = [
+            coordinator
+            for coordinator in coordinators.values()
+            if (coordinator.data or {}).get("linked_group_id") == group_id
+            and (coordinator.data or {}).get("linked_system_role") == "main"
+        ]
+        if len(mains) != 1:
+            _LOGGER.debug(
+                "Stream system SoC limits: %d main units in the group of %s",
+                len(mains),
+                self.device_tag,
+            )
+            raise StreamMainUnitUnavailable(
+                f"the linked group has {len(mains)} main units, expected one"
+            )
+        target = mains[0]
+        row = stream_number_controls(target.device_sn)
+        if row is None or row.soc_target != "main":
+            _LOGGER.debug(
+                "Stream system SoC limits: main %s does not take the routed write",
+                target.device_tag,
+            )
+            raise StreamMainUnitUnavailable(
+                "the main unit of the linked group does not take this write"
+            )
+        return target
 
     async def async_set_stream_backup_reserve(self, reserve_pct: int) -> bool:
         """Write Stream backup reserve without racing a grouped limit write."""

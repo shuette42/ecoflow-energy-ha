@@ -13,6 +13,7 @@ from ecoflow_energy.ecoflow.energy_stream import (
     build_stream_backup_reserve_payload,
     build_stream_led_brightness_payload,
     build_stream_soc_limits_payload,
+    build_stream_system_soc_limits_payload,
     build_work_mode_set_payload,
     stream_backup_reserve_floor,
 )
@@ -800,3 +801,40 @@ class TestStreamAcOutletPayload:
     def test_rejects_invalid_outlet(self):
         with pytest.raises(ValueError):
             build_stream_ac_outlet_payload(3, True, self.SN, seq=1)
+
+
+class TestStreamSystemSocLimitsPayload:
+    """The linked-system limit write of a Stream Ultra / Ultra X (#753).
+
+    The app's charge-limit page sends both limits and the time, never the
+    backup reserve. 96 and 10 are the values of the recorded Stream Ultra
+    write; the frame itself is not a fixture here.
+    """
+
+    SN = "BK11TESTSN0000000"
+
+    def test_carries_time_and_both_limits_and_no_reserve(self):
+        payload = build_stream_system_soc_limits_payload(
+            96, 10, self.SN, seq=1, timestamp=1_723_456_789
+        )
+        header = _decode_header_fields(payload)
+        pdata = header[1][0]
+
+        assert header[8] == [254]
+        assert header[9] == [17]
+        assert pdata == b"".join(
+            (
+                encode_field_varint(6, 1_723_456_789),
+                encode_field_varint(33, 96),
+                encode_field_varint(34, 10),
+            )
+        )
+
+    @pytest.mark.parametrize(("charge", "discharge"), [(101, 10), (96, -1), (9, 10)])
+    def test_rejects_limits_the_wire_format_cannot_carry(
+        self, charge: int, discharge: int
+    ) -> None:
+        with pytest.raises(ValueError):
+            build_stream_system_soc_limits_payload(
+                charge, discharge, self.SN, seq=1, timestamp=1
+            )

@@ -165,6 +165,10 @@ _STREAM_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         # The unit's role in a linked system (`distributed_device_status`),
         # mapped to its labels in _finalize_stream_state (#753).
         990: ("_linked_system_role_raw", _TYPE_INT),
+        # The id of the linked group (`system_group_id`): the same number on
+        # every unit of one group. Compared for equality only, to find the
+        # group's main unit for a routed write (#753); no entity.
+        984: ("linked_group_id", _TYPE_INT),
         992: ("sys_grid_connection_power_w", _TYPE_FLOAT),
         # Live LED brightness percentage. The set/ack value (field 384) is
         # intentionally NOT mapped to the same key: it carries the slider

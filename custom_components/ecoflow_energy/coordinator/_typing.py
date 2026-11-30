@@ -137,6 +137,10 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
 
     def set_device_value(self, key: str, value: Any) -> None: ...
 
+    def _entry_coordinators(
+        self,
+    ) -> dict[str, EcoFlowDeviceCoordinator] | None: ...
+
     def _powerocean_coordinators(self) -> list[EcoFlowDeviceCoordinator] | None: ...
 
     def _linked_unit_coordinator(

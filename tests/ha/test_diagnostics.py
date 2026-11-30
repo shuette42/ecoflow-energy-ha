@@ -1050,6 +1050,13 @@ class TestEnergyIntegratorDiagnostics:
 _STATION_ADDRESS = int.from_bytes(bytes((192, 0, 2, 10)), "little")
 
 
+def test_the_linked_group_id_of_a_stream_is_redacted() -> None:
+    """The group id is an account-bound number in the device data (#753)."""
+    out = _redact_serials({"device_data": {"linked_group_id": 123456789}})
+
+    assert out == {"device_data": {"linked_group_id": REDACTED}}
+
+
 class TestRedactStationAddress:
     """The station address in the quota text is redacted by its key (ADR-038)."""
 

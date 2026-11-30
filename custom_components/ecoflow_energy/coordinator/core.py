@@ -642,6 +642,20 @@ class EcoFlowDeviceCoordinator(
         """
         return self._last_applied_keys
 
+    def _entry_coordinators(self) -> dict[str, EcoFlowDeviceCoordinator] | None:
+        """This entry's coordinator table by serial, read fresh from `hass.data`.
+
+        None when the table is gone or no longer holds `self` (teardown, a
+        reload in flight): a caller then has no siblings to ask, which is not
+        the same as an entry without the sibling it looks for.
+        """
+        coordinators: dict[str, EcoFlowDeviceCoordinator] | None = self.hass.data.get(
+            DOMAIN, {}
+        ).get(self._entry.entry_id)
+        if coordinators is None or coordinators.get(self.device_sn) is not self:
+            return None
+        return coordinators
+
     def _powerocean_coordinators(self) -> list[EcoFlowDeviceCoordinator] | None:
         """The entry's PowerOcean coordinators, read fresh from `hass.data`.
 
@@ -654,10 +668,8 @@ class EcoFlowDeviceCoordinator(
         read as "zero PowerOceans" would have published on the wallbox's
         own topic during teardown).
         """
-        coordinators: dict[str, EcoFlowDeviceCoordinator] | None = self.hass.data.get(
-            DOMAIN, {}
-        ).get(self._entry.entry_id)
-        if coordinators is None or coordinators.get(self.device_sn) is not self:
+        coordinators = self._entry_coordinators()
+        if coordinators is None:
             return None
         return [
             coordinator
@@ -684,10 +696,8 @@ class EcoFlowDeviceCoordinator(
         PowerOcean, there is no alternate route for an entry nobody here
         carries. The caller counts the drop and does not log it.
         """
-        coordinators: dict[str, EcoFlowDeviceCoordinator] | None = self.hass.data.get(
-            DOMAIN, {}
-        ).get(self._entry.entry_id)
-        if coordinators is None or coordinators.get(self.device_sn) is not self:
+        coordinators = self._entry_coordinators()
+        if coordinators is None:
             return None
         return coordinators.get(serial)
 

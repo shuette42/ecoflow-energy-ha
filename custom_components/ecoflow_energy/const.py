@@ -2427,7 +2427,9 @@ POWEROCEAN_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # Values that are only true for the connection that reported them. They are
 # dropped (unknown, never zeroed) when it ends, and set again by the next
 # report that carries them.
-CONNECTION_BOUND_KEYS: tuple[str, ...] = ("linked_system_role",)
+# The group id goes with the role: a write routed by group (#753) must not
+# find a main whose group is a leftover of an earlier connection.
+CONNECTION_BOUND_KEYS: tuple[str, ...] = ("linked_system_role", "linked_group_id")
 
 # --- Scheduled charge tasks ---
 #
@@ -6329,12 +6331,20 @@ class StreamNumberControls:
     withholds the number. `led_enhanced_only` keeps the LED number out of
     Standard Mode on a model whose LED write and read-back are on record from
     Enhanced Mode alone.
+
+    `soc_target` names where the two limits are written: "self" sends them to
+    the unit itself with the backup reserve (the BK31 frame), "main" sends the
+    two limits alone to the main unit of the linked group, as the app does on a
+    Stream Ultra and an Ultra X (#753). On a target row "main" also means
+    the model takes that frame: the app's write reached a BK11 main and a BK61
+    main, never a BK31 one.
     """
 
     soc_limits: bool
     led: bool
     reserve_floor_offset: int | None
     led_enhanced_only: bool
+    soc_target: Literal["self", "main"] = "self"
 
 
 # Stream (BK-series) number controls, admitted per model and per control (ADR-039).
@@ -6354,6 +6364,9 @@ class StreamNumberControls:
 # Enhanced Mode, hence `led_enhanced_only`. The integration's own LED write
 # has not been tried on either model. Neither has the SoC limits or the
 # reserve floor on record.
+# Their `soc_target` already says "main": the app writes the limits of a
+# linked group to its main unit (#753). No entity reaches that write while
+# `soc_limits` stays False.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
@@ -6362,10 +6375,18 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         led_enhanced_only=False,
     ),
     "BK11": StreamNumberControls(
-        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+        soc_limits=False,
+        led=True,
+        reserve_floor_offset=None,
+        led_enhanced_only=True,
+        soc_target="main",
     ),
     "BK61": StreamNumberControls(
-        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+        soc_limits=False,
+        led=True,
+        reserve_floor_offset=None,
+        led_enhanced_only=True,
+        soc_target="main",
     ),
 }
 

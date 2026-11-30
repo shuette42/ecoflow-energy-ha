@@ -180,6 +180,11 @@ _NAME_SERIAL_TAIL = 4
 # whatever its form (ADR-038).
 _NETWORK_KEY_NAMES = frozenset({"staIpAddr"})
 
+# The id of a Stream's linked group (field 984, #753): a plain number tied to
+# the owner's account, replaced whole by the same rule.
+_ACCOUNT_ID_KEY_NAMES = frozenset({"linked_group_id"})
+_REPLACED_KEY_NAMES = _NETWORK_KEY_NAMES | _ACCOUNT_ID_KEY_NAMES
+
 # Values under such a key that say no address is set. They name no host.
 _UNSET_NETWORK_VALUES = (0, "", False, None, "0.0.0.0")
 
@@ -254,7 +259,7 @@ def _redact_serials(
     reads the same throughout a dump and nothing carries over between dumps.
 
     Captured frames are the one exception, see ``_PRE_SANITIZED_KEYS``. The
-    value under a key listed in ``_NETWORK_KEY_NAMES`` is replaced whole.
+    value under a key listed in ``_REPLACED_KEY_NAMES`` is replaced whole.
 
     ``tails`` carries the serial endings a generated device name can hold; the
     fields listed in ``_NAME_KEYS`` are masked against them as well, since a
@@ -285,7 +290,7 @@ def _redact_serials(
                 continue
             if (
                 isinstance(key, str)
-                and key.rsplit(".", 1)[-1] in _NETWORK_KEY_NAMES
+                and key.rsplit(".", 1)[-1] in _REPLACED_KEY_NAMES
                 and item not in _UNSET_NETWORK_VALUES
             ):
                 redacted[redacted_key] = REDACTED

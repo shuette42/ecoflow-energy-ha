@@ -1754,6 +1754,51 @@ def build_stream_soc_limits_payload(
     )
 
 
+def build_stream_system_soc_limits_payload(
+    max_charge_soc: int,
+    min_discharge_soc: int,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Build the linked-system charge/discharge-limit SET frame (#753).
+
+    The app's charge-limit page on a Stream Ultra or Ultra X sends both limits
+    together and never the backup reserve: field 6 is the Unix timestamp, 33
+    the upper charge limit, 34 the lower discharge limit. A recorded Stream
+    Ultra write carried exactly these three fields. It goes to the main unit
+    of a linked group, the members follow by their own reports.
+
+    The `ios` source header is ASSUMED: it is the header of the Stream AC Pro
+    capture, the recorded Stream Ultra write was not decoded for it. Same
+    range checks as `build_stream_soc_limits_payload`.
+    """
+    for name, value in (
+        ("max_charge_soc", max_charge_soc),
+        ("min_discharge_soc", min_discharge_soc),
+    ):
+        if not 0 <= value <= 100:
+            raise ValueError(f"{name} must be 0..100, got {value}")
+    if min_discharge_soc > max_charge_soc:
+        raise ValueError(
+            f"min_discharge_soc ({min_discharge_soc}) must be <= "
+            f"max_charge_soc ({max_charge_soc})"
+        )
+    if timestamp is None:
+        timestamp = int(time.time())
+    if not 0 <= timestamp <= 0xFFFFFFFF:
+        raise ValueError(f"timestamp must be a uint32, got {timestamp}")
+
+    return build_delta3_config_write_payload(
+        config_field=33,
+        value=max_charge_soc,
+        device_sn=device_sn,
+        seq=seq,
+        companions=((6, timestamp), (34, min_discharge_soc)),
+        source="ios",
+    )
+
+
 def build_stream_led_brightness_payload(
     brightness_pct: int,
     device_sn: str,
