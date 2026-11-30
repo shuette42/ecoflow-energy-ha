@@ -251,3 +251,12 @@ class TestReadOnlyEntitySet:
         assert f"| `D511` | Enhanced only | {count} |" in row
         assert f"{count} sensors, read-only, Enhanced Mode (`D511`)" in reference
         assert f"DELTA 3 Ultra (`D511`) is read-only with {count} sensors" in page
+
+
+@pytest.mark.parametrize("sn", ["D511TEST00000001", "d511test00000001"])
+def test_enhanced_only_guard_ignores_serial_case(sn: str) -> None:
+    """The classifier routes a lowercase serial, so the guard must catch it."""
+    from ecoflow_energy.const import requires_enhanced_mode
+    from ecoflow_energy.ecoflow.const import get_device_type
+
+    assert requires_enhanced_mode(get_device_type("", sn), sn) is True

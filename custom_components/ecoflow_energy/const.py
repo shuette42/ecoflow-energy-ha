@@ -90,8 +90,6 @@ DOMAIN = "ecoflow_energy"
 DATA_SKIPPED_DEVICES = "ecoflow_energy_skipped_devices"
 # Listen-only probes capturing raw data of devices that have no parser yet.
 DATA_DEVICE_PROBES = "ecoflow_energy_device_probes"
-# Per-entry start state of those probes while a failed start is retried.
-DATA_PROBE_START_STATE = "ecoflow_energy_probe_start_state"
 
 # Config entry keys
 CONF_UNIT_ID = "unit_id"
@@ -522,14 +520,6 @@ RAW_FRAME_PER_KEY_MAX = 10
 # backs off to on repeated failure, so the check costs nothing when the link is
 # healthy and does not add a second retry schedule of its own.
 PROBE_WATCHDOG_INTERVAL_S = 60
-# When the capture is on but its first start failed (sign-in or credential
-# fetch), the start is tried again on this schedule, then every
-# PROBE_START_RETRY_MAX_S until the window closes: at most 15 further sign-ins
-# in a 24 hour window. A sign-in refused this many times in a row stops the
-# retries, since the account itself is wrong and repeating it changes nothing.
-PROBE_START_RETRY_DELAYS_S = (300, 900, 1800, 3600)
-PROBE_START_RETRY_MAX_S = 7200
-PROBE_START_MAX_REFUSALS = 3
 HTTP_SUPPLEMENT_INTERVAL_S = (
     60  # Enhanced Mode: HTTP supplement poll for detail sensors
 )
@@ -629,10 +619,14 @@ ENHANCED_ONLY_SN_PREFIXES: frozenset[str] = frozenset({"D511"})
 
 
 def requires_enhanced_mode(device_type: str | None, sn: str | None) -> bool:
-    """True when a Developer Key entry must not set this device up."""
+    """True when a Developer Key entry must not set this device up.
+
+    The prefix is upper-cased as in the device classifier, so a serial the
+    classifier routes is never let through here on its case.
+    """
     return (
         device_type in ENHANCED_ONLY_DEVICE_TYPES
-        or (sn or "")[:4] in ENHANCED_ONLY_SN_PREFIXES
+        or (sn or "")[:4].upper() in ENHANCED_ONLY_SN_PREFIXES
     )
 
 

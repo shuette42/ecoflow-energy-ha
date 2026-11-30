@@ -13,7 +13,6 @@ import base64
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
@@ -48,24 +47,6 @@ class EnhancedAuthUnreachable(Exception):
     """
 
 
-@dataclass
-class SignInBudget:
-    """Refused sign-in answers allowed before no further password is sent.
-
-    Counted per answered request, not per ``enhanced_login`` call: one call
-    can post the password to every regional endpoint. Only a successful
-    sign-in resets the count; an unanswered request leaves it untouched.
-    """
-
-    limit: int
-    refusals: int = 0
-
-    @property
-    def exhausted(self) -> bool:
-        """True once no further password may be sent."""
-        return self.refusals >= self.limit
-
-
 def _describe(exc: Exception) -> str:
     """Name the exception type too: a timeout has an empty message."""
     return f"{type(exc).__name__}: {exc}".rstrip(": ")
@@ -77,14 +58,10 @@ async def enhanced_login(
     password: str,
     *,
     raise_if_unreachable: bool = False,
-    budget: SignInBudget | None = None,
-    log_failures: bool = True,
 ) -> dict[str, Any] | None:
     """Login to EcoFlow and return JWT token + userId.
 
-    Tries multiple API base URLs for resilience. With ``budget`` no password
-    is posted once the budget is exhausted. ``log_failures=False`` keeps a
-    failure at debug level, for callers the user cannot act on.
+    Tries multiple API base URLs for resilience.
 
     Returns:
         dict with ``token``, ``user_id`` and ``base_url`` (the host that
@@ -104,8 +81,6 @@ async def enhanced_login(
     last_error = ""
     answered = False
     for base_url in _AUTH_BASE_URLS:
-        if budget is not None and budget.exhausted:
-            break
         url = f"{base_url.rstrip('/')}{_AUTH_LOGIN_PATH}"
         try:
             timeout = aiohttp.ClientTimeout(total=10)
@@ -114,8 +89,6 @@ async def enhanced_login(
                 answered = True
                 if str(body.get("code")) != "0":
                     last_error = f"code={body.get('code')} msg={body.get('message')}"
-                    if budget is not None:
-                        budget.refusals += 1
                     _LOGGER.debug("Login attempt %s: %s", base_url, last_error)
                     continue
                 data = body.get("data", {})
@@ -127,8 +100,6 @@ async def enhanced_login(
                     _LOGGER.debug("Login attempt %s: %s", base_url, last_error)
                     continue
                 _LOGGER.debug("Enhanced login OK via %s", base_url)
-                if budget is not None:
-                    budget.refusals = 0
                 return {"token": token, "user_id": user_id, "base_url": base_url}
         except (aiohttp.ClientError, TimeoutError) as exc:
             last_error = _describe(exc)
@@ -137,8 +108,7 @@ async def enhanced_login(
 
     if raise_if_unreachable and not answered:
         raise EnhancedAuthUnreachable(last_error)
-    log_failure = _LOGGER.warning if log_failures else _LOGGER.debug
-    log_failure("Enhanced login failed on all endpoints: %s", last_error)
+    _LOGGER.warning("Enhanced login failed on all endpoints: %s", last_error)
     return None
 
 
@@ -148,7 +118,6 @@ async def get_enhanced_credentials(
     base_url: str = IOT_API_BASE,
     *,
     raise_if_unreachable: bool = False,
-    log_failures: bool = True,
 ) -> dict[str, Any] | None:
     """Fetch and decrypt Enhanced Mode MQTT credentials (Portal path).
 
@@ -163,13 +132,12 @@ async def get_enhanced_credentials(
     """
     url = f"{base_url.rstrip('/')}{_ENHANCED_CERT_PATH}"
     headers = {"Authorization": f"Bearer {token}"}
-    log_failure = _LOGGER.warning if log_failures else _LOGGER.debug
     try:
         timeout = aiohttp.ClientTimeout(total=10)
         async with session.get(url, headers=headers, timeout=timeout) as resp:
             body = await resp.json()
             if str(body.get("code")) != "0":
-                log_failure(
+                _LOGGER.warning(
                     "Enhanced certification failed: code=%s msg=%s",
                     body.get("code"),
                     body.get("message"),
@@ -177,19 +145,17 @@ async def get_enhanced_credentials(
                 return None
             encrypted_data = body.get("data")
             if not encrypted_data or not isinstance(encrypted_data, str):
-                log_failure("Enhanced certification: empty or invalid response")
+                _LOGGER.warning("Enhanced certification: empty or invalid response")
                 return None
-            return _decrypt_certification(token, encrypted_data, log_failures)
+            return _decrypt_certification(token, encrypted_data)
     except (aiohttp.ClientError, TimeoutError) as exc:
         if raise_if_unreachable:
             raise EnhancedAuthUnreachable(_describe(exc)) from exc
-        log_failure("Enhanced certification request failed: %s", _describe(exc))
+        _LOGGER.warning("Enhanced certification request failed: %s", _describe(exc))
         return None
 
 
-def _decrypt_certification(
-    token: str, encrypted_data: str, log_failures: bool = True
-) -> dict[str, Any] | None:
+def _decrypt_certification(token: str, encrypted_data: str) -> dict[str, Any] | None:
     """Decrypt AES-CFB encrypted certification data.
 
     Algorithm (from EcoFlow Portal JS, module 78829):
@@ -216,8 +182,7 @@ def _decrypt_certification(
 
         return json.loads(plaintext)
     except (ValueError, json.JSONDecodeError) as exc:
-        log_failure = _LOGGER.warning if log_failures else _LOGGER.debug
-        log_failure("Enhanced certification decryption failed: %s", exc)
+        _LOGGER.warning("Enhanced certification decryption failed: %s", exc)
         return None
 
 

@@ -28,7 +28,6 @@ from .const import (
     CONF_RAW_CAPTURE,
     CONF_RAW_CAPTURE_UNTIL,
     DATA_DEVICE_PROBES,
-    DATA_PROBE_START_STATE,
     DATA_SKIPPED_DEVICES,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_POWEROCEAN,
@@ -49,9 +48,7 @@ from .const import (
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .device_probe import (
-    ProbeStartState,
     UnroutedDeviceProbe,
-    async_retry_probe_start,
     async_start_probe_watchdog,
     async_start_probes,
 )
@@ -127,10 +124,6 @@ def _async_schedule_raw_capture_expiry(hass: HomeAssistant, entry: ConfigEntry) 
     """
     remaining = entry.data.get(CONF_RAW_CAPTURE_UNTIL, 0) - time.time()
     if remaining <= 0:
-        # Closed during setup (a slow probe start): switch it off now
-        # rather than leave a capture running that no timer would stop.
-        _LOGGER.info("The raw data capture window has ended - switching it off.")
-        _async_disable_raw_capture(hass, entry)
         return
 
     # `@callback` is load-bearing, not decoration. Without it Home Assistant
@@ -712,13 +705,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
     # the entry was unloaded first, the shutdown already happened and popped
     # them, and this finds nothing left to do.
     async def _async_stop_connections(_event: Event) -> None:
-        # The start retry first: one finishing after the probe list below was
-        # walked would append a live session nothing stops any more.
-        start_state = hass.data.get(DATA_PROBE_START_STATE, {}).pop(
-            entry.entry_id, None
-        )
-        if start_state is not None:
-            await start_state.async_stop()
         for coordinator in hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).values():
             await coordinator.async_shutdown()
         for probe in hass.data.get(DATA_DEVICE_PROBES, {}).get(entry.entry_id, []):
@@ -759,66 +745,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
         if device.get("probe_eligible", True)
     ]
     if capture_on and probe_devices:
-        probe_email = entry.data.get(CONF_EMAIL, "")
-        probe_password = entry.data.get(CONF_PASSWORD, "")
-        start_state = ProbeStartState()
         probes = await async_start_probes(
             hass,
             probe_devices,
-            probe_email,
-            probe_password,
-            state=start_state,
-            capture_until=entry.data.get(CONF_RAW_CAPTURE_UNTIL, 0),
+            entry.data.get(CONF_EMAIL, ""),
+            entry.data.get(CONF_PASSWORD, ""),
         )
-        if not raw_capture_window_open(entry.data):
-            # The window closed while the start ran. The expiry below then
-            # switches the capture off at once; no session outlives it.
-            for probe in probes:
-                await probe.async_stop()
-            probes = []
         hass.data.setdefault(DATA_DEVICE_PROBES, {})[entry.entry_id] = probes
 
         # The capture runs for up to 24 hours and every session in that
         # window gets dropped at some point. Its client cannot rebuild one
         # on its own - the broker refuses a client id it has already seen -
         # so without this the recording ends at the first drop and usually
-        # arrives empty. Started even with no probe yet: a retried start
-        # appends to the same list, and walking an empty list costs nothing.
-        entry.async_on_unload(async_start_probe_watchdog(hass, probes))
+        # arrives empty.
+        if probes:
+            entry.async_on_unload(async_start_probe_watchdog(hass, probes))
 
         # Probes hold live WSS connections and their own paho threads. If
         # setup fails after this point, async_unload_entry never runs, so
         # every HA retry would leave another set of connections behind.
         # Popping here means the regular unload path wins when it ran, and
         # this callback only has work to do when it did not.
-        # The start retry is stopped and drained first, so it cannot append
-        # to the list after it was walked.
         async def _stop_orphaned_probes() -> None:
-            state = hass.data.get(DATA_PROBE_START_STATE, {}).pop(entry.entry_id, None)
-            if state is not None:
-                await state.async_stop()
             for probe in hass.data.get(DATA_DEVICE_PROBES, {}).pop(entry.entry_id, []):
                 await probe.async_stop()
 
         entry.async_on_unload(_stop_orphaned_probes)
-
-        # A start that failed (sign-in refused or unanswered) is retried
-        # inside the window instead of waiting for a reload. Its stop runs
-        # in _stop_orphaned_probes, async_unload_entry and the shutdown
-        # listener, whichever comes first.
-        if not probes:
-            hass.data.setdefault(DATA_PROBE_START_STATE, {})[entry.entry_id] = (
-                start_state
-            )
-            async_retry_probe_start(
-                hass,
-                entry,
-                probes,
-                probe_devices,
-                probe_email,
-                probe_password,
-                start_state,
-            )
 
     # Bound to the window, not to the probes. The deeper frame buffers run on
     # every configured device, so an account whose devices are all supported
@@ -895,14 +847,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> 
         str, EcoFlowDeviceCoordinator | EcoFlowLocalModbusCoordinator
     ] = hass.data[DOMAIN].pop(entry.entry_id, {})
     hass.data.get(DATA_SKIPPED_DEVICES, {}).pop(entry.entry_id, None)
-    # Before the probe list goes: a start retry finishing inside one of the
-    # awaits below would otherwise append to a list nobody stops any more.
-    # With the flag up, the attempt stops its own probes instead.
-    start_state: ProbeStartState | None = hass.data.get(DATA_PROBE_START_STATE, {}).pop(
-        entry.entry_id, None
-    )
-    if start_state is not None:
-        await start_state.async_stop()
     probes: list[UnroutedDeviceProbe] = hass.data.get(DATA_DEVICE_PROBES, {}).pop(
         entry.entry_id, []
     )

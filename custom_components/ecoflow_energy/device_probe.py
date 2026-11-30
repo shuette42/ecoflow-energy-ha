@@ -29,23 +29,16 @@ full reasoning.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
-    CONF_RAW_CAPTURE_UNTIL,
-    PROBE_START_MAX_REFUSALS,
-    PROBE_START_RETRY_DELAYS_S,
-    PROBE_START_RETRY_MAX_S,
     PROBE_WATCHDOG_INTERVAL_S,
     RAW_FRAME_BUNDLE_HARD_CAP,
     RAW_FRAME_BUNDLE_MAX_BYTES,
@@ -56,7 +49,6 @@ from .const import (
 )
 from .ecoflow.broker import BrokerAddress, broker_from_credentials
 from .ecoflow.cloud_mqtt import EcoFlowMQTTClient
-from .ecoflow.enhanced_auth import SignInBudget
 from .ecoflow.frame_capture import (
     TypedFrameBuffer,
     build_frame_entry,
@@ -66,63 +58,7 @@ from .ecoflow.frame_capture import (
     is_proto_frame,
 )
 
-if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
-
 _LOGGER = logging.getLogger(__name__)
-
-# Why a probe start did not get as far as a session, as reported in
-# diagnostics. No identifiers, so the values are export-safe.
-START_SIGN_IN_REFUSED = "sign_in_refused"
-START_SIGN_IN_NO_ANSWER = "sign_in_no_answer"
-START_FETCH_FAILED = "credential_fetch_failed"
-START_NO_ACCOUNT = "no_account"
-
-
-@dataclass
-class ProbeStartState:
-    """Start history of the probes of one entry, read by diagnostics.
-
-    A capture whose first start failed would otherwise wait for a reload
-    that the owner has no reason to make. Every public field is export-safe:
-    it carries counts, reasons and times, never an identifier.
-    """
-
-    attempts: int = 0
-    last_failure: str = ""
-    last_attempt_at: float | None = None
-    next_attempt_at: float | None = None
-    gave_up: bool = False
-    stopped: bool = False
-    # Refused answers per password request, across every attempt. One sign-in
-    # posts to each regional endpoint, so counting attempts would let a
-    # refused account see twice the requests. Only a sign-in resets it.
-    sign_in: SignInBudget = field(
-        default_factory=lambda: SignInBudget(PROBE_START_MAX_REFUSALS)
-    )
-    # The retry's timer and running attempt, so a stop can drain it.
-    cancel_timer: CALLBACK_TYPE | None = field(default=None, repr=False)
-    task: asyncio.Task[None] | None = field(default=None, repr=False)
-
-    @property
-    def refusals_in_row(self) -> int:
-        """Refused sign-in answers since the last successful sign-in."""
-        return self.sign_in.refusals
-
-    async def async_stop(self) -> None:
-        """Stop the retries and wait for an attempt in flight to close.
-
-        The flag goes up first: the attempt checks it before each session it
-        would open and closes what it already opened.
-        """
-        self.stopped = True
-        self.next_attempt_at = None
-        if self.cancel_timer is not None:
-            self.cancel_timer()
-            self.cancel_timer = None
-        task, self.task = self.task, None
-        if task is not None and not task.done():
-            await task
 
 
 class UnroutedDeviceProbe:
@@ -166,7 +102,6 @@ class UnroutedDeviceProbe:
         # started, None when the list did not name it. Never refreshed: a
         # frame arriving later proves the unit came online whatever this says.
         self._cloud_online = cloud_online
-        self._cloud_online_checked_at = time.time()
         self.device_sn = device_sn
         self.product_name = product_name
         self._user_id = user_id
@@ -287,9 +222,6 @@ class UnroutedDeviceProbe:
                 "disconnects": self._disconnects,
                 "capture_age_s": round(now - self._started_at),
                 "cloud_online_at_start": self._cloud_online,
-                "cloud_online_checked_age_s": round(
-                    now - self._cloud_online_checked_at
-                ),
             }
 
         if refusals:
@@ -569,33 +501,15 @@ async def async_start_probes(
     skipped_devices: list[dict[str, str]],
     email: str,
     password: str,
-    state: ProbeStartState | None = None,
-    capture_until: float | None = None,
 ) -> list[UnroutedDeviceProbe]:
     """Start a listen-only probe for every skipped device.
 
     One app login serves all probes. If the login or the credential fetch
     fails, no probe is started and the caller carries on: this is a
-    diagnostics aid, never a setup dependency. The reason lands in
-    ``state``, and the caller retries via ``async_retry_probe_start``.
-    No session opens once ``state`` is stopped or ``capture_until`` (epoch
-    seconds) has passed; sessions already opened are closed again.
+    diagnostics aid, never a setup dependency.
     """
-    if not skipped_devices:
+    if not skipped_devices or not email or not password:
         return []
-    if state is not None:
-        state.attempts += 1
-        state.last_attempt_at = time.time()
-    if not email or not password:
-        # An entry without the account cannot sign in at all: no request,
-        # and nothing a retry could change.
-        if state is not None:
-            state.last_failure = START_NO_ACCOUNT
-        return []
-    if state is not None and state.sign_in.exhausted:
-        state.last_failure = START_SIGN_IN_REFUSED
-        return []
-    budget = state.sign_in if state is not None else None
 
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -603,34 +517,25 @@ async def async_start_probes(
 
     try:
         app_api = AppApiClient(async_get_clientsession(hass), email, password)
-        if not await app_api.login(budget=budget, log_failures=False):
+        if not await app_api.login():
             _LOGGER.debug("Probe login failed - no raw capture for skipped devices")
-            if state is not None:
-                state.last_failure = (
-                    START_SIGN_IN_NO_ANSWER
-                    if app_api.unreachable is True
-                    else START_SIGN_IN_REFUSED
-                )
             return []
-        creds = await app_api.get_mqtt_credentials(log_failures=False)
+        creds = await app_api.get_mqtt_credentials()
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Probe credential fetch failed", exc_info=True)
-        if state is not None:
-            state.last_failure = START_FETCH_FAILED
         return []
 
-    cert_account = ""
-    cert_password = ""
-    if creds:
-        cert_account = creds.get("certificateAccount") or creds.get("userName", "")
-        cert_password = creds.get("certificatePassword") or creds.get("password", "")
-    if not cert_account or not cert_password:
-        if state is not None:
-            state.last_failure = START_FETCH_FAILED
+    # A certification that decrypts to anything but an object (a JSON array,
+    # say) carries no credentials; reading it as one would abort the setup.
+    if not creds or not isinstance(creds, dict):
+        _LOGGER.debug("Probe credential fetch returned no usable credentials")
         return []
+
+    cert_account = creds.get("certificateAccount") or creds.get("userName", "")
+    cert_password = creds.get("certificatePassword") or creds.get("password", "")
     user_id = app_api.user_id or ""
-    if state is not None:
-        state.last_failure = ""
+    if not cert_account or not cert_password:
+        return []
 
     # Same response, same account: the broker it names is the one these
     # credentials are valid at, which is not the built-in default for every
@@ -643,10 +548,6 @@ async def async_start_probes(
         sn = item.get("sn")
         if not sn:
             continue
-        if _start_halted(state, capture_until):
-            for opened in probes:
-                await opened.async_stop()
-            return []
         probe = UnroutedDeviceProbe(
             hass,
             sn,
@@ -672,13 +573,6 @@ async def async_start_probes(
     return probes
 
 
-def _start_halted(state: ProbeStartState | None, capture_until: float | None) -> bool:
-    """True when no further probe session may open."""
-    if state is not None and state.stopped:
-        return True
-    return capture_until is not None and time.time() >= capture_until
-
-
 def _online_flag(value: Any) -> bool | None:
     """Decode the device list's online flag; None when absent or unrecognised.
 
@@ -698,8 +592,8 @@ async def _async_cloud_online(app_api: Any) -> dict[str, bool]:
 
     Read once per successful start with the token the sign-in just produced.
     A failed list is not something the owner acts on, so it stays at debug
-    level and simply leaves every unit without a flag. A unit whose flag is
-    absent or unrecognised is left out: unknown, never offline.
+    level and leaves every unit without a flag. A unit whose flag is absent
+    or unrecognised is left out: unknown, never offline.
     """
     try:
         devices = await app_api.get_device_list(log_failures=False)
@@ -716,101 +610,6 @@ async def _async_cloud_online(app_api: Any) -> dict[str, bool]:
         if online is not None:
             flags[str(device["sn"])] = online
     return flags
-
-
-def _retry_delay(retries_scheduled: int) -> int:
-    """Return the delay before the next retry, in seconds.
-
-    Counted from the retries this schedule has made, not from
-    ``state.attempts``, so the first retry always waits
-    ``PROBE_START_RETRY_DELAYS_S[0]`` whatever the setup attempt recorded.
-    """
-    if retries_scheduled < len(PROBE_START_RETRY_DELAYS_S):
-        return PROBE_START_RETRY_DELAYS_S[retries_scheduled]
-    return PROBE_START_RETRY_MAX_S
-
-
-def async_retry_probe_start(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    probes: list[UnroutedDeviceProbe],
-    skipped_devices: list[dict[str, str]],
-    email: str,
-    password: str,
-    state: ProbeStartState,
-) -> Callable[[], Awaitable[None]]:
-    """Retry a failed probe start for as long as the capture window is open.
-
-    Without this a start that failed at setup (sign-in refused, no answer,
-    no credentials) waits for a reload nobody has a reason to make, and the
-    capture window passes with nothing recorded. New probes are appended to
-    ``probes`` in place: that list is the one the watchdog and diagnostics
-    already read. Never touches the reauth path of the supported devices.
-
-    Returns the coroutine function that stops the retries and drains an
-    attempt in flight (``state.async_stop``).
-    """
-    retries_scheduled = 0
-    capture_until = entry.data.get(CONF_RAW_CAPTURE_UNTIL, 0)
-
-    def _schedule() -> None:
-        nonlocal retries_scheduled
-        state.next_attempt_at = None
-        if state.stopped:
-            return
-        if state.last_failure == START_NO_ACCOUNT or state.sign_in.exhausted:
-            state.gave_up = True
-            _LOGGER.debug("Probe start cannot succeed - not retrying")
-            return
-        delay = _retry_delay(retries_scheduled)
-        if time.time() + delay >= capture_until:
-            # The window closes first: neither schedule nor advertise it.
-            return
-        retries_scheduled += 1
-        state.next_attempt_at = time.time() + delay
-        state.cancel_timer = async_call_later(hass, delay, _tick)
-
-    async def _attempt() -> None:
-        if _start_halted(state, capture_until):
-            state.next_attempt_at = None
-            return
-        new = await async_start_probes(
-            hass,
-            skipped_devices,
-            email,
-            password,
-            state=state,
-            capture_until=capture_until,
-        )
-        if _start_halted(state, capture_until):
-            # Unloaded or past the window while the attempt was in flight:
-            # nothing else would stop these, so they are not published.
-            for probe in new:
-                await probe.async_stop()
-            state.next_attempt_at = None
-            return
-        if new:
-            probes.extend(new)
-            state.next_attempt_at = None
-            return
-        if not state.last_failure:
-            # Signed in fine, but no device to listen to: nothing to retry.
-            state.next_attempt_at = None
-            return
-        _schedule()
-
-    @callback
-    def _tick(_now: Any) -> None:
-        state.cancel_timer = None
-        if state.stopped:
-            return
-        # Kept on the state, so unload and shutdown can wait for it.
-        state.task = hass.async_create_task(
-            _attempt(), "ecoflow probe start retry", eager_start=True
-        )
-
-    _schedule()
-    return state.async_stop
 
 
 def async_start_probe_watchdog(

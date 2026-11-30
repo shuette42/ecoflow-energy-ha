@@ -18,7 +18,6 @@ from custom_components.ecoflow_energy.const import (
     CONF_RAW_CAPTURE,
     CONF_RAW_CAPTURE_UNTIL,
     CONF_SECRET_KEY,
-    DATA_PROBE_START_STATE,
     DATA_SKIPPED_DEVICES,
     DOMAIN,
     MODE_STANDARD,
@@ -33,7 +32,6 @@ from custom_components.ecoflow_energy.const import (
     UNKNOWN_FIELD_NUMBERS_MAX,
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
-from custom_components.ecoflow_energy.device_probe import ProbeStartState
 from custom_components.ecoflow_energy.diagnostics import (
     REDACTED,
     _device_diagnostics,
@@ -44,7 +42,6 @@ from custom_components.ecoflow_energy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.ecoflow_energy.ecoflow.const import device_log_tag
-from custom_components.ecoflow_energy.ecoflow.enhanced_auth import SignInBudget
 from custom_components.ecoflow_energy.ecoflow.frame_capture import (
     WRITE_CLASS_RESERVE,
     build_frame_entry,
@@ -2075,7 +2072,7 @@ class TestUnroutedDeviceCapture:
         rendered = json.dumps(result)
         assert result[0]["raw_capture"] == {
             "status": "not attempted",
-            "hint": "device requires Standard Mode; app-auth probe not started",
+            "hint": "PowerStream requires Standard Mode; app-auth probe not started",
         }
         assert result[0]["quota_note"] == (
             "not attempted: device requires Standard Mode"
@@ -2083,6 +2080,34 @@ class TestUnroutedDeviceCapture:
         assert "login" not in rendered.lower()
         assert "credential" not in rendered.lower()
         assert "HW51TEST00000001" not in rendered
+
+    async def test_enhanced_only_model_names_enhanced_mode(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """A DELTA 3 Ultra skipped by a Developer Key entry needs Enhanced Mode.
+
+        The hint once said Standard Mode for every unprobed device, which
+        contradicted the skip reason right above it.
+        """
+        skipped = [
+            {
+                "sn_prefix": "D511",
+                "sn": "D511TEST00000001",
+                "product_name": "DELTA 3 Ultra",
+                "reason": "Delta 3 Series requires Enhanced Mode",
+                "probe_eligible": False,
+            }
+        ]
+
+        result = await _skipped_devices_diagnostics(
+            hass, enhanced_config_entry, skipped, []
+        )
+
+        hint = result[0]["raw_capture"]["hint"]
+        assert "requires Enhanced Mode" in hint
+        assert "Standard Mode" not in hint
 
     async def test_probe_for_another_device_is_not_attached(
         self,
@@ -2172,96 +2197,9 @@ class TestUnroutedDeviceCapture:
 
         assert capture["capture_enabled"] is True
         assert "did not succeed" in capture["hint"]
-
-    async def _retrying_capture(
-        self,
-        hass: HomeAssistant,
-        enhanced_config_entry: MockConfigEntry,
-        state: Any,
-        now: float,
-    ) -> dict[str, Any]:
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            title="EcoFlow Energy",
-            data={
-                **enhanced_config_entry.data,
-                CONF_RAW_CAPTURE: True,
-                CONF_RAW_CAPTURE_UNTIL: now + 3600,
-            },
-            unique_id="capture-retry@example.com",
-        )
-        hass.data.setdefault(DATA_PROBE_START_STATE, {})[entry.entry_id] = state
-        with patch(
-            "custom_components.ecoflow_energy.const.time.time", return_value=now
-        ):
-            return (
-                await _skipped_devices_diagnostics(hass, entry, self._skipped(), [])
-            )[0]["raw_capture"]
-
-    async def test_a_retried_start_names_reason_attempt_and_minutes(
-        self,
-        hass: HomeAssistant,
-        enhanced_config_entry: MockConfigEntry,
-    ) -> None:
-        """The owner sees why, how often, and that it tries again (#791)."""
-        now = 1_800_000_000.0
-        state = ProbeStartState(
-            attempts=2, last_failure="sign_in_no_answer", next_attempt_at=now + 900
-        )
-
-        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
-
-        assert capture["start_attempts"] == 2
-        assert capture["last_start_failure"] == "sign_in_no_answer"
-        assert capture["next_start_attempt_in_s"] == 900
-        assert "did not answer (attempt 2)" in capture["hint"]
-        assert "in about 15 minutes" in capture["hint"]
-
-    async def test_a_refused_account_says_check_and_reload(
-        self,
-        hass: HomeAssistant,
-        enhanced_config_entry: MockConfigEntry,
-    ) -> None:
-        now = 1_800_000_000.0
-        state = ProbeStartState(
-            attempts=3,
-            sign_in=SignInBudget(3, refusals=3),
-            last_failure="sign_in_refused",
-            gave_up=True,
-        )
-
-        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
-
-        assert "next_start_attempt_in_s" not in capture
-        assert "refused the account 3 times" in capture["hint"]
-        assert "reload the integration entry" in capture["hint"]
-
-    async def test_an_entry_without_account_says_so(
-        self,
-        hass: HomeAssistant,
-        enhanced_config_entry: MockConfigEntry,
-    ) -> None:
-        now = 1_800_000_000.0
-        state = ProbeStartState(attempts=1, last_failure="no_account", gave_up=True)
-
-        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
-
-        assert "holds no EcoFlow account sign-in" in capture["hint"]
-        assert "refused" not in capture["hint"]
-
-    async def test_one_minute_is_singular(
-        self,
-        hass: HomeAssistant,
-        enhanced_config_entry: MockConfigEntry,
-    ) -> None:
-        now = 1_800_000_000.0
-        state = ProbeStartState(
-            attempts=1, last_failure="sign_in_no_answer", next_attempt_at=now + 60
-        )
-
-        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
-
-        assert "in about 1 minute;" in capture["hint"]
+        # Nothing retries a failed start, so the reader learns what does.
+        assert "not tried again on its own" in capture["hint"]
+        assert "reloading the integration entry starts it again" in capture["hint"]
 
     async def test_expired_window_reads_as_off_not_as_a_failure(
         self,

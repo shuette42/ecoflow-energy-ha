@@ -19,7 +19,6 @@ from .charging_history import identity, is_identity
 from .const import IOT_API_BASE, get_device_type
 from .enhanced_auth import (
     EnhancedAuthUnreachable,
-    SignInBudget,
     enhanced_login,
     get_enhanced_credentials,
 )
@@ -97,14 +96,11 @@ class AppApiClient:
         """Return the current user ID, or None if not logged in."""
         return self._user_id
 
-    async def login(
-        self, *, budget: SignInBudget | None = None, log_failures: bool = True
-    ) -> bool:
+    async def login(self) -> bool:
         """Login via email/password and store JWT token + user ID.
 
         Delegates to enhanced_auth.enhanced_login which handles
-        multi-region fallback (EU + global). ``budget`` caps the refused
-        answers across calls; ``log_failures=False`` keeps failures at debug.
+        multi-region fallback (EU + global).
 
         Returns True on success, False on failure. After a failure,
         ``unreachable`` tells a network problem from a refused login.
@@ -116,8 +112,6 @@ class AppApiClient:
                 self._email,
                 self._password,
                 raise_if_unreachable=True,
-                budget=budget,
-                log_failures=log_failures,
             )
         except EnhancedAuthUnreachable as exc:
             _LOGGER.debug("App login got no answer: %s", exc)
@@ -333,14 +327,11 @@ class AppApiClient:
                 return rows
         raise ValueError("Charging history exceeds pagination limit")
 
-    async def get_mqtt_credentials(
-        self, *, log_failures: bool = True
-    ) -> dict[str, Any] | None:
+    async def get_mqtt_credentials(self) -> dict[str, Any] | None:
         """Fetch Enhanced Mode MQTT credentials using the stored token.
 
         Delegates to enhanced_auth.get_enhanced_credentials for
         AES-CFB decryption of the Portal certification endpoint.
-        ``log_failures=False`` keeps failures at debug level.
 
         Returns the MQTT credentials dict or None on failure.
         """
@@ -355,7 +346,6 @@ class AppApiClient:
                 self._token,
                 base_url=self._base_url,
                 raise_if_unreachable=True,
-                log_failures=log_failures,
             )
         except EnhancedAuthUnreachable as exc:
             _LOGGER.debug("MQTT credential fetch got no answer: %s", exc)

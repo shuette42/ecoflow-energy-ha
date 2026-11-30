@@ -3,12 +3,10 @@
 # The probe's MQTT client is replaced by a mock on the instance; under the long
 # import name mypy sees the real type, which has no `return_value`.
 
-import asyncio
 import itertools
 import logging
 from collections.abc import Iterator
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,19 +16,13 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.ecoflow_energy.const import (
-    CONF_RAW_CAPTURE,
-    CONF_RAW_CAPTURE_UNTIL,
-    PROBE_START_RETRY_DELAYS_S,
     PROBE_WATCHDOG_INTERVAL_S,
-    RAW_CAPTURE_DURATION_S,
     RAW_FRAME_KEYS_MAX,
     RAW_FRAME_MAX_BYTES,
     RAW_FRAME_PER_KEY_MAX,
 )
 from custom_components.ecoflow_energy.device_probe import (
-    ProbeStartState,
     UnroutedDeviceProbe,
-    async_retry_probe_start,
     async_start_probe_watchdog,
     async_start_probes,
 )
@@ -952,328 +944,32 @@ class TestStartProbes:
 
 _API = "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient"
 _CLIENT = "custom_components.ecoflow_energy.device_probe.EcoFlowMQTTClient"
-_SKIPPED = [{"sn": SKIPPED_SN, "product_name": "Ocean 2"}]
-_START = 1_800_000_000.0
+_SKIPPED = [{"sn": SKIPPED_SN, "product_name": ""}]
 
 
-def _api(
-    login: bool = True, unreachable: bool = False, devices: Any = None
-) -> MagicMock:
+def _api(devices: list[dict[str, Any]] | None = None, creds: Any = None) -> MagicMock:
     api = MagicMock()
-    api.login = AsyncMock(return_value=login)
-    api.unreachable = unreachable
+    api.login = AsyncMock(return_value=True)
     api.get_mqtt_credentials = AsyncMock(
-        return_value={"certificateAccount": "acc", "certificatePassword": "pw"}
+        return_value=creds
+        if creds is not None
+        else {"certificateAccount": "acc", "certificatePassword": "pw"}
     )
     api.get_device_list = AsyncMock(return_value=devices or [])
     api.user_id = "user123"
     return api
 
 
-def _window_entry(until: float = _START + RAW_CAPTURE_DURATION_S) -> Any:
-    return SimpleNamespace(data={CONF_RAW_CAPTURE: True, CONF_RAW_CAPTURE_UNTIL: until})
-
-
-class _Scheduler:
-    """Stand-in for async_call_later that a test advances by hand."""
-
-    def __init__(self) -> None:
-        self.pending: list[tuple[float, Any]] = []
-        self.delays: list[float] = []
-
-    def __call__(self, _hass: Any, delay: float, action: Any) -> Any:
-        entry = (delay, action)
-        self.pending.append(entry)
-        self.delays.append(delay)
-
-        def _cancel() -> None:
-            if entry in self.pending:
-                self.pending.remove(entry)
-
-        return _cancel
-
-
-async def _drive(hass: HomeAssistant, sched: _Scheduler, clock: list[float]) -> None:
-    """Fire every pending tick in order, moving the wall clock with it."""
-    for _ in range(100):
-        if not sched.pending:
-            return
-        delay, action = sched.pending.pop(0)
-        clock[0] += delay
-        action(None)
-        await hass.async_block_till_done()
-    raise AssertionError("retry never stopped")
-
-
-class _ScriptedSession:
-    """A client session whose sign-in endpoint answers from a script.
-
-    ``refuse`` answers with an error code, ``timeout`` gets no answer. Every
-    POST consumes one entry and is recorded by outcome.
-    """
-
-    def __init__(self, script: list[str]) -> None:
-        self.script = list(script)
-        self.posts: list[str] = []
-
-    def post(self, _url: str, **_kwargs: Any) -> Any:
-        outcome = self.script.pop(0)
-        self.posts.append(outcome)
-        cm = MagicMock()
-        if outcome == "timeout":
-            cm.__aenter__ = AsyncMock(side_effect=TimeoutError)
-        else:
-            resp = MagicMock()
-            resp.json = AsyncMock(return_value={"code": "1001", "message": "x"})
-            cm.__aenter__ = AsyncMock(return_value=resp)
-        cm.__aexit__ = AsyncMock(return_value=False)
-        return cm
-
-
-def _no_warnings(caplog: pytest.LogCaptureFixture) -> None:
-    loud = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert loud == []
-
-
-class TestStartRetry:
-    """A failed start must not wait for a reload nobody makes (#791)."""
-
-    async def _run(
-        self,
-        hass: HomeAssistant,
-        api: MagicMock,
-        entry: Any = None,
-    ) -> tuple[ProbeStartState, _Scheduler, list[Any]]:
-        clock = [_START]
-        sched = _Scheduler()
-        state = ProbeStartState()
-        probes: list[Any] = []
-        with (
-            patch(_API, return_value=api),
-            patch(_CLIENT, MagicMock()),
-            patch.object(UnroutedDeviceProbe, "async_start", AsyncMock()),
-            patch(
-                "custom_components.ecoflow_energy.device_probe.async_call_later",
-                sched,
-            ),
-            patch(
-                "custom_components.ecoflow_energy.const.time.time",
-                side_effect=lambda: clock[0],
-            ),
-        ):
-            # The inline attempt at setup, then the retries.
-            assert await async_start_probes(hass, _SKIPPED, "a@b.c", "pw", state) == []
-            async_retry_probe_start(
-                hass, entry or _window_entry(), probes, _SKIPPED, "a@b.c", "pw", state
-            )
-            await _drive(hass, sched, clock)
-        return state, sched, probes
-
-    async def test_an_unanswered_sign_in_is_retried_within_the_window(
-        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """At most 15 further sign-ins in a 24 hour window, then it stops."""
-        api = _api(login=False, unreachable=True)
-        caplog.set_level(logging.DEBUG)
-
-        state, sched, _ = await self._run(hass, api)
-
-        assert api.login.await_count == 1 + 15
-        assert sched.delays[:5] == [*PROBE_START_RETRY_DELAYS_S, 7200]
-        assert state.last_failure == "sign_in_no_answer"
-        assert not state.gave_up
-        assert state.next_attempt_at is None
-        _no_warnings(caplog)
-
-    async def test_a_closed_window_signs_in_no_more(self, hass: HomeAssistant) -> None:
-        api = _api(login=False, unreachable=True)
-
-        await self._run(hass, api, _window_entry(until=_START + 60))
-
-        # Only the inline attempt: the first tick finds the window closed.
-        assert api.login.await_count == 1
-
-    async def _run_http(
-        self, hass: HomeAssistant, session: _ScriptedSession
-    ) -> tuple[ProbeStartState, _Scheduler]:
-        """Drive the retry through the real client against a scripted server."""
-        clock = [_START]
-        sched = _Scheduler()
-        state = ProbeStartState()
-        with (
-            patch(
-                "homeassistant.helpers.aiohttp_client.async_get_clientsession",
-                return_value=session,
-            ),
-            patch(
-                "custom_components.ecoflow_energy.device_probe.async_call_later",
-                sched,
-            ),
-            patch(
-                "custom_components.ecoflow_energy.const.time.time",
-                side_effect=lambda: clock[0],
-            ),
-        ):
-            await async_start_probes(hass, _SKIPPED, "a@b.c", "pw", state)
-            async_retry_probe_start(
-                hass, _window_entry(), [], _SKIPPED, "a@b.c", "pw", state
-            )
-            await _drive(hass, sched, clock)
-        return state, sched
-
-    async def test_a_refused_account_gets_three_password_requests_in_total(
-        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """One sign-in posts to every region; the budget counts the requests."""
-        caplog.set_level(logging.DEBUG)
-        session = _ScriptedSession(["refuse"] * 10)
-
-        state, sched = await self._run_http(hass, session)
-
-        assert len(session.posts) == 3
-        assert state.gave_up
-        assert state.refusals_in_row == 3
-        assert sched.pending == []
-        _no_warnings(caplog)
-
-    async def test_an_unanswered_request_does_not_reset_the_refusals(
-        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """Refused, then no answer at all, then refused: still three in all."""
-        caplog.set_level(logging.DEBUG)
-        session = _ScriptedSession(
-            ["refuse", "timeout", "timeout", "timeout", "refuse", "refuse", "refuse"]
-        )
-
-        state, _ = await self._run_http(hass, session)
-
-        assert session.posts.count("refuse") == 3
-        assert session.script == ["refuse"]
-        assert state.gave_up
-        _no_warnings(caplog)
-
-    async def test_a_late_success_joins_the_probe_list(
+class TestCredentialShape:
+    async def test_a_non_object_certification_starts_nothing(
         self, hass: HomeAssistant
     ) -> None:
-        api = _api(login=False, unreachable=True)
-        api.login.side_effect = [False, True]
-
-        state, sched, probes = await self._run(hass, api)
-
-        assert [p.device_sn for p in probes] == [SKIPPED_SN]
-        assert api.login.await_count == 2
-        assert state.last_failure == ""
-        assert sched.pending == []
-
-    async def test_a_retry_past_the_window_is_neither_scheduled_nor_advertised(
-        self, hass: HomeAssistant
-    ) -> None:
-        api = _api(login=False, unreachable=True)
-
-        state, sched, _ = await self._run(hass, api, _window_entry(until=_START + 600))
-
-        # +300 runs; the next one (+1200) would land after the window.
-        assert sched.delays == [PROBE_START_RETRY_DELAYS_S[0]]
-        assert api.login.await_count == 2
-        assert state.next_attempt_at is None
-
-    async def test_no_account_stops_at_once(self, hass: HomeAssistant) -> None:
-        sched = _Scheduler()
-        state = ProbeStartState()
-        with patch(
-            "custom_components.ecoflow_energy.device_probe.async_call_later", sched
-        ):
-            assert await async_start_probes(hass, _SKIPPED, "", "", state) == []
-            async_retry_probe_start(
-                hass, _window_entry(until=4e9), [], _SKIPPED, "", "", state
-            )
-
-        assert state.last_failure == "no_account"
-        assert state.gave_up
-        assert sched.pending == []
-
-    async def test_a_stop_between_sessions_closes_the_opened_one(
-        self, hass: HomeAssistant
-    ) -> None:
-        state = ProbeStartState()
-        two = [*_SKIPPED, {"sn": "SM3ATEST00000001", "product_name": ""}]
-
-        async def _start_then_stop() -> bool:
-            state.stopped = True
-            return True
-
-        start = AsyncMock(side_effect=_start_then_stop)
-        stop = AsyncMock()
+        """A decrypted JSON array has no ``get``; the setup must carry on."""
         with (
-            patch(_API, return_value=_api()),
+            patch(_API, return_value=_api(creds=[{"certificateAccount": "acc"}])),
             patch(_CLIENT, MagicMock()),
-            patch.object(UnroutedDeviceProbe, "async_start", start),
-            patch.object(UnroutedDeviceProbe, "async_stop", stop),
         ):
-            assert await async_start_probes(hass, two, "a@b.c", "pw", state) == []
-
-        start.assert_awaited_once()
-        stop.assert_awaited_once()
-
-    async def test_stop_during_an_attempt_opens_no_session(
-        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """An unload landing mid-attempt must not leave a live session."""
-        caplog.set_level(logging.DEBUG)
-        gate = asyncio.Event()
-
-        async def _slow_login(**_kwargs: Any) -> bool:
-            await gate.wait()
-            return True
-
-        api = _api()
-        api.login = AsyncMock(side_effect=_slow_login)
-        sched = _Scheduler()
-        state = ProbeStartState(attempts=1, last_failure="sign_in_no_answer")
-        probes: list[Any] = []
-        stop_mock = AsyncMock()
-        with (
-            patch(_API, return_value=api),
-            patch(_CLIENT, MagicMock()),
-            patch.object(UnroutedDeviceProbe, "async_start", AsyncMock()),
-            patch.object(UnroutedDeviceProbe, "async_stop", stop_mock),
-            patch(
-                "custom_components.ecoflow_energy.device_probe.async_call_later",
-                sched,
-            ),
-        ):
-            stop = async_retry_probe_start(
-                hass, _window_entry(until=4e9), probes, _SKIPPED, "a@b.c", "pw", state
-            )
-            _, action = sched.pending.pop(0)
-            action(None)
-            await asyncio.sleep(0)
-            stopping = asyncio.ensure_future(stop())
-            await asyncio.sleep(0)
-            assert state.stopped
-            assert not stopping.done()  # it waits for the attempt in flight
-            gate.set()
-            await stopping
-
-        assert probes == []
-        stop_mock.assert_not_awaited()  # no session was ever opened
-        assert sched.pending == []
-        _no_warnings(caplog)
-
-    async def test_stop_cancels_the_pending_tick(self, hass: HomeAssistant) -> None:
-        sched = _Scheduler()
-        state = ProbeStartState(attempts=1, last_failure="sign_in_no_answer")
-        with patch(
-            "custom_components.ecoflow_energy.device_probe.async_call_later", sched
-        ):
-            stop = async_retry_probe_start(
-                hass, _window_entry(until=4e9), [], _SKIPPED, "a@b.c", "pw", state
-            )
-            assert len(sched.pending) == 1
-            await stop()
-
-        assert sched.pending == []
-        assert state.stopped
+            assert await async_start_probes(hass, _SKIPPED, "a@b.c", "pw") == []
 
 
 class TestCloudOnline:
@@ -1335,6 +1031,7 @@ class TestCloudOnline:
 
         assert probes[0].connection["cloud_online_at_start"] is expected
         api.get_device_list.assert_awaited_once_with(log_failures=False)
+        api.login.assert_awaited_once()
 
     async def test_a_failed_device_list_still_starts_the_probe(
         self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
@@ -1350,4 +1047,4 @@ class TestCloudOnline:
             probes = await async_start_probes(hass, _SKIPPED, "a@b.c", "pw")
 
         assert probes[0].connection["cloud_online_at_start"] is None
-        _no_warnings(caplog)
+        assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []

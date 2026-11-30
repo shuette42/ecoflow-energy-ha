@@ -315,11 +315,7 @@ class TestGetMqttCredentials:
 
         assert result == expected_creds
         mock_get.assert_called_once_with(
-            session,
-            "valid_token",
-            base_url=client._base_url,
-            raise_if_unreachable=True,
-            log_failures=True,
+            session, "valid_token", base_url=client._base_url, raise_if_unreachable=True
         )
 
     @pytest.mark.asyncio
@@ -418,7 +414,6 @@ class TestRegionRouting:
             "test_jwt_token_123",
             base_url="https://api.ecoflow.com",
             raise_if_unreachable=True,
-            log_failures=True,
         )
 
     @pytest.mark.asyncio
@@ -687,17 +682,11 @@ class TestDeviceListLogLevel:
         levels = {r.levelname for r in caplog.records if "device list" in r.message}
         assert levels == {level}
 
-    @pytest.mark.asyncio
-    async def test_default_still_warns_on_an_error_code(self, caplog):
-        client, session = _make_client()
-        client._token = "valid_token"
-        session.get = MagicMock(
-            return_value=_mock_response({"code": "401", "message": "x", "data": None})
-        )
 
-        with caplog.at_level("DEBUG", logger=app_api.__name__):
-            assert await client.get_device_list() == []
+class TestDeviceListOnlineFlag:
+    def test_an_absent_flag_stays_absent(self):
+        """Absent means unknown; a default of 0 would read as offline."""
+        devices: list = []
+        app_api._add_device({"sn": "R631TEST00000001"}, devices, set())
 
-        assert [r.levelname for r in caplog.records if "device list" in r.message] == [
-            "WARNING"
-        ]
+        assert "online" not in devices[0]
