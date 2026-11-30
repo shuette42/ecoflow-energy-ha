@@ -42,6 +42,7 @@ from custom_components.ecoflow_energy.const import (
     MODE_ENHANCED,
     SMARTMETER_BINARY_SENSORS,
     SMARTMETER_SENSORS,
+    excluded_keys_for_serial,
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
 from custom_components.ecoflow_energy.diagnostics import (
@@ -67,6 +68,13 @@ CAPTURE = (
     / "fixtures"
     / "smart_meter"
     / "bk21_frames_issue331.json"
+)
+
+ES81_CT2_CAPTURE = (
+    Path(__file__).parent.parent
+    / "fixtures"
+    / "smart_meter"
+    / "es81_ct2_frames_20261116.json"
 )
 
 # The 146-byte full upload of the reporter's capture: the one frame that
@@ -172,7 +180,7 @@ class TestSmartMeterEntitySet:
 
         keys = {entity._definition.key for entity in entities}
         assert len(entities) == 18
-        assert keys == {sensor.key for sensor in SMARTMETER_SENSORS}
+        assert keys == {sensor.key for sensor in SMARTMETER_SENSORS} - {"ct2_solar_w"}
 
     async def test_the_meter_gets_its_three_binary_sensors(
         self, hass: HomeAssistant
@@ -294,7 +302,9 @@ class TestSmartMeterDefinitions:
         """The wire numbers the phases L1-L3 and the app letters them A-C.
         The keys follow the wire, the labels follow the app."""
         assert [
-            sensor.name for sensor in SMARTMETER_SENSORS if sensor.key.endswith("_w")
+            sensor.name
+            for sensor in SMARTMETER_SENSORS
+            if sensor.key.startswith("grid_") and sensor.key.endswith("_w")
         ] == ["Grid Power", "Phase A Power", "Phase B Power", "Phase C Power"]
 
     def test_every_phase_reading_has_a_device_class(self) -> None:
@@ -576,8 +586,10 @@ class TestES81SharedSmartMeter:
             if hasattr(entity, "_definition")
         }
         assert len(sensors) == 19  # 17 meter sensors and the two common diagnostics.
+        # The full report sends the second clamp as 0.0: no entity for it.
         assert set(values) == {definition.key for definition in SMARTMETER_SENSORS} - {
-            "grid_power_factor"
+            "grid_power_factor",
+            "ct2_solar_w",
         }
         assert {entity._key for entity in sensors if hasattr(entity, "_key")} == {
             "mqtt_status",
@@ -678,3 +690,48 @@ class TestES81SharedSmartMeter:
                 await entity.async_added_to_hass()
             assert entity.native_value == counters[key]
         assert restarted._energy_integrator.state_snapshot() == {}
+
+    async def test_the_solar_clamp_entity_appears_with_the_first_reading(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry, coordinator = self._coordinator(hass)
+        topic = f"/app/device/property/{coordinator.device_sn}"
+        await self._feed(hass, coordinator, "full_report", topic)
+        sensors: list[Any] = []
+        await sensor_setup(hass, entry, add_entities_collector(sensors))
+
+        def clamp() -> list[Any]:
+            return [
+                entity
+                for entity in sensors
+                if hasattr(entity, "_definition")
+                and entity._definition.key == "ct2_solar_w"
+            ]
+
+        assert coordinator.data["ct2_solar_w"] == 0.0
+        assert clamp() == []
+
+        frames = json.loads(ES81_CT2_CAPTURE.read_text())["frames"]
+        coordinator._on_mqtt_message(topic, bytes.fromhex(frames[0]["hex"]))
+        await hass.async_block_till_done()
+
+        assert len(clamp()) == 1
+        assert clamp()[0].native_value == 4258
+
+    def test_the_solar_clamp_definition(self) -> None:
+        definition = next(d for d in SMARTMETER_SENSORS if d.key == "ct2_solar_w")
+
+        assert definition.name == "Solar Clamp Power"
+        assert definition.unit == "W"
+        assert definition.device_class == "power"
+        assert definition.state_class == "measurement"
+        assert definition.accessory and definition.accessory_needs_nonzero
+        assert "ct2_solar_w" in excluded_keys_for_serial("BK21TEST00000001")
+        assert "ct2_solar_w" not in excluded_keys_for_serial("ES81TEST00000001")
+
+    async def test_a_bk21_never_gets_the_solar_clamp(self, hass: HomeAssistant) -> None:
+        entities = await _setup_entities(
+            hass, sensor_setup, BK21_DEVICE, {"ct2_solar_w": 100.0}
+        )
+
+        assert "ct2_solar_w" not in {entity._definition.key for entity in entities}

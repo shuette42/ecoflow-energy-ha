@@ -6366,6 +6366,8 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     "P351": DELTA3_PORT_PRIORITY_KEYS,
     # The Dual CT read a power factor of 0.0 in every full report recorded so far.
     "ES81": frozenset({"grid_power_factor"}),
+    # The single-clamp meter sends no second clamp reading.
+    "BK21": frozenset({"ct2_solar_w"}),
 }
 
 
@@ -8102,6 +8104,22 @@ SMARTMETER_SENSORS: list[EcoFlowSensorDef] = [
         "measurement",
         "mdi:transmission-tower",
         suggested_display_precision=0,
+    ),
+    # --- Solar clamp on the second CT (ES81) ---
+    # A unit with nothing on that clamp sends 0.0, so the entity waits for the
+    # first non-zero reading. No energy counter: a linked STREAM already counts
+    # the same clamp.
+    EcoFlowSensorDef(
+        "ct2_solar_w",
+        "Solar Clamp Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:solar-power",
+        suggested_display_precision=0,
+        translation_key="ct2_solar_w",
+        accessory=True,
+        accessory_needs_nonzero=True,
     ),
     # --- Per-phase electrical readings, sent with the full uploads ---
     EcoFlowSensorDef(

@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Smart Meter (`BK21`) and Smart Meter Dual CT (`ES81`).
 
-**Totals:** 18 sensors, 3 binary sensors (17 sensors on `ES81`)
+**Totals:** 19 sensors, 3 binary sensors (18 sensors on `BK21`, 18 sensors on `ES81`)
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Smart Meter > Entities**.
 
@@ -10,7 +10,9 @@ The meter is read-only. It reports through the account connection only, so it ne
 
 ## Smart Meter Dual CT (ES81)
 
-The Dual CT uses 17 of the 18 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. This support covers grid measurements; the second CT channel and Wi-Fi signal diagnostics are not exposed.
+The Dual CT uses 18 of the 19 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. Besides the grid measurements, **Solar Clamp Power** reports what a solar clamp on the second CT channel measures. The entity is created once that clamp reads non-zero and is kept from then on, so a unit without a solar clamp does not get it. The per-phase values of the second channel and Wi-Fi signal diagnostics are not exposed.
+
+A linked STREAM shows the same clamp in its Third-Party Solar Power. The lifetime counter stays on the STREAM (Third-Party Solar Energy), so the Energy Dashboard keeps one solar source.
 
 The import and export counter values can differ from the app. Choose one source for overlapping grid readings when a linked STREAM also exposes the meter's measurements.
 
@@ -26,6 +28,7 @@ The phases are keyed L1, L2 and L3 on the wire and lettered A, B and C in the Ec
 | Phase A Power | W | - | enabled | Active power on phase A |
 | Phase B Power | W | - | enabled | Active power on phase B |
 | Phase C Power | W | - | enabled | Active power on phase C |
+| Solar Clamp Power | W | - | *accessory* | `ES81` only. Power measured by the solar clamp, positive while the panels produce. Created once the clamp reads non-zero |
 | Phase A Voltage | V | - | enabled | Line voltage on phase A |
 | Phase B Voltage | V | - | enabled | Line voltage on phase B |
 | Phase C Voltage | V | - | enabled | Line voltage on phase C |

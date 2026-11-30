@@ -397,7 +397,7 @@ class TestDeviceTypeRouting:
         assert _SN_PREFIX_MAP[prefix] == "smart_meter"
         assert get_device_name("", serial) == f"{name} (0001)"
 
-    def test_only_the_dual_ct_smart_meter_drops_power_factor(self) -> None:
+    def test_the_two_smart_meters_differ_in_two_readings(self) -> None:
         def keys(serial: str) -> set[str]:
             return {
                 definition.key
@@ -405,9 +405,10 @@ class TestDeviceTypeRouting:
             }
 
         assert "grid_power_factor" in keys("BK21TEST00000001")
-        assert keys("ES81TEST00000001") == keys("BK21TEST00000001") - {
-            "grid_power_factor"
-        }
+        assert "ct2_solar_w" not in keys("BK21TEST00000001")
+        assert keys("ES81TEST00000001") == (
+            keys("BK21TEST00000001") - {"grid_power_factor"}
+        ) | {"ct2_solar_w"}
 
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:
         # The BK prefixes are enumerated one by one on purpose: a family

@@ -10,6 +10,7 @@ holds for any field map.
 from __future__ import annotations
 
 import json
+import math
 import struct
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,9 @@ FIXTURE = (
 )
 ES81_FIXTURE = (
     Path(__file__).parent / "fixtures" / "smart_meter" / "es81_frames_20261109.json"
+)
+ES81_CT2_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "smart_meter" / "es81_ct2_frames_20261116.json"
 )
 STREAM_FIXTURE = (
     Path(__file__).parent / "fixtures" / "stream" / "bk01_capture_masked.json"
@@ -776,6 +780,7 @@ _ES81_EXPECTED: dict[str, dict[str, Any]] = {
         "grid_l1_connected": True,
         "grid_l2_connected": True,
         "grid_l3_connected": True,
+        "ct2_solar_w": 0.0,
     },
     "power_only": {
         "grid_w": 3.2872917652130127,
@@ -807,3 +812,53 @@ class TestES81RealFrames:
         payload = bytes.fromhex(frame["hex"])
         assert len(payload) == frame["size"]
         _assert_matches(parse_smart_meter_message(payload), _ES81_EXPECTED[frame["at"]])
+
+
+def _ct2_payload(at: str) -> bytes:
+    frame = next(f for f in _frames(ES81_CT2_FIXTURE) if f["at"] == at)
+    return bytes.fromhex(frame["hex"])
+
+
+class TestES81SolarClamp:
+    """The second clamp: negative on the wire while the panels produce."""
+
+    def test_production_is_published_positive(self) -> None:
+        result = parse_smart_meter_message(_ct2_payload("13:12:45"))
+
+        assert result is not None
+        assert result["ct2_solar_w"] == pytest.approx(4257.9, abs=0.1)
+        assert "_ct2_raw_w" not in result
+
+    def test_a_report_without_the_aggregate_publishes_nothing_for_it(self) -> None:
+        """The frame carries the per-phase values, which are not summed."""
+        result = parse_smart_meter_message(_ct2_payload("15:22:11"))
+
+        assert result is not None
+        assert "grid_w" in result
+        assert "ct2_solar_w" not in result
+        assert "_ct2_raw_w" not in result
+
+    def test_an_idle_clamp_reads_a_positive_zero(self) -> None:
+        full = next(f for f in _frames(ES81_FIXTURE) if f["at"] == "full_report")
+        result = parse_smart_meter_message(bytes.fromhex(full["hex"]))
+
+        assert result is not None
+        assert result["ct2_solar_w"] == 0.0
+        assert math.copysign(1, result["ct2_solar_w"]) == 1
+
+    def test_a_draw_on_the_clamp_stays_negative(self) -> None:
+        inner = _encode_fixed32_field(998, 3.5)
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result == {"ct2_solar_w": -3.5}
+
+    @pytest.mark.parametrize("path", [FIXTURE, MIDNIGHT_FIXTURE], ids=lambda p: p.stem)
+    def test_the_bk21_reports_carry_no_clamp(self, path: Path) -> None:
+        results = [
+            parse_smart_meter_message(bytes.fromhex(f["hex"])) for f in _frames(path)
+        ]
+
+        assert any(results)
+        for result in results:
+            assert not {"ct2_solar_w", "_ct2_raw_w"} & set(result or {})

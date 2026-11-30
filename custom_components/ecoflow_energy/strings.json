@@ -1861,6 +1861,9 @@
       "grid_l3_w": {
         "name": "Phase C Power"
       },
+      "ct2_solar_w": {
+        "name": "Solar Clamp Power"
+      },
       "grid_l1_voltage_v": {
         "name": "Phase A Voltage"
       },

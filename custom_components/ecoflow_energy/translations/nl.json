@@ -1861,6 +1861,9 @@
       "grid_l3_w": {
         "name": "Vermogen fase C"
       },
+      "ct2_solar_w": {
+        "name": "Vermogen zonneklem"
+      },
       "grid_l1_voltage_v": {
         "name": "Spanning fase A"
       },

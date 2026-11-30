@@ -4,7 +4,7 @@ Derived from two captures of a live BK21 in app-auth MQTT mode (issue #331):
 a 17-minute one taken the day the meter was installed (2026-08-31), and an
 18 h 40 min one spanning local midnight (2026-09-03/04, @wildnet), plus a
 few-minutes export test he ran on the same house. The meter measures and
-reports and does nothing else: there is no battery, no PV, no outlet and no
+reports and does nothing else: there is no battery, no outlet and no
 write path worth having (its config message covers the timezone, the upload
 periods and a factory reset), so it gets its own device type and its own
 map rather than a branch inside the Stream parser.
@@ -36,6 +36,11 @@ Field notes:
 - `515` pow_get_sys_grid is the aggregate the app shows as the current
   power. `616` grid_connection_power exists in the message definition and
   was never sent, so the aggregate is read from 515 alone.
+- `998` is the aggregate of the Dual CT's second clamp (ES81, #596), negative
+  on the wire while solar panels produce; `_finalize` publishes it negated.
+  Some incremental frames omit it, and nothing is published then: `991` to
+  `993` carry the per-phase values, are not summed and stay unmapped. A unit
+  with nothing on that clamp sends an explicit 0.0. No BK21 frame carries it.
 - The per-phase power, voltage and current fields do not multiply out to
   each other: 240 V and 2.107 A against 318 W on L2. That is the meter
   reporting apparent and active power separately, not a scaling error;
@@ -116,6 +121,8 @@ _SMART_METER_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         962: ("grid_l1_w", _TYPE_FLOAT),
         963: ("grid_l2_w", _TYPE_FLOAT),
         772: ("grid_l3_w", _TYPE_FLOAT),
+        # Second clamp aggregate (ES81), sign inverted in `_finalize`.
+        998: ("_ct2_raw_w", _TYPE_FLOAT),
         # Per-phase voltage and current, full uploads only.
         956: ("grid_l1_voltage_v", _TYPE_FLOAT),
         957: ("grid_l2_voltage_v", _TYPE_FLOAT),
@@ -219,6 +226,12 @@ def _decode_mapped_fields(
 def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
     """Normalize near-zero floats and resolve the enum and boolean fields."""
     result = dict(parsed)
+
+    # Production reads positive. Negated before the near-zero pass below, so an
+    # idle clamp comes out as 0.0 and not -0.0.
+    ct2_raw = result.pop("_ct2_raw_w", None)
+    if isinstance(ct2_raw, float):
+        result["ct2_solar_w"] = -ct2_raw
 
     for key, value in list(result.items()):
         if (

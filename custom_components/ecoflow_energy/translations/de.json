@@ -1861,6 +1861,9 @@
       "grid_l3_w": {
         "name": "Phase C Leistung"
       },
+      "ct2_solar_w": {
+        "name": "Solarklemme Leistung"
+      },
       "grid_l1_voltage_v": {
         "name": "Phase A Spannung"
       },

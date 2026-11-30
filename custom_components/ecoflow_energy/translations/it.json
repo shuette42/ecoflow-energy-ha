@@ -1861,6 +1861,9 @@
       "grid_l3_w": {
         "name": "Potenza fase C"
       },
+      "ct2_solar_w": {
+        "name": "Potenza pinza solare"
+      },
       "grid_l1_voltage_v": {
         "name": "Tensione fase A"
       },

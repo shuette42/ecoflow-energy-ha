@@ -56,7 +56,7 @@
 | **STREAM AC 5000** | `ES22` | Enhanced only | 70 + 2 binary | 2 switches · 7 numbers · 1 select | 5 + 4 optional | ~2 s |
 | **STREAM 5000** | `ES21` | Enhanced only | 70 + 2 binary | 2 switches · 7 numbers · 1 select | 5 + 4 optional | ~2 s |
 | **Smart Meter** | `BK21` | Enhanced only | 18 + 3 binary | none, read-only | 2 | ~3 s |
-| **Smart Meter Dual CT** | `ES81` | Enhanced only | 17 + 3 binary | none, read-only | 2 | seconds (power), full reports observed about every 120 s |
+| **Smart Meter Dual CT** | `ES81` | Enhanced only | 18 + 3 binary | none, read-only | 2 | seconds (power), full reports observed about every 120 s |
 | **Solar Tracker** | `HZ31` `S02F` | Enhanced only | 6 | none, read-only for now | none | ~3 s |
 | **WAVE 3** | `AC71` | Enhanced only | 18 + 5 binary | 4 switches · 5 numbers · 5 selects · 1 climate | 1 | ~2 s / 120 s |
 | **PowerPulse 2** | `C376` `C374` | Enhanced only | 21 + 1 binary | 2 buttons · 1 number with no PowerOcean, plus 5 numbers · 2 selects · 5 switches with exactly one PowerOcean in the entry | 1 | on change, refreshed after 20 min |
