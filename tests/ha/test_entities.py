@@ -192,9 +192,13 @@ class TestNumberDefsRouting:
         assert _get_number_defs(DEVICE_TYPE_SMARTPLUG) is SMARTPLUG_NUMBERS
 
     def test_powerocean_numbers(self):
+        """Without a serial the LED number is withheld (#638): it exists only
+        on the one prefix a write was recorded on."""
         from custom_components.ecoflow_energy.const import POWEROCEAN_NUMBERS
 
-        assert _get_number_defs(DEVICE_TYPE_POWEROCEAN) is POWEROCEAN_NUMBERS
+        expected = [d for d in POWEROCEAN_NUMBERS if d.key != "ems_led_brightness"]
+        assert len(expected) == len(POWEROCEAN_NUMBERS) - 1
+        assert _get_number_defs(DEVICE_TYPE_POWEROCEAN) == expected
 
     def test_stream_numbers(self) -> None:
         """Without a serial every Stream number is withheld, the Backup
