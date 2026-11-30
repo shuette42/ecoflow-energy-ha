@@ -2932,6 +2932,12 @@
       },
       "device_temperature_5_c": {
         "name": "Gerätetemperatur 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "AC 1 Abschaltgrenze"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "DC Abschaltgrenze"
       }
     },
     "binary_sensor": {
@@ -3216,6 +3222,15 @@
       },
       "local_bms_connected": {
         "name": "Batterieverbindung"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 nicht wesentlich"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 nicht wesentlich"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC nicht wesentlich"
       }
     },
     "switch": {

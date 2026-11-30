@@ -2932,6 +2932,12 @@
       },
       "device_temperature_5_c": {
         "name": "Temperatura dispositivo 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "Livello di distacco AC 1"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "Livello di distacco DC"
       }
     },
     "binary_sensor": {
@@ -3216,6 +3222,15 @@
       },
       "local_bms_connected": {
         "name": "Connessione batteria"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 non essenziale"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 non essenziale"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC non essenziale"
       }
     },
     "switch": {

@@ -1,9 +1,10 @@
 """DELTA 3 Ultra (D511): routing, recorded frames and the read-only entity set.
 
-The fixture holds one unit's frames from #791: AC passed through, discharge
-under about 190 W, the minimum discharge level changed from 0 to 10 % in the
-app and a 1934 W AC input reading. The readings check each other; none has been
-compared with a value shown in the app.
+The first fixture holds one unit's frames from #791: AC passed through,
+discharge under about 190 W, the minimum discharge level changed from 0 to 10 %
+in the app and a 1934 W AC input reading. The second fixture holds frames of
+the same unit recorded next to two app screenshots: AC 2 output and the port
+priority state were compared with the app on that one unit.
 """
 
 from __future__ import annotations
@@ -22,10 +23,12 @@ from ecoflow_energy.const import (
     DELTA3_SELECTS,
     DELTA3_SENSORS,
     DELTA3_SWITCHES,
+    DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS,
     DELTA3_ULTRA_SENSOR_KEYS,
     excluded_keys_for_serial,
     filter_defs_for_serial,
     readback_binary_defs_for_serial,
+    readback_sensor_defs_for_serial,
     supports_delta3_usb_switch,
 )
 from ecoflow_energy.ecoflow.const import (
@@ -50,8 +53,38 @@ D511_SN = "D511TEST00000001"
 _ROOT = Path(__file__).resolve().parents[1]
 _FIXTURE_PATH = _ROOT / "tests" / "fixtures" / "delta3" / "d511_frames_issue791.json"
 _FRAMES: list[dict[str, Any]] = json.loads(_FIXTURE_PATH.read_text())["frames"]
+_APP_FIXTURE_PATH = (
+    _ROOT / "tests" / "fixtures" / "delta3" / "d511_frames_issue791_app.json"
+)
+_APP_FRAMES: list[dict[str, Any]] = json.loads(_APP_FIXTURE_PATH.read_text())["frames"]
+
+# Compared with the app on one unit; AC 2 cutoff stays off (the app hides it
+# while AC 2 is essential).
+_PORT_PRIORITY_READ = {
+    "port_priority_active",
+    "port_priority_ac1_limited",
+    "port_priority_ac1_cutoff_soc",
+    "port_priority_dc_limited",
+    "port_priority_dc_cutoff_soc",
+    "port_priority_ac2_limited",
+}
+_LIMITED_READBACK = {
+    "port_priority_ac1_limited",
+    "port_priority_dc_limited",
+    "port_priority_ac2_limited",
+}
+_CUTOFF_READBACK = {"port_priority_ac1_cutoff_soc", "port_priority_dc_cutoff_soc"}
+_CONTROL_KEYS = {
+    "port_priority_ac1_switch",
+    "port_priority_ac2_switch",
+    "port_priority_dc_switch",
+    "port_priority_ac1_soc",
+    "port_priority_ac2_soc",
+    "port_priority_dc_soc",
+}
 
 _ALLOWED = {
+    "ac2_out_w",
     "cms_batt_soc",
     "pow_in_sum_w",
     "pow_out_sum_w",
@@ -233,6 +266,73 @@ class TestRecordedFrames:
         assert _at("17:02:26")["dsg_remain_time_min"] == 774
         assert all("dsg_remain_time_min" not in _route(f) for f in replies)
 
+    def test_port_priority_active_clears_by_regular_report(self) -> None:
+        """The in-effect state is a state, not a setting: it must not stick to
+        a full-read answer. The 17:03:23 report, when AC came back, clears it."""
+        report = _route_at("17:03:23")
+
+        assert (
+            _FRAMES[[f["ts_iso"][11:19] for f in _FRAMES].index("17:03:23")]["topic"]
+            == "property"
+        )
+        assert report["port_priority_active"] is False
+        assert report["ac_in_w"] == 310
+
+
+def _sensor_readback() -> list[Any]:
+    """Sensors the D511 gets from the numbers it may not write."""
+    return readback_sensor_defs_for_serial(DELTA3_NUMBERS, DELTA3_SENSORS, D511_SN)
+
+
+def _app_route(clock: str) -> dict[str, Any]:
+    """Route every app-fixture frame recorded at ``clock``, merged in order."""
+    merged: dict[str, Any] = {}
+    frames = [f for f in _APP_FRAMES if f["ts_iso"][11:19] == clock]
+    assert frames, clock
+    for frame in frames:
+        merged.update(_route(frame))
+    return merged
+
+
+class TestComparedWithTheApp:
+    """Frames recorded next to two app screenshots of the same unit."""
+
+    def test_port_priority_matches_the_app_screen(self) -> None:
+        reply = _app_route("21:30:45")
+
+        assert {k: reply[k] for k in sorted(_PORT_PRIORITY_READ)} == {
+            "port_priority_active": True,
+            "port_priority_ac1_cutoff_soc": 15,
+            "port_priority_ac1_limited": True,
+            "port_priority_ac2_limited": False,
+            "port_priority_dc_cutoff_soc": 15,
+            "port_priority_dc_limited": True,
+        }
+
+    def test_ac2_output_matches_the_app(self) -> None:
+        """App: AC 2 at 149 W during an 11 s load swing, AC 1 shown as '-'."""
+        report = _app_route("21:33:57")
+
+        assert abs(report["ac2_out_w"] - 149) <= 30
+        assert report["ac1_out_w"] == 0
+
+    def test_ac_input_matches_the_app(self) -> None:
+        assert abs(_app_route("21:43:01")["ac_in_w"] - 1870) <= 30
+
+    def test_which_frame_kind_fills_each_new_key(self) -> None:
+        """Settings fill from the full-read answer; the state and AC 2 power
+        also from the regular reports (G1, first fixture at 17:03:23)."""
+        kinds: dict[str, set[str]] = {}
+        for frame in [*_FRAMES, *_APP_FRAMES]:
+            for key in _route(frame):
+                if key in _PORT_PRIORITY_READ | {"ac2_out_w"}:
+                    kinds.setdefault(key, set()).add(frame["topic"])
+
+        assert kinds["port_priority_active"] == {"get_reply", "property"}
+        assert "property" in kinds["ac2_out_w"]
+        for key in _PORT_PRIORITY_READ - {"port_priority_active"}:
+            assert kinds[key] == {"get_reply"}, key
+
 
 class TestNoLinkedGroupId:
     def test_scan_finds_the_field_at_the_end_of_every_payload(self) -> None:
@@ -248,37 +348,76 @@ class TestNoLinkedGroupId:
 
 
 class TestReadOnlyEntitySet:
-    def test_exactly_the_30_sensors(self) -> None:
+    def test_exactly_the_31_sensors(self) -> None:
         keys = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)]
 
-        assert len(keys) == 30
+        assert len(keys) == 31
         assert set(keys) == _ALLOWED
         assert DELTA3_ULTRA_SENSOR_KEYS == _ALLOWED
+        assert DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS == _PORT_PRIORITY_READ
+
+    def test_created_sensors(self) -> None:
+        """31 readings plus the two cutoffs read back from their numbers."""
+        created = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)] + [
+            d.key for d in _sensor_readback()
+        ]
+
+        assert len(created) == len(set(created)) == 33
+        assert set(created) == _ALLOWED | _CUTOFF_READBACK
+
+    def test_cutoff_readbacks_are_read_only_settings(self) -> None:
+        by_key = {d.key: d for d in _sensor_readback()}
+
+        assert set(by_key) == _CUTOFF_READBACK
+        for definition in by_key.values():
+            assert definition.unit == "%"
+            assert definition.state_class is None
+            assert definition.enhanced_only is True
 
     @pytest.mark.parametrize(
         "definitions",
-        [DELTA3_SWITCHES, DELTA3_NUMBERS, DELTA3_SELECTS, DELTA3_BINARY_SENSORS],
-        ids=["switch", "number", "select", "binary_sensor"],
+        [DELTA3_SWITCHES, DELTA3_NUMBERS, DELTA3_SELECTS],
+        ids=["switch", "number", "select"],
     )
-    def test_no_control_and_no_binary_sensor(self, definitions: list[Any]) -> None:
+    def test_no_control(self, definitions: list[Any]) -> None:
         assert definitions
         assert filter_defs_for_serial(definitions, D511_SN) == []
 
-    def test_no_read_back_binary_sensor(self) -> None:
-        assert readback_binary_defs_for_serial(DELTA3_SWITCHES, D511_SN) == []
+    def test_only_the_active_binary_sensor(self) -> None:
+        keys = [d.key for d in filter_defs_for_serial(DELTA3_BINARY_SENSORS, D511_SN)]
+
+        assert keys == ["port_priority_active"]
+
+    def test_read_back_binary_sensors_are_the_three_limited(self) -> None:
+        keys = [
+            d.key for d in readback_binary_defs_for_serial(DELTA3_SWITCHES, D511_SN)
+        ]
+
+        assert len(keys) == 3
+        assert set(keys) == _LIMITED_READBACK
 
     def test_no_usb_switch(self) -> None:
         assert supports_delta3_usb_switch(D511_SN) is False
 
-    def test_port_priority_state_keys_are_excluded(self) -> None:
-        assert excluded_keys_for_serial(D511_SN) >= DELTA3_PORT_PRIORITY_KEYS
+    def test_port_priority_controls_stay_excluded(self) -> None:
+        excluded = excluded_keys_for_serial(D511_SN)
+
+        assert excluded >= _CONTROL_KEYS | {"port_priority_ac2_cutoff_soc"}
+        assert not excluded & _PORT_PRIORITY_READ
+        assert DELTA3_PORT_PRIORITY_KEYS >= _CONTROL_KEYS | _PORT_PRIORITY_READ
 
     def test_existing_owners_keep_their_entry(self) -> None:
         assert _SN_PREFIX_EXCLUDED_KEYS["P351"] == DELTA3_PORT_PRIORITY_KEYS
         assert excluded_keys_for_serial("D3M1TEST00000001") == frozenset()
 
     def test_documented_count_matches(self) -> None:
-        count = len(filter_defs_for_serial(DELTA3_SENSORS, D511_SN))
+        count = len(filter_defs_for_serial(DELTA3_SENSORS, D511_SN)) + len(
+            _sensor_readback()
+        )
+        binaries = len(filter_defs_for_serial(DELTA3_BINARY_SENSORS, D511_SN)) + len(
+            readback_binary_defs_for_serial(DELTA3_SWITCHES, D511_SN)
+        )
+        assert (count, binaries) == (33, 4)
         readme = (_ROOT / "README.md").read_text(encoding="utf-8")
         row = next(
             line
@@ -290,9 +429,53 @@ class TestReadOnlyEntitySet:
             encoding="utf-8"
         )
 
-        assert f"| `D511` | Enhanced only | {count} |" in row
-        assert f"{count} sensors, read-only, Enhanced Mode (`D511`)" in reference
-        assert f"DELTA 3 Ultra (`D511`) is read-only with {count} sensors" in page
+        assert f"| `D511` | Enhanced only | {count} + {binaries} binary |" in row
+        assert (
+            f"{count} sensors and {binaries} binary sensors, read-only, "
+            "Enhanced Mode (`D511`)"
+        ) in reference
+        assert (
+            f"DELTA 3 Ultra (`D511`) is read-only with {count} sensors, "
+            f"{binaries} binary sensors and no controls"
+        ) in page
+
+
+class TestSensorReadbackHelper:
+    def test_no_twin_of_an_allowed_sensor(self) -> None:
+        """`max_charge_soc_pct` is a number state key and a D511 sensor."""
+        excluded = excluded_keys_for_serial(D511_SN)
+        twin_source = [
+            n
+            for n in DELTA3_NUMBERS
+            if n.key in excluded and n.state_key == "max_charge_soc_pct"
+        ]
+
+        # Positive control: an excluded number does read the sensor's key.
+        assert twin_source
+        assert "max_charge_soc_pct" not in {d.key for d in _sensor_readback()}
+
+    def test_excluded_state_key_gives_no_sensor(self) -> None:
+        assert "port_priority_ac2_cutoff_soc" in excluded_keys_for_serial(D511_SN)
+        assert "port_priority_ac2_cutoff_soc" not in {d.key for d in _sensor_readback()}
+
+
+_LANGUAGES = ("en", "de", "fr", "it", "nl", "pl")
+
+
+@pytest.mark.parametrize("language", [*_LANGUAGES, "strings"])
+def test_new_entities_are_translated(language: str) -> None:
+    base = _ROOT / "custom_components" / "ecoflow_energy"
+    path = (
+        base / "strings.json"
+        if language == "strings"
+        else base / "translations" / f"{language}.json"
+    )
+    entity = json.loads(path.read_text(encoding="utf-8"))["entity"]
+
+    for key in _LIMITED_READBACK | {"port_priority_active"}:
+        assert entity["binary_sensor"][key]["name"], key
+    for key in _CUTOFF_READBACK | {"ac2_out_w"}:
+        assert entity["sensor"][key]["name"], key
 
 
 @pytest.mark.parametrize("sn", ["D511TEST00000001", "d511test00000001"])

@@ -10,7 +10,8 @@ All notable changes to this project will be documented in this file.
 - Stream, Standard Mode: Battery Cycles, read from the unit's own report for its first battery pack. (Ref #702)
 - PowerOcean Plus, Enhanced Mode: eight read-only sensors for a coupled PowerHeat heat pump (outdoor, flow, return, zone A, zone B and hot water temperatures, hot water target temperature, and power). They turn unknown when the heat pump stops reporting for two minutes. Confirmed on one unit. Thanks to @GeriundBobby for the recordings. (Ref #707)
 - Smart Meter Dual CT (`ES81`): new Solar Clamp Power sensor for a solar clamp on the second CT channel, positive while the panels produce, created once the clamp reads non-zero. After a restart or reconnect it shows unknown until the meter reports the clamp again. (Ref #596)
-- DELTA 3 Ultra (`D511`) is recognised, read-only and in Enhanced Mode only, with 30 sensors. The readings check each other but have not yet been compared with the values in the EcoFlow app. Thanks to @JekZevs for the recording. (Ref #791)
+- DELTA 3 Ultra (`D511`) is recognised, read-only and in Enhanced Mode only, with 33 sensors and 4 binary sensors. Thanks to @JekZevs for the recordings. (Ref #791)
+- DELTA 3 Ultra (`D511`): the power on the second AC outlet and the port priority state show, read-only: whether port priority is in effect, which outlets are set as non-essential (AC 1, AC 2, DC) and the cutoff level of AC 1 and DC. Compared with the EcoFlow app on one unit, where they matched. The other readings are not compared with the app. The first AC outlet, USB, 12 V, solar, the charge state and time and the AC 2 cutoff level stay off until a recording matches them to the app. Port priority cannot be changed from Home Assistant on this model. (Ref #791)
 
 ### Fixed
 

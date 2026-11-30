@@ -6781,6 +6781,37 @@ def readback_binary_defs_for_serial(
     ]
 
 
+def readback_sensor_defs_for_serial(
+    numbers: list[EcoFlowNumberDef],
+    sensors: list[EcoFlowSensorDef],
+    device_sn: str,
+) -> list[EcoFlowSensorDef]:
+    """Return a read-only sensor for each number a variant may not write.
+
+    The number counterpart of ``readback_binary_defs_for_serial``: where the
+    number is excluded and its state key is still allowed, the setting shows
+    as a sensor. A state key that is already a sensor of its own (a limit
+    number reads ``max_charge_soc_pct``) gets no second one, which would
+    duplicate the unique_id. No state class: a setting, not a measurement.
+    """
+    excluded = excluded_keys_for_serial(device_sn)
+    sensor_keys = {sensor.key for sensor in sensors}
+    return [
+        EcoFlowSensorDef(
+            number.state_key,
+            number.name,
+            number.unit,
+            icon=number.icon,
+            enhanced_only=number.enhanced_only,
+            accessory=number.accessory,
+        )
+        for number in numbers
+        if number.key in excluded
+        and number.state_key not in excluded
+        and number.state_key not in sensor_keys
+    ]
+
+
 # =====================================================================
 # Delta 3 Max Plus sensor definitions
 # =====================================================================
@@ -7708,8 +7739,13 @@ _SN_PREFIX_EXCLUDED_KEYS["R631"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 
 # DELTA 3 Ultra (`D511`) reads and never writes (#791). One unit recorded in
-# Enhanced Mode; the readings check each other and none has been compared with
-# a value in the app yet. What backs each group:
+# Enhanced Mode; the readings check each other. AC 2 power and the port
+# priority state were compared with the app on that one unit (two screenshots,
+# 2026-11-30): AC 2 is item [2] of the AC output list, 149 W in the app against
+# 157-172 W across an 11 s load swing, AC 1 0 in every frame and "-" in the
+# app; the port priority banner, AC 1 and DC 15 % badges and AC 2 without a
+# badge all matched. The other readings have not been compared. What backs
+# each group:
 # - SoC: 90 %, matching 53945 of 59960 mAh.
 # - Power: input equals output while AC passes through, one frame at 1934 W AC
 #   input. The two energy sensors integrate `ac_in_w` and `pow_out_sum_w`.
@@ -7723,20 +7759,26 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 #   design capacity, lifetime energy repeated by a second report.
 # The limits arrive only in the bundled answers to a full read
 # (`parse_delta3_get_reply`), never in the regular reports.
+# - Port priority: the five settings fill from the full-read answers; the
+#   in-effect state also from the regular reports, which cleared it when AC
+#   came back (17:03:23 frame of the first recording), so it does not stick.
+#   The settings show read-only (readback_*_defs_for_serial): the six controls
+#   stay excluded.
 # Withheld until a frame shows them:
-# - AC output per socket: all of it arrives in one field and which socket that
-#   is stays unknown.
+# - AC 1 output: only zero.
+# - AC 2 cutoff level: the app hides it while AC 2 is essential.
+# - USB power: 3 W in the app, no kept frame at that moment.
 # - Solar: recorded after dark, only zero.
-# - 12 V, Anderson and USB power: only zero, the port count is not shown.
+# - 12 V and Anderson power: only zero, the port count is not shown.
 # - Charge state and charge time: charging never showed in either of them.
 # - AC charging power limit: reads 200 W while the AC input reads 1934 W.
-# - Every control, port priority included: nothing recorded a write. The app
-#   offers port priority on serials starting D51, so leaving it out is a choice
-#   of this read-only set.
+# - Discharge time remaining (see above).
+# - Every control: nothing recorded a write.
 # A withheld key joins the set only with a frame that carries a changing,
 # non-zero value matched to a reading in the app.
 DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = frozenset(
     {
+        "ac2_out_w",
         "cms_batt_soc",
         "pow_in_sum_w",
         "pow_out_sum_w",
@@ -7769,7 +7811,19 @@ DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = frozenset(
         "bms_error_code",
     }
 )
-_SN_PREFIX_EXCLUDED_KEYS["D511"] = _delta3_names_outside(DELTA3_ULTRA_SENSOR_KEYS)
+DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS: frozenset[str] = frozenset(
+    {
+        "port_priority_active",
+        "port_priority_ac1_limited",
+        "port_priority_ac1_cutoff_soc",
+        "port_priority_dc_limited",
+        "port_priority_dc_cutoff_soc",
+        "port_priority_ac2_limited",
+    }
+)
+_SN_PREFIX_EXCLUDED_KEYS["D511"] = _delta3_names_outside(
+    DELTA3_ULTRA_SENSOR_KEYS | DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS
+)
 
 # RIVER 2 Max (`R611`) reads and never writes (#585). One unit recorded in
 # Enhanced Mode, 08:25-08:55 local time on 2026-10-18, with the owner's

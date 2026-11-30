@@ -2932,6 +2932,12 @@
       },
       "device_temperature_5_c": {
         "name": "Temperatura urządzenia 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "Poziom odcięcia AC 1"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "Poziom odcięcia DC"
       }
     },
     "binary_sensor": {
@@ -3216,6 +3222,15 @@
       },
       "local_bms_connected": {
         "name": "Połączenie z baterią"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 niekrytyczne"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 niekrytyczne"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC niekrytyczne"
       }
     },
     "switch": {

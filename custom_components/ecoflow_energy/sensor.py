@@ -28,6 +28,7 @@ from .const import (
     CONF_AUTH_METHOD,
     CONF_VEHICLE_ENERGY,
     DELTA2MAX_SENSORS,
+    DELTA3_NUMBERS,
     DELTA3_SENSORS,
     DELTAPROULTRA_SENSORS,
     DEVICE_TYPE_DELTA,
@@ -64,6 +65,7 @@ from .const import (
     WAVE3_SENSORS,
     EcoFlowSensorDef,
     filter_defs_for_serial,
+    readback_sensor_defs_for_serial,
 )
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
@@ -117,6 +119,10 @@ async def async_setup_entry(
             else _get_sensor_defs(coordinator.device_type),
             coordinator.device_sn,
         )
+        if not is_local and coordinator.device_type == DEVICE_TYPE_DELTA3:
+            sensor_defs += readback_sensor_defs_for_serial(
+                DELTA3_NUMBERS, DELTA3_SENSORS, coordinator.device_sn
+            )
         pending: list[EcoFlowSensorDef] = []
         for sensor_def in sensor_defs:
             if sensor_def.enhanced_only and not coordinator.enhanced_mode:

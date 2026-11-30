@@ -2932,6 +2932,12 @@
       },
       "device_temperature_5_c": {
         "name": "Device Temperature 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "AC 1 cutoff level"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "DC cutoff level"
       }
     },
     "binary_sensor": {
@@ -3216,6 +3222,15 @@
       },
       "local_bms_connected": {
         "name": "Battery Connection"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 non-essential"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 non-essential"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC non-essential"
       }
     },
     "switch": {
