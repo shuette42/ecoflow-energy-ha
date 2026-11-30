@@ -6593,6 +6593,19 @@ def supports_stream_feed_in_control(device_sn: str) -> bool:
     return device_sn[:4].upper() in STREAM_FEED_IN_CONTROL_PREFIXES
 
 
+# PowerOcean Plus variants whose PowerHeat heat pump reports (211/1, 96/41)
+# are decoded (#707). The frames were matched to the app on a PowerOcean Plus
+# only; another PowerOcean model may reuse the command IDs with another layout.
+POWERHEAT_PREFIXES: frozenset[str] = frozenset({"R371", "R372", "R373", "R374"})
+
+
+def supports_powerheat(device_sn: str) -> bool:
+    """Return whether this PowerOcean's heat pump reports are decoded."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in POWERHEAT_PREFIXES
+
+
 # Delta 3 variants whose USB output switch is offered. An allowlist, so a new
 # prefix does not get the switch by default: the write (ConfigWrite field 19)
 # and its read-back (field 13) are recorded on a P231 only (#685). A P351

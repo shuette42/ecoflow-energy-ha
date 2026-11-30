@@ -42,9 +42,14 @@ def _frame(name: str) -> bytes:
     return bytes.fromhex(next(f for f in frames if f["name"] == name)["hex"])
 
 
-def _ocean(hass: HomeAssistant) -> EcoFlowDeviceCoordinator:
-    entry = _entry(hass, [POWEROCEAN_DEVICE])
-    ocean = EcoFlowDeviceCoordinator(hass, entry, POWEROCEAN_DEVICE)
+PLUS_DEVICE: dict[str, Any] = {**POWEROCEAN_DEVICE, "sn": "R372TEST00000001"}
+
+
+def _ocean(
+    hass: HomeAssistant, device: dict[str, Any] = PLUS_DEVICE
+) -> EcoFlowDeviceCoordinator:
+    entry = _entry(hass, [device])
+    ocean = EcoFlowDeviceCoordinator(hass, entry, device)
     ocean._mqtt_client = _connected_mqtt()
     return ocean
 
@@ -131,3 +136,106 @@ async def test_two_minutes_without_a_report_turn_every_reading_unknown(
     _feed(ocean, "power_1010w", 1000.0 + HEATPUMP_STALE_THRESHOLD_S + 4)
     assert round(ocean._device_data["heatpump_flow_temp_c"], 1) == 37.3
     assert ocean._device_data[HEATPUMP_POWER_KEY] == 1010.0
+
+
+async def test_a_report_after_the_silence_does_not_keep_the_old_power(
+    hass: HomeAssistant,
+) -> None:
+    """Review A: the first frame after the silence is the report itself."""
+    ocean = _ocean(hass)
+    _feed(ocean, "report_app_matched", 1000.0)
+    _feed(ocean, "power_1010w", 1001.0)
+
+    _feed(ocean, "report_app_matched", 1000.0 + HEATPUMP_STALE_THRESHOLD_S + 1)
+
+    assert ocean._device_data[HEATPUMP_POWER_KEY] is None
+    assert round(ocean._device_data["heatpump_flow_temp_c"], 1) == 37.3
+
+
+async def test_the_periodic_check_expires_a_silent_heat_pump(
+    hass: HomeAssistant,
+) -> None:
+    """Review A: no frame at all after the report, the timer clears it."""
+    ocean = _ocean(hass)
+    _feed(ocean, "report_app_matched", 1000.0)
+    _feed(ocean, "power_1010w", 1001.0)
+    ocean.data = dict(ocean._device_data)
+
+    assert not ocean._expire_heatpump_on_timer(1000.0 + HEATPUMP_STALE_THRESHOLD_S)
+    assert ocean._device_data[HEATPUMP_POWER_KEY] == 1010.0
+
+    assert ocean._expire_heatpump_on_timer(1000.0 + HEATPUMP_STALE_THRESHOLD_S + 1)
+    data = _heatpump_data(ocean)
+    assert set(data) == set(HEATPUMP_KEYS)
+    assert all(value is None for value in data.values())
+    assert all(ocean.data[key] is None for key in HEATPUMP_KEYS)
+
+
+async def test_a_zone_gone_from_a_later_report_reads_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """Review B: zone B reported, then a full report without it."""
+    ocean = _ocean(hass)
+    _feed(ocean, "report_app_matched", 1000.0)
+    assert ocean._device_data["heatpump_zone_b_temp_c"] is not None
+
+    parsed = ocean._parse_powerocean_proto_frame(_frame("report_app_matched"))
+    assert parsed
+    parsed["heatpump_zone_b_temp_c"] = None  # the remap's output without sector_b
+    with patch(CLOCK, return_value=1001.0):
+        ocean._apply_data(dict(parsed))
+
+    assert ocean._device_data["heatpump_zone_b_temp_c"] is None
+
+
+async def test_a_none_on_the_first_report_creates_no_key(hass: HomeAssistant) -> None:
+    """Review C: a zone that never held a value gets no key, so no entity."""
+    ocean = _ocean(hass)
+    parsed = ocean._parse_powerocean_proto_frame(_frame("report_app_matched"))
+    assert parsed
+    parsed["heatpump_zone_b_temp_c"] = None
+
+    with patch(CLOCK, return_value=1000.0):
+        ocean._apply_data(dict(parsed))
+
+    assert "heatpump_zone_b_temp_c" not in ocean._device_data
+    assert ocean._device_data["heatpump_zone_a_temp_c"] is not None
+
+
+async def test_a_powerocean_other_than_the_plus_decodes_no_heat_pump(
+    hass: HomeAssistant,
+) -> None:
+    """Review D: the R372 layout is not read on an HJ31."""
+    ocean = _ocean(hass, POWEROCEAN_DEVICE)
+
+    for name in ("get_all_bundle", "report_app_matched", "power_1010w"):
+        parsed = ocean._parse_powerocean_proto_frame(_frame(name)) or {}
+        assert not parsed.keys() & (HEATPUMP_KEYS | {"heatpump_report_seen"})
+
+
+async def test_an_empty_report_does_not_restart_the_clock(
+    hass: HomeAssistant,
+) -> None:
+    """Review L: a 211/1 with no reading in it admits no power."""
+    ocean = _ocean(hass)
+    with patch(
+        "custom_components.ecoflow_energy.coordinator.mqtt_ingest.remap_heatpump_keys",
+        return_value={},
+    ):
+        parsed = ocean._parse_powerocean_proto_frame(_frame("report_app_matched"))
+    assert "heatpump_report_seen" not in (parsed or {})
+
+
+async def test_heat_pump_reports_do_not_feed_the_battery_average(
+    hass: HomeAssistant,
+) -> None:
+    """Review G: only a frame carrying battery power adds a sample."""
+    ocean = _ocean(hass)
+    with patch(CLOCK, return_value=999.0):
+        ocean._apply_data({"batt_w": 500.0})
+    samples = len(ocean._batt_w_samples)
+
+    for i in range(12):
+        _feed(ocean, "report_app_matched", 1000.0 + i)
+
+    assert len(ocean._batt_w_samples) == samples

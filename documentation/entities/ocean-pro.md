@@ -22,7 +22,7 @@ Mapped from two diagnostics downloads of one owner's installation on #427. That 
 
 **Grid Power** is confirmed only on an installation that has an OCEAN Smart Electrical Panel 40. The unit's own grid meter readings carried only a placeholder value in both recordings, so Grid Power is taken from the system report instead. On a unit installed without the panel, Grid Power has not been seen yet.
 
-**Home Power** closes the balance with Grid Power only on the installation with the panel. The unit's own load readings also carried only the placeholder value, so on a unit installed without the panel, Home Power and Home Energy have not been seen yet either. If the unit does not send Home Power there, Home Energy does not appear.
+**Home Power** closes the balance with Grid Power only on the installation with the panel. The unit's own load readings also carried only the placeholder value, so on a unit installed without the panel, Home Power and Home Energy have not been seen yet either. If the unit does not send Home Power there, Home Energy still appears but stays unknown.
 
 ## Sensors
 
@@ -65,4 +65,4 @@ The unit does not say which part of the hardware each of the five Device Tempera
 
 ## Energy Dashboard
 
-Battery Charge Energy and Battery Discharge Energy are lifetime totals and work as the battery energy in the Energy Dashboard. Solar Energy and Home Energy are calculated from Solar Power and Home Power, because the unit sends no counter for either. Both work as solar production and home consumption in the Energy Dashboard. They start counting when the integration is updated and have no earlier history. There are no grid energy counters yet: they follow once Grid Power has been checked against the EcoFlow app. Grid Power is a power reading only.
+Battery Charge Energy and Battery Discharge Energy are lifetime totals and work as the battery energy in the Energy Dashboard. Solar Energy and Home Energy are calculated from Solar Power and Home Power, because the unit sends no counter for either. Both work as solar production and home consumption in the Energy Dashboard. They start counting when the integration is updated and have no earlier history. The unit sends a power reading only when it changes, so a reading that stays the same for more than seven minutes leaves the following stretch uncounted: both totals can read slightly low, never high. There are no grid energy counters yet: they follow once Grid Power has been checked against the EcoFlow app. Grid Power is a power reading only.

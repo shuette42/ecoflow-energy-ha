@@ -83,7 +83,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 310 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 

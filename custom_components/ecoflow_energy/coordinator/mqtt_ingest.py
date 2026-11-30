@@ -28,6 +28,7 @@ from ..const import (
     RAW_FRAME_BUNDLE_HARD_CAP,
     RAW_FRAME_BUNDLE_MAX_BYTES,
     RAW_FRAME_MAX_BYTES,
+    supports_powerheat,
 )
 from ..ecoflow.const import ocean2_ac_sign_inverted
 from ..ecoflow.frame_capture import (
@@ -147,6 +148,16 @@ def _first_copy_wins(command: tuple[int | None, int | None]) -> bool:
 # their reset through, because HA reads a drop below this fraction of the
 # previous value as a new cycle (a drop of less than 10 % it books as a dip,
 # a negative step in the statistics), so only that small drop is still dropped.
+# Stream keys a Standard Mode entry takes from the JSON push only (#702).
+STREAM_STANDARD_JSON_ONLY_KEYS: frozenset[str] = frozenset(
+    {"grid_connection_state", "bms_cycles"}
+)
+
+# Markers a parse leaves for `_apply_data`; never part of a captured frame.
+_APPLY_NOTES: frozenset[str] = frozenset(
+    {HEATING_ROD_BARE_SHARE_REPORT_KEY, HEATPUMP_REPORT_KEY}
+)
+
 _RESETS_BY_DESIGN: frozenset[str] = frozenset(
     {
         "ev_session_energy_wh",
@@ -205,6 +216,19 @@ class MqttIngestMixin(_Base):
     # from the const.py sensor definitions (single source of truth).
     _MONOTONIC_KEYS: frozenset[str] = _collect_total_increasing_keys()
 
+    def _parse_stream_proto(self, payload: bytes) -> dict[str, Any] | None:
+        """Parse a Stream protobuf frame, keeping one source per mode.
+
+        Standard Mode reads the grid state and the cycle count from the JSON
+        push, behind its pack 0 and positive-count checks (#702). A binary
+        report on the same connection must not supply them a second time.
+        """
+        parsed = parse_stream_proto_message(payload)
+        if parsed and not self._enhanced_mode:
+            for key in STREAM_STANDARD_JSON_ONLY_KEYS:
+                parsed.pop(key, None)
+        return parsed or None
+
     def _enforce_monotonic(self, parsed: dict[str, Any]) -> dict[str, Any]:
         """Drop values that would decrease a total_increasing sensor.
 
@@ -218,8 +242,13 @@ class MqttIngestMixin(_Base):
         for key in self._MONOTONIC_KEYS:
             if key in integrator_keys:
                 continue
-            if key in parsed and key in self._device_data:
-                old = self._device_data[key]
+            # Before the first reading since the start, the restored value
+            # is the bound: a lower cached count after a restart would read
+            # as a meter reset (#702).
+            if key in parsed and (
+                key in self._device_data or key in self._monotonic_floor
+            ):
+                old = self._device_data.get(key, self._monotonic_floor.get(key))
                 new = parsed[key]
                 if (
                     isinstance(old, (int, float))
@@ -238,6 +267,23 @@ class MqttIngestMixin(_Base):
                 ):
                     del parsed[key]
         return parsed
+
+    def _seed_monotonic_floor(self, key: str, value: float) -> None:
+        """Take a restored device counter as the lowest it may read (#702).
+
+        Only for counters the device owns that must never fall (cycle counts,
+        `_MONOTONIC_KEYS`); a counter that resets by design gets no floor. A
+        lower value applied before the sensor was added is withdrawn, so the
+        sensor shows its restored value until the device passes it.
+        """
+        if key not in self._MONOTONIC_KEYS:
+            return
+        self._monotonic_floor[key] = max(value, self._monotonic_floor.get(key, value))
+        published = self._device_data.get(key)
+        if isinstance(published, (int, float)) and published < value:
+            del self._device_data[key]
+            if self.data is not None:
+                self.data.pop(key, None)
 
     def _on_mqtt_message(self, topic: str, payload: bytes) -> None:
         """Handle an incoming MQTT message (Paho thread).
@@ -376,13 +422,12 @@ class MqttIngestMixin(_Base):
         self._frame_unknown_fields = {}
         if not self._enhanced_mode:
             return
-        if parsed and HEATING_ROD_BARE_SHARE_REPORT_KEY in parsed:
-            # The bare share report offer is a note for `_apply_data`, not a
-            # reading this frame carried (#700).
+        if parsed and parsed.keys() & _APPLY_NOTES:
+            # The bare share report offer (#700) and the heat pump report
+            # marker (#707) are notes for `_apply_data`, not readings this
+            # frame carried.
             parsed = {
-                key: value
-                for key, value in parsed.items()
-                if key != HEATING_ROD_BARE_SHARE_REPORT_KEY
+                key: value for key, value in parsed.items() if key not in _APPLY_NOTES
             }
         try:
             secrets = self._frame_secrets()
@@ -645,7 +690,7 @@ class MqttIngestMixin(_Base):
                 if self.device_type == DEVICE_TYPE_POWEROCEAN:
                     return self._parse_powerocean_get_reply(payload)
                 if self.device_type == DEVICE_TYPE_STREAM:
-                    return parse_stream_proto_message(payload)
+                    return self._parse_stream_proto(payload)
                 if self.device_type == DEVICE_TYPE_STREAM_AC5000:
                     return parse_stream_ac5000_message(payload)
                 if self.device_type == DEVICE_TYPE_SMART_METER:
@@ -799,7 +844,7 @@ class MqttIngestMixin(_Base):
                 # so the split below is the parser choice, not the guard that
                 # keeps one family from reading another family's message.
                 if self.device_type == DEVICE_TYPE_STREAM:
-                    return parse_stream_proto_message(payload)
+                    return self._parse_stream_proto(payload)
                 # Same reason: an ES22 shares (32, 2) and (32, 50) with the
                 # Delta 3 generation but means different things by them.
                 if self.device_type == DEVICE_TYPE_STREAM_AC5000:
@@ -1039,12 +1084,22 @@ class MqttIngestMixin(_Base):
                 # A PowerHeat heat pump on a PowerOcean Plus (#707). The
                 # marker restarts the heat pump clock in `_apply_data`, on
                 # the loop, which also decides whether its power is kept.
+                # Other PowerOcean models are skipped: the layout was matched
+                # on a Plus only.
                 if result.mapped.get("_is_heatpump_report"):
-                    merged.update(remap_heatpump_keys(raw))
-                    merged[HEATPUMP_REPORT_KEY] = True
+                    heatpump = (
+                        remap_heatpump_keys(raw)
+                        if supports_powerheat(self.device_sn)
+                        else {}
+                    )
+                    # Only a report with a reading in it restarts the clock.
+                    if heatpump:
+                        merged.update(heatpump)
+                        merged[HEATPUMP_REPORT_KEY] = True
                     continue
                 if result.mapped.get("_is_heatpump_power"):
-                    merged.update(remap_heatpump_power(raw))
+                    if supports_powerheat(self.device_sn):
+                        merged.update(remap_heatpump_power(raw))
                     continue
                 # The scheduled charge tasks, the whole list at once. An empty
                 # payload is an empty list rather than a header with nothing
@@ -1118,7 +1173,7 @@ class MqttIngestMixin(_Base):
         so the header decode does not run twice per message.
         """
         if self.device_type == DEVICE_TYPE_STREAM:
-            return parse_stream_proto_message(payload)
+            return self._parse_stream_proto(payload)
 
         if headers is None:
             from ..ecoflow.proto.decoder import decode_header_message

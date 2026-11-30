@@ -123,14 +123,17 @@ def test_an_outdoor_temperature_left_out_reads_zero() -> None:
     assert round(result[FLOW], 1) == 37.1
 
 
-def test_an_absent_sub_message_publishes_nothing_for_its_keys() -> None:
+def test_an_absent_sub_message_reads_none_for_its_keys() -> None:
+    """A zone gone from a full report clears; the coordinator drops a None
+    for a key that never held a value (review B and C)."""
     raw = _raw("report_app_matched", "_is_heatpump_report")[0]
     del raw["sector_b"]
 
     result = remap_heatpump_keys(raw)
 
-    assert ZONE_B not in result
-    assert ZONE_A in result
+    assert ZONE_B in result
+    assert result[ZONE_B] is None
+    assert result[ZONE_A] is not None
 
 
 def test_an_implausible_zone_temperature_reads_none_for_that_zone_only() -> None:

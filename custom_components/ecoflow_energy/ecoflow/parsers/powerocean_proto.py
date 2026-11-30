@@ -874,13 +874,16 @@ def remap_heatpump_keys(raw: dict[str, Any]) -> dict[str, float | None]:
     sub-message that is present reads 0.0: the device sends a full report on
     every push and its encoder omits a zero (the outdoor temperature went
     missing for minutes while it sat between 0.2 and 0.3 degC). A sub-message
-    that is absent publishes nothing for its keys. A value outside -50 to 120
-    degC is published as `None`, so the sensor reads unknown.
+    that is absent from this full report publishes `None` for its keys, so a
+    zone reported before and gone now reads unknown instead of keeping its
+    last value. A value outside -50 to 120 degC is published as `None` too.
+    The coordinator drops a `None` for a key that never held a value.
     """
     result: dict[str, float | None] = {}
     for sub_name, field_name, key in HEATPUMP_TEMP_FIELDS:
         sub = raw.get(sub_name)
         if not isinstance(sub, dict):
+            result[key] = None
             continue
         value = sub.get(field_name, 0.0)
         if not isinstance(value, (int, float)) or isinstance(value, bool):

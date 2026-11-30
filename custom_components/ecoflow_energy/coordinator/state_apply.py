@@ -115,24 +115,58 @@ class StateApplyMixin(_Base):
         Once no report arrived for `HEATPUMP_STALE_THRESHOLD_S`, every heat
         pump reading in the store is written as `None` so it reads unknown.
         Removing the key would not do that: a sensor with no key falls back
-        to its restored value. Returns True when it dropped a power reading.
+        to its restored value. Expiry is checked before a new report restarts
+        the clock, so a reading from before the silence never survives it.
+        A `None` for a key that never held a value is dropped: it would create
+        an entity that has never shown anything. Returns True when it dropped
+        a reading.
         """
-        if parsed.pop(HEATPUMP_REPORT_KEY, None) is not None:
+        report = parsed.pop(HEATPUMP_REPORT_KEY, None) is not None
+        expired = self._expired_heatpump_readings(now)
+        if report:
             self._heatpump_report_ts = now
-        expired = (
-            self._heatpump_report_ts is not None
-            and now - self._heatpump_report_ts > HEATPUMP_STALE_THRESHOLD_S
-        )
-        if expired:
-            self._heatpump_report_ts = None
         dropped = False
         if self._heatpump_report_ts is None:
             dropped = parsed.pop(HEATPUMP_POWER_KEY, None) is not None
-        if expired:
-            for key in HEATPUMP_KEYS:
-                if key in self._device_data:
-                    parsed[key] = None
+        for key, value in expired.items():
+            parsed.setdefault(key, value)
+        for key in HEATPUMP_KEYS:
+            if key in parsed and parsed[key] is None and key not in self._device_data:
+                del parsed[key]
+                dropped = True
         return dropped
+
+    def _expired_heatpump_readings(self, now: float) -> dict[str, None]:
+        """Stop the heat pump clock once it ran out, and name what to clear.
+
+        Returns a `None` for every heat pump reading the store holds when the
+        last report is older than `HEATPUMP_STALE_THRESHOLD_S`, else nothing.
+        """
+        if (
+            self._heatpump_report_ts is None
+            or now - self._heatpump_report_ts <= HEATPUMP_STALE_THRESHOLD_S
+        ):
+            return {}
+        self._heatpump_report_ts = None
+        return {key: None for key in HEATPUMP_KEYS if key in self._device_data}
+
+    def _expire_heatpump_on_timer(self, now: float) -> bool:
+        """Clear the heat pump readings when no frame arrives to do it (#707).
+
+        Called from the periodic availability check, so a heat pump that went
+        silent together with everything else still turns unknown. Writes both
+        stores, like `_drop_connection_bound_values`; the caller notifies.
+        """
+        cleared = self._expired_heatpump_readings(now)
+        changed = False
+        for key in cleared:
+            if self._device_data.get(key) is None:
+                continue
+            self._device_data[key] = None
+            if self.data is not None and key in self.data:
+                self.data[key] = None
+            changed = True
+        return changed
 
     def _resolve_bare_share_report(self, parsed: dict[str, Any]) -> bool:
         """Turn a bare heating rod share report into 0 W shares, or into nothing.
@@ -987,8 +1021,12 @@ class StateApplyMixin(_Base):
                 and isinstance(v, (int, float))
             )
 
-        # Derive battery charge/discharge state from actual power (#50).
-        self._derive_battery_state()
+        # Derive battery charge/discharge state from actual power (#50). A
+        # heat pump report alone carries no battery power, and arriving about
+        # once a second it would fill the rolling average with the cached
+        # value (#707).
+        if not parsed.keys() <= HEATPUMP_KEYS:
+            self._derive_battery_state()
 
         # Integrate power → energy via Riemann sum
         self._integrate_energy(parsed)
@@ -1237,6 +1275,7 @@ class StateApplyMixin(_Base):
         metrics (e.g. cycle counters) are ignored.
         """
         if key not in self._energy_integrator_keys:
+            self._seed_monotonic_floor(key, total_kwh)
             return
         self._energy_integrator.restore_total(key, total_kwh)
         # A frame applied before this sensor was added (an accessory counter

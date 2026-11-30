@@ -355,8 +355,9 @@ def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, A
             value = _numeric(raw.get(quota_key))
             if value is None:
                 continue
-            # A zero on the lifetime cycle counter would register as a reset.
-            if quota_key == "cycles" and value <= 0:
+            # A zero on the lifetime cycle counter would register as a reset,
+            # and a fraction is no count (0.4 would round to that zero).
+            if quota_key == "cycles" and (value <= 0 or value != int(value)):
                 continue
             if quota_key == "vol":
                 result[sensor_key] = value / 1000

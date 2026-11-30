@@ -369,6 +369,11 @@ class AvailabilityMixin(_Base):
         if self._mqtt_client is not None and not mqtt_connected:
             self.hass.async_add_executor_job(self._mqtt_client.try_reconnect)
 
+        # A PowerHeat that stopped reporting turns unknown even when no other
+        # frame arrives to run the check in `_apply_data` (#707).
+        if self._expire_heatpump_on_timer(time.monotonic()):
+            self.async_update_listeners()
+
         # Re-schedule unless shutting down
         self._stale_check_unsub = self.hass.loop.call_later(
             min(stale_threshold_s, MQTT_HEALTH_CHECK_INTERVAL_S),

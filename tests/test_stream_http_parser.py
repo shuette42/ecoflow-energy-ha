@@ -167,8 +167,8 @@ class TestStandardModeReadings:
             "batt_max_cell_temp_c": 27
         }
 
-    @pytest.mark.parametrize("cycles", [0, -1])
-    def test_nonpositive_battery_cycles_are_ignored(self, cycles: int) -> None:
+    @pytest.mark.parametrize("cycles", [0, -1, 0.4, 109.5])
+    def test_nonpositive_battery_cycles_are_ignored(self, cycles: float) -> None:
         assert parse_stream_quota({"num": 0, "cycles": cycles}) == {}
 
     @pytest.mark.parametrize("num", [1, False, 0.0, "0", None])
