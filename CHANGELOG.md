@@ -12,13 +12,13 @@ All notable changes to this project will be documented in this file.
 - STREAM AC 5000 / STREAM 5000: Battery Charge From Grid (off by default) and Battery Charge Energy From Grid, counted from the update on. Thanks to @NR-Photo for naming the value. (Ref #750)
 - STREAM AC 5000 / STREAM 5000: Expansion Battery 1 SOC and Expansion Battery 1 Temp on units that report an expansion battery. (Ref #751)
 - RIVER 3 Plus Wireless (`R635`) is recognised, read-only and in Enhanced Mode, with the RIVER 3 Plus sensors. Thanks to @roosbpalm-ops for the diagnostics download. (Ref #704)
-- The Stream entity reference now notes that the charge limit, discharge limit and Backup Reserve controls of a Stream AC Pro have no test on record on a linked system. Nothing about the software changes.
+- The Stream entity reference now notes that the Max Charge SoC, Min Discharge SoC and Backup Reserve controls of a Stream AC Pro have no test on record on a linked system. Documentation only, the integration behaves as before.
 
 ### Fixed
 
 - STREAM AC 5000 / STREAM 5000 with an expansion battery: the battery temperature, voltage, current, capacity, health, cycle and cell readings no longer switch between the two packs. They describe the unit's own battery. Thanks to @NR-Photo for the two-pack download and the app values. (Ref #751)
 - STREAM AC 5000 / STREAM 5000: Battery Power and the battery charge counters now include the charge that comes from a Smart Meter Dual CT (`ES81`) solar clamp. Thanks to @Blackspell01 for the diagnostics download. (Ref #596)
-- A STREAM in Standard Mode no longer drops a whole report if one value in it is not a number. This has not been seen on a unit.
+- A STREAM in Standard Mode no longer drops a whole report if one value in it is not a number. No unit has been seen sending such a value.
 - A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity, Design Capacity, Cell Voltage (Max), Cell Voltage (Min), Cell Temp (Max) and Cell Temp (Min) when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
 - The Configure dialog no longer rejects every save with a list of allowed device IDs when the entry holds a device that the account's current device list does not name. Such a device is now offered in the device list under its model name, so the selection can be saved, and a device that was unticked and saved can then be deleted. Thanks to @pillepalle17 for the detailed report. (Ref #772)
 - The diagnostics download no longer carries these network details of the installation: the unit's local network address in recorded reports, the Wi-Fi name and MAC address in JSON reports, and the station address a PowerStream lists among its readings. They are masked in the download. (Ref #751)
