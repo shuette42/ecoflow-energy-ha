@@ -76,10 +76,6 @@ from .ecoflow.delta3_commands import (
     build_switch_command as build_delta3_switch_command,
 )
 from .ecoflow.parsers.delta3_proto import port_priority_keys
-from .ecoflow.parsers.powerocean_proto import (
-    EV_TASK_LIST_KEY,
-    ev_task_switchable_entry,
-)
 from .ecoflow.parsers.smartplug import build_plug_switch_payload
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
@@ -175,69 +171,7 @@ async def async_setup_entry(
                 _watch_for_stream_tasks(entry, coordinator, async_add_entities)
             )
 
-        if (
-            coordinator.device_type == DEVICE_TYPE_POWEROCEAN
-            and coordinator.enhanced_mode
-        ):
-            entities.extend(
-                _watch_for_wallbox_tasks(entry, coordinator, async_add_entities)
-            )
-
     async_add_entities(entities)
-
-
-def _wallbox_task_ids(coordinator: EcoFlowDeviceCoordinator) -> list[int]:
-    """Return the number of every switchable PowerPulse 1 schedule task (#789).
-
-    Switchable: `ev_task_switchable_entry` for the PowerOcean's current
-    wallbox. Nothing while that wallbox is not a PowerPulse 1
-    (`wallbox_control_withheld`).
-    """
-    if wallbox_control_withheld(coordinator, WALLBOX_TASK_GATE_KEY):
-        return []
-    data = coordinator.data or {}
-    tasks = data.get(EV_TASK_LIST_KEY)
-    if not isinstance(tasks, list):
-        return []
-    owner = data.get("ev_charger_sn")
-    found: list[int] = []
-    for task in tasks:
-        index = task.get("task") if isinstance(task, dict) else None
-        if (
-            type(index) is int
-            and index not in found
-            and ev_task_switchable_entry(data, index, owner) is not None
-        ):
-            found.append(index)
-    return found
-
-
-@callback
-def _watch_for_wallbox_tasks(
-    config_entry: ConfigEntry,
-    coordinator: EcoFlowDeviceCoordinator,
-    async_add_entities: AddEntitiesCallback,
-) -> list[SwitchEntity]:
-    """Give every PowerPulse 1 schedule task its switch, also one made later.
-
-    The same watch as `_watch_for_stream_tasks`: a task that leaves the list
-    keeps its switch, which then reads unavailable; nothing is removed.
-    """
-    created: set[int] = set()
-
-    def _new_switches() -> list[SwitchEntity]:
-        fresh = [i for i in _wallbox_task_ids(coordinator) if i not in created]
-        created.update(fresh)
-        return [EcoFlowWallboxTaskSwitch(coordinator, index) for index in fresh]
-
-    @callback
-    def _check_for_tasks() -> None:
-        new = _new_switches()
-        if new:
-            async_add_entities(new)
-
-    config_entry.async_on_unload(coordinator.async_add_listener(_check_for_tasks))
-    return _new_switches()
 
 
 def _stream_task_ids(coordinator: EcoFlowDeviceCoordinator) -> list[tuple[int, str]]:
@@ -899,105 +833,6 @@ class EcoFlowStreamTaskSwitch(
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self._write_state_if_changed(self._gate_value())
-
-
-# The key `wallbox_control_withheld` checks for every schedule task switch.
-WALLBOX_TASK_GATE_KEY = "ev_schedule_enabled"
-
-
-class EcoFlowWallboxTaskSwitch(
-    EcoFlowWriteGateMixin,
-    CoordinatorEntity[EcoFlowDeviceCoordinator],
-    SwitchEntity,
-):
-    """One PowerPulse 1 schedule task on a PowerOcean, switched on or off (#789).
-
-    The state is the `enabled` flag of the task's entry in the list the
-    Wallbox Charging Schedule sensor shows, nothing else: a write succeeds
-    only once the wallbox's own list reports the new state, so there is no
-    optimistic value. Unavailable while the PowerOcean or its MQTT connection
-    is down, when the wallbox is no PowerPulse 1, and while the last list is
-    not that wallbox's own from this connection or does not carry the task
-    once as a type 1 window: an index the app reuses for another task type
-    keeps its switch, which then reads unavailable.
-    """
-
-    _attr_has_entity_name = True
-    _attr_icon = "mdi:calendar-clock"
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = WALLBOX_TASK_GATE_KEY
-
-    def __init__(self, coordinator: EcoFlowDeviceCoordinator, index: int) -> None:
-        """Initialize the switch for schedule task `index`."""
-        super().__init__(coordinator)
-        self._index = index
-        self._attr_unique_id = f"{coordinator.device_sn}_ev_schedule_{index}_enabled"
-        self._attr_translation_placeholders = {"index": str(index)}
-
-    def _task(self) -> dict[str, Any] | None:
-        """Return this task's entry while it is switchable, else None.
-
-        Switchable: the last list is the current wallbox's own, fresh on this
-        connection (its owner is connection-bound), and carries this index
-        once as a type 1 window (`ev_task_switchable_entry`). An index reused
-        for another task type, or a list of another wallbox, reads None.
-        """
-        data = self.coordinator.data or {}
-        return ev_task_switchable_entry(data, self._index, data.get("ev_charger_sn"))
-
-    @property
-    def available(self) -> bool:
-        """Return True while the write path is up and the list has this task."""
-        if not (self.coordinator.device_available and super().available):
-            return False
-        client = self.coordinator.mqtt_client
-        if client is None or not client.is_connected():
-            return False
-        if wallbox_control_withheld(self.coordinator, WALLBOX_TASK_GATE_KEY):
-            return False
-        return self._task() is not None
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return device info from coordinator."""
-        return self.coordinator.device_info
-
-    @property
-    def is_on(self) -> bool | None:
-        """Return the task's reported on/off state."""
-        task = self._task()
-        enabled = task.get("enabled") if task is not None else None
-        return enabled if isinstance(enabled, bool) else None
-
-    async def async_turn_on(self, **kwargs: Any) -> None:
-        """Switch the task on."""
-        await self._send_command(True)
-
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        """Switch the task off."""
-        await self._send_command(False)
-
-    async def _send_command(self, turn_on: bool) -> None:
-        """Send the write; the coordinator waits for the list to confirm it."""
-        try:
-            await self.coordinator.async_set_wallbox_schedule_task_enabled(
-                self._index, turn_on
-            )
-        except DeviceValueNotReported:
-            if not isinstance(
-                (self.coordinator.data or {}).get(EV_TASK_LIST_KEY), list
-            ):
-                raise_set_not_ready(self.entity_id)
-            raise_set_gone(self.entity_id)
-        except ValueError as err:
-            raise_set_rejected(self.entity_id, str(err))
-        # No state write here: the confirming list already reached the
-        # entity through `_handle_coordinator_update`.
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._write_state_if_changed(self.is_on)
 
 
 class EcoFlowLocalControlSwitch(

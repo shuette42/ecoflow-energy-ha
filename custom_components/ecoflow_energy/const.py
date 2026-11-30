@@ -69,7 +69,6 @@ from .ecoflow.parsers.powerocean_http import (  # noqa: E402
 )
 from .ecoflow.parsers.powerocean_proto import (  # noqa: E402
     EV_TASK_LIST_KEY,
-    EV_TASK_SN_KEY,
     SCHEDULE_MAX_INDEX,
 )
 from .ecoflow.parsers.smart_home_panel_2_proto import (
@@ -262,11 +261,6 @@ POWERPULSE2_CHARGE_CURRENT_WINDOW_S: float = 20.0
 # 5.1 s over the recorded writes, so 20 s leaves the same generous Home
 # Assistant service-call allowance as the PowerPulse windows above.
 POWERGLOW_WRITE_WINDOW_S: float = 20.0
-# #789: the confirmation window for a PowerPulse 1 schedule task on/off. The
-# 209/2 list that confirmed the recorded disable arrived 187.7 s after the
-# command, and there is no request for that list, so the write waits for the
-# next push. One sample, so the cadence without the app open is ASSUMED.
-WALLBOX_TASK_WRITE_WINDOW_S: float = 240.0
 # PLAN-146: the declared current range of the wallbox numbers, the widest of
 # all registered variants (#725). Each variant's own ceiling is its row in
 # `POWERPULSE_CONTROLS` (16 A from the owner's sweep on #7, 32 A on a `C371`);
@@ -2547,9 +2541,6 @@ POWEROCEAN_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # report that carries them.
 CONNECTION_BOUND_KEYS: tuple[str, ...] = (
     "linked_system_role",
-    # The owner of the wallbox schedule list (#789): no schedule switch is
-    # available and no write goes out until a fresh list names it again.
-    EV_TASK_SN_KEY,
     # The Dual CT's solar clamp (#596): no wattage from an earlier connection.
     "ct2_solar_w",
 )
@@ -3090,9 +3081,6 @@ POWERPULSE1_CONTROL_KEYS: frozenset[str] = POWERPULSE1_SWITCH_KEYS | {
     "ev_charge_mode",
     "ev_start_charging",
     "ev_stop_charging",
-    # The schedule task on/off switches (#789), one per reported task; the
-    # gate is checked under this one name.
-    "ev_schedule_enabled",
 }
 
 

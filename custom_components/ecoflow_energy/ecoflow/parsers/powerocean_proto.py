@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from base64 import b64decode
-from typing import Any, Literal
+from typing import Any
 
 from ..const import device_log_tag
 from .powerocean_http import (
@@ -1187,80 +1187,11 @@ def remap_ev_timer_task_keys(raw: dict[str, Any]) -> dict[str, Any]:
         if raw.get("ev_sn") is None:
             return {}
         tasks = []
-    entries = [task for task in tasks if isinstance(task, dict)]
-    # Private (not shown by the list sensor): the task type per index, which
-    # decides whether a task gets an on/off switch, and the wallbox the list
-    # belongs to (#789). Every list replaces both: a list without a valid
-    # owner sets the owner to None, so no earlier wallbox's serial is paired
-    # with these tasks. An index that is not an int >= 1 gets no type; one
-    # that appears twice gets None, so neither copy is switchable.
-    indexes = [task.get("task_index") for task in entries]
-    types: dict[int, Any] = {}
-    for task, index in zip(entries, indexes, strict=True):
-        if type(index) is int and index >= 1:
-            types[index] = task.get("type") if indexes.count(index) == 1 else None
-    ev_sn = raw.get("ev_sn")
     return {
-        EV_TASK_LIST_KEY: [_ev_task_entry(task) for task in entries],
-        EV_TASK_TYPES_KEY: types,
-        EV_TASK_SN_KEY: ev_sn if isinstance(ev_sn, str) and len(ev_sn) == 16 else None,
+        EV_TASK_LIST_KEY: [
+            _ev_task_entry(task) for task in tasks if isinstance(task, dict)
+        ]
     }
-
-
-# Private keys of the 209/2 report (#789), see `remap_ev_timer_task_keys`.
-EV_TASK_TYPES_KEY = "_ev_task_types"
-EV_TASK_SN_KEY = "_ev_task_sn"
-
-# The only task type on record (a charging window with a current); every
-# other type gets no switch and its write is refused.
-EV_TASK_TYPE_SWITCHABLE = 1
-
-
-def ev_task_switchable_entry(
-    data: dict[str, Any], task_index: object, owner_sn: object
-) -> dict[str, Any] | None:
-    """Return task `task_index`'s list entry when it may be switched, else None.
-
-    Switchable (#789): the last list belongs to `owner_sn` (the PowerOcean's
-    current wallbox, a 16-character serial) and carries the index exactly
-    once, as an int >= 1, as a type 1 charging window. One rule for the
-    switch's discovery, state and availability, the write and its
-    confirmation.
-    """
-    if type(task_index) is not int or task_index < 1:
-        return None
-    if not isinstance(owner_sn, str) or len(owner_sn) != 16:
-        return None
-    if data.get(EV_TASK_SN_KEY) != owner_sn:
-        return None
-    types = data.get(EV_TASK_TYPES_KEY)
-    if not isinstance(types, dict) or types.get(task_index) != EV_TASK_TYPE_SWITCHABLE:
-        return None
-    tasks = data.get(EV_TASK_LIST_KEY)
-    if not isinstance(tasks, list):
-        return None
-    return next(
-        (t for t in tasks if isinstance(t, dict) and t.get("task") == task_index),
-        None,
-    )
-
-
-def ev_task_write_refusal(
-    data: dict[str, Any], task_index: int, enable: bool, owner_sn: object
-) -> Literal["missing", "unchanged"] | None:
-    """Return why switching wallbox schedule task `task_index` must not be sent.
-
-    `missing`: the task is not switchable (`ev_task_switchable_entry`): no
-    list yet, a list of another or of no wallbox, the task absent, duplicated
-    or not a type 1 window. `unchanged`: the list already reports the target
-    state, so there is nothing to send. None: send.
-    """
-    entry = ev_task_switchable_entry(data, task_index, owner_sn)
-    if entry is None:
-        return "missing"
-    if entry.get("enabled") is enable:
-        return "unchanged"
-    return None
 
 
 def remap_timer_task_keys(

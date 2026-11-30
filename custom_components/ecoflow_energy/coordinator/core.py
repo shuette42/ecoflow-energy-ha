@@ -156,10 +156,6 @@ class PendingDeviceWrite:
     bit_mask: int | None = None
     require: tuple[str, object] | None = None
     settings_write: bool = False
-    # A PowerPulse 1 schedule task on/off (#789): confirmed when the entry
-    # with this task number in the arriving list (`state_key`) reports
-    # `enabled` equal to the target (`expected_value` 1.0 or 0.0).
-    task_index: int | None = None
 
 
 class EcoFlowDeviceCoordinator(

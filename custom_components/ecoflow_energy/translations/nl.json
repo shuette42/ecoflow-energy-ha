@@ -3222,9 +3222,6 @@
       "scheduled_charge_task": {
         "name": "Geplande laadtaak {slot}"
       },
-      "ev_schedule_enabled": {
-        "name": "Wallbox-schema {index}"
-      },
       "scheduled_discharge_task": {
         "name": "Geplande ontlaadtaak {slot}"
       },

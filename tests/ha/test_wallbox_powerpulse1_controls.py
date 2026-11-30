@@ -232,17 +232,10 @@ async def test_a_report_without_the_new_value_leaves_the_write_pending(
 
 
 def _ev_entities(found: list[Any], ocean: EcoFlowDeviceCoordinator) -> dict[str, Any]:
-    """The definition-driven wallbox controls of `ocean`.
-
-    The per-task schedule switches (#789) carry no definition and are not
-    among the four controls these tests count.
-    """
     return {
         e._definition.key: e
         for e in found
-        if e.coordinator is ocean
-        and hasattr(e, "_definition")
-        and e._definition.key.startswith("ev_")
+        if e.coordinator is ocean and e._definition.key.startswith("ev_")
     }
 
 

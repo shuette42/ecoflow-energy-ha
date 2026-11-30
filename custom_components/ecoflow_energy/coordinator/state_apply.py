@@ -597,18 +597,6 @@ class StateApplyMixin(_Base):
             required_key, required_value = record.require
             if parsed.get(required_key) != required_value:
                 return
-        if record.task_index is not None:
-            # A schedule task on/off (#789): the task's entry in this list,
-            # which must name the written wallbox (`require` above) and still
-            # carry the index once as a type 1 window.
-            from ..ecoflow.parsers.powerocean_proto import ev_task_switchable_entry
-
-            owner = record.require[1] if record.require is not None else None
-            task = ev_task_switchable_entry(parsed, record.task_index, owner)
-            target = bool(record.expected_value)
-            if task is not None and task.get("enabled") is target:
-                record.future.set_result(float(target))
-            return
         if record.expected_value is not None:
             if record.state_key not in parsed:
                 return

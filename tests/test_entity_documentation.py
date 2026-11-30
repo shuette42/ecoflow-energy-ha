@@ -941,15 +941,6 @@ EXCLUDE_FROM_ORPHAN: tuple[Exclusion, ...] = (
         "task number. Documented in stream-ac-5000.md, 'Scheduled Task switches'",
     ),
     Exclusion(
-        "POWEROCEAN",
-        "switches",
-        re.compile(r"^Wallbox Schedule 1$"),
-        "one switch per PowerPulse 1 schedule task, created from the task list "
-        "the PowerOcean reports (#789), so there is no fixed const.py name; 1 "
-        "is the wallbox's task number. Documented in powerocean.md, 'Wallbox "
-        "schedule switches'",
-    ),
-    Exclusion(
         "STREAM",
         "sensors",
         re.compile(r"^PV 1 Energy to PV 4 Energy$"),

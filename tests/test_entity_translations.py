@@ -37,10 +37,6 @@ DIAGNOSTIC_SENSOR_KEYS = {"mqtt_status", "connection_mode"}
 # in the device's list, so no definition list; the kind picks the key.
 STREAM_TASK_SWITCH_KEYS = {"scheduled_charge_task", "scheduled_discharge_task"}
 
-# The PowerPulse 1 schedule task switches in switch.py (#789): one entity per
-# task in the wallbox's list, all under this one translation key.
-WALLBOX_TASK_SWITCH_KEYS = {"ev_schedule_enabled"}
-
 
 # Runtime-discovered vehicle sensors in charging_history.py.
 def _vehicle_sensor_keys(source: str | None = None) -> set[str]:
@@ -147,9 +143,7 @@ PLATFORM_KEYS = {
     | DIAGNOSTIC_SENSOR_KEYS
     | VEHICLE_SENSOR_KEYS,
     "binary_sensor": _labels(r"[A-Z0-9]+_BINARY_SENSORS") | _readback_labels(),
-    "switch": _labels(r"[A-Z0-9]+_SWITCHES")
-    | STREAM_TASK_SWITCH_KEYS
-    | WALLBOX_TASK_SWITCH_KEYS,
+    "switch": _labels(r"[A-Z0-9]+_SWITCHES") | STREAM_TASK_SWITCH_KEYS,
     "number": _labels(r"[A-Z0-9]+_NUMBERS"),
     "select": _labels(r"[A-Z0-9]+_SELECTS"),
     "button": _labels(r"[A-Z0-9]+_BUTTONS"),
