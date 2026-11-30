@@ -1547,9 +1547,9 @@
       "linked_system_role": {
         "name": "Rola w połączonym systemie",
         "state": {
-          "main": "Główne",
-          "secondary": "Podrzędne",
-          "not_leading": "Nie prowadzi"
+          "main": "Urządzenie główne",
+          "secondary": "Urządzenie podrzędne",
+          "not_leading": "Urządzenie nieprowadzące"
         }
       },
       "grid_connection_state": {
