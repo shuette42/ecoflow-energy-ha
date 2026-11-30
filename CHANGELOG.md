@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Stream and Stream Micro, Standard Mode: Grid Connection State shows "grid_in" when the unit reports it, instead of staying unknown. Other states stay unknown until one has been seen. (Ref #702)
-- Diagnostics: the id of a linked Stream system is masked in recorded frames. A frame that declares masking but arrives unmasked now has its identifiers masked as well. (Ref #753)
+- Diagnostics: the id of a linked Stream system is masked in recorded frames. (Ref #753)
 
 ## [1.29.0] - 2026-11-29
 
