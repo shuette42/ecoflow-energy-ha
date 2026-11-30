@@ -6,7 +6,7 @@ Full list of all entities created for Stream devices.
 
 **The Stream Micro (`BK01`, `BK02`) does not.** It is a grid-tie inverter with two solar strings and no battery, and it gets a reduced set. See [Stream Micro (BK01, BK02)](#stream-micro-bk01-bk02) at the end of this page.
 
-**Totals:** 65 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eight of the 65 are *accessory* entities (PV 3 and PV 4, power, voltage, current and energy) and exist only on a unit that reports those strings.
+**Totals:** 66 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Nine of the 66 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy) and Linked System Role.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Stream > Entities** (click the filter icon and show disabled entities).
 
@@ -84,6 +84,7 @@ Full list of all entities created for Stream devices.
 
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
+| Linked System Role | - | diagnostic | enabled | `Main`, `Secondary` or `Not leading`: the role the unit reports in a linked system. *accessory*, Enhanced Mode only |
 | WiFi Signal | dBm | diagnostic | disabled | Signal strength of the device's WiFi module (negative, closer to zero is better) |
 
 ## Sensors - Battery Diagnostics
@@ -163,6 +164,7 @@ The LED control reproduces the hardware-confirmed app ConfigWrite field `384` wi
 - The Standard Mode values are read as plain watts. If a power reading looks off by a constant factor compared to the EcoFlow app, please report it with a diagnostics download so the scaling can be corrected.
 - In Standard Mode, AC Grid Connection Power and the AC Outlet 1 State and AC Outlet 2 State sensors come from the regular poll. AC Voltage, AC Current, AC Frequency and AC Outlet 2 Power are filled only when the unit sends them, which the regular poll of a Stream AC Pro, Ultra and Ultra X has not been seen to do. On a STREAM Ultra and a STREAM AC Pro in Standard Mode, an owner still saw AC Voltage and AC Frequency with values on both units and AC Outlet 2 Power on the Ultra, while AC Current stayed unknown on both. AC Grid Connection Power is the unit's own figure in Standard Mode, so on the leading unit of linked units it can differ from what Enhanced Mode shows.
 - In Standard Mode, Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity, Design Capacity, Cell Voltage (Max), Cell Voltage (Min), Cell Temp (Max) and Cell Temp (Min) are filled when the device sends readings for pack 0. Feed-in Power Limit is filled whenever the device reports it. These updates were observed in Developer API pushes from a STREAM Max (`BK41`). MOSFET Temp (Max), Battery Charge Capacity and Battery Discharge Capacity are filled in Enhanced Mode only.
+- Linked System Role is read in Enhanced Mode only. Standard Mode never reports it. `Main` and `Secondary` are the unit's own report. A reported 0 is shown as `Not leading`. That reading is an assumption: the value has been seen only on a chained Stream AC Pro. A value outside these three shows as unknown.
 - Switching a device between Standard and Enhanced Mode does not duplicate entities, since both paths produce the same entity keys.
 
 ---
@@ -203,6 +205,6 @@ PV 3 and PV 4 are not listed here, whether power, voltage, current or energy. Th
 
 ### What it deliberately does not get
 
-No battery entities (state of charge, health, power, voltage, temperature, capacity, charge and discharge energy), no backup reserve sensor and no backup reserve number, no AC outlet binary sensors or outlet power, and none of the meter-dependent house flow values (Solar Power, Home Power, Grid Power, Home From Solar / Battery / Grid, Home Energy, Solar Energy).
+No battery entities (state of charge, health, power, voltage, temperature, capacity, charge and discharge energy), no backup reserve sensor and no backup reserve number, no AC outlet binary sensors or outlet power, and none of the meter-dependent house flow values (Solar Power, Home Power, Grid Power, Home From Solar / Battery / Grid, Home Energy, Solar Energy). It has no Linked System Role sensor either.
 
 Home Assistant keeps an entity in the registry once it has been created, even if a later release stops creating it. An entity this device can never fill would therefore sit at "unknown" forever on that installation, so it is not created in the first place.

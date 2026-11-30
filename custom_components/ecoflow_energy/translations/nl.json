@@ -1544,6 +1544,14 @@
       "feed_grid_power_limit_w": {
         "name": "Limiet terugleververmogen"
       },
+      "linked_system_role": {
+        "name": "Rol in gekoppeld systeem",
+        "state": {
+          "main": "Hoofdapparaat",
+          "secondary": "Secundair apparaat",
+          "not_leading": "Niet leidend"
+        }
+      },
       "grid_connection_state": {
         "name": "Netaansluitingsstatus",
         "state": {

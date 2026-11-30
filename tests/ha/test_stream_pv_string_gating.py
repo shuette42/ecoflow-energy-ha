@@ -149,7 +149,8 @@ class TestDefinitions:
     def test_no_other_stream_sensor_is_gated(self) -> None:
         gated = {sensor.key for sensor in STREAM_SENSORS if sensor.accessory}
 
-        assert gated == HIGHER_STRING_KEYS
+        # The role is gated on its presence alone: 0 is a real report (#753).
+        assert gated == HIGHER_STRING_KEYS | {"linked_system_role"}
 
     def test_the_higher_strings_wait_for_a_nonzero_reading(self) -> None:
         """A unit with no such input sends 0.0 for both fields (a Stream AC

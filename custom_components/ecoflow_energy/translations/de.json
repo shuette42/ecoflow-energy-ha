@@ -1544,6 +1544,14 @@
       "feed_grid_power_limit_w": {
         "name": "Einspeisegrenze"
       },
+      "linked_system_role": {
+        "name": "Rolle im verbundenen System",
+        "state": {
+          "main": "Hauptgerät",
+          "secondary": "Nebengerät",
+          "not_leading": "Nicht führend"
+        }
+      },
       "grid_connection_state": {
         "name": "Netzanschluss-Status",
         "state": {

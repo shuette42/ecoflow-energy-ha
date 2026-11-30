@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.30.0] - 2026-12-07
+
+### Added
+
+- Stream, Enhanced Mode: a new diagnostic sensor, Linked System Role, shows the role a unit reports in a linked system: Main, Secondary or Not leading. It is created once the unit reports the value. Showing the reported value 0 as Not leading is an assumption, since it has been seen only on a chained Stream AC Pro. Standard Mode does not report the role, and the Stream Micro does not get the sensor. The sensor only reads, no control changes. Thanks to @StudioCuda for the recordings and the idea. (Ref #753, Discussion #776)
+
 ## [1.29.0] - 2026-11-29
 
 ### Added
