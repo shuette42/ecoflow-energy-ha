@@ -360,9 +360,6 @@ class EcoFlowDeviceCoordinator(
         # When the last PowerHeat report (211/1) was applied, on the loop's
         # monotonic clock; None before the first one and after expiry (#707).
         self._heatpump_report_ts: float | None = None
-        # Restored values of device-owned lifetime counters (cycle counts),
-        # the lowest a reading may be before one arrived since the start.
-        self._monotonic_floor: dict[str, float] = {}
         # Running totals of relayed wallbox charging power (#691): on a
         # PowerOcean the readings it handed on or could not route, on a
         # wallbox the readings it applied or dropped because it was not

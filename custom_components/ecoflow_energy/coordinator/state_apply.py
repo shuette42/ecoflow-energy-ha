@@ -1275,7 +1275,6 @@ class StateApplyMixin(_Base):
         metrics (e.g. cycle counters) are ignored.
         """
         if key not in self._energy_integrator_keys:
-            self._seed_monotonic_floor(key, total_kwh)
             return
         self._energy_integrator.restore_total(key, total_kwh)
         # A frame applied before this sensor was added (an accessory counter

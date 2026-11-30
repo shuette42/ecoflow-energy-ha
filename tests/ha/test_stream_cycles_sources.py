@@ -1,8 +1,8 @@
-"""Battery Cycles and grid state sources on a Stream, and the restored floor (#702).
+"""Battery Cycles and grid state sources on a Stream (#702).
 
 Standard Mode reads both from the JSON push; a binary report on the same
-connection must not supply them. A restored cycle count bounds the first
-live readings after a restart.
+connection must not supply them. A restored cycle count is no floor for the
+first live reading after a restart, so a replaced pack shows its own count.
 """
 
 from __future__ import annotations
@@ -44,25 +44,15 @@ async def test_enhanced_mode_keeps_cycles_and_grid_state_from_protobuf(
     assert parsed == BINARY
 
 
-async def test_a_restored_cycle_count_is_the_floor_after_a_restart(
+async def test_a_restored_cycle_count_does_not_hide_a_replaced_pack(
     hass: HomeAssistant,
 ) -> None:
+    """A restored count is no floor: a replaced pack's lower count shows."""
     coordinator = _ocean(hass)
-    coordinator.seed_energy_total("bms_cycles", 110.0)
+    coordinator.seed_energy_total("bms_cycles", 500.0)
 
-    coordinator._apply_data({"bms_cycles": 109})
-    assert "bms_cycles" not in coordinator._device_data
+    coordinator._apply_data({"bms_cycles": 1})
+    assert coordinator._device_data["bms_cycles"] == 1
 
-    coordinator._apply_data({"bms_cycles": 111})
-    assert coordinator._device_data["bms_cycles"] == 111
-
-
-async def test_a_lower_count_applied_before_the_restore_is_withdrawn(
-    hass: HomeAssistant,
-) -> None:
-    coordinator = _ocean(hass)
-    coordinator._apply_data({"bms_cycles": 109})
-
-    coordinator.seed_energy_total("bms_cycles", 110.0)
-
-    assert "bms_cycles" not in coordinator._device_data
+    coordinator._apply_data({"bms_cycles": 2})
+    assert coordinator._device_data["bms_cycles"] == 2

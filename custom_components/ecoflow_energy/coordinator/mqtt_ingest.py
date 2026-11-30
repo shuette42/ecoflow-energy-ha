@@ -242,13 +242,8 @@ class MqttIngestMixin(_Base):
         for key in self._MONOTONIC_KEYS:
             if key in integrator_keys:
                 continue
-            # Before the first reading since the start, the restored value
-            # is the bound: a lower cached count after a restart would read
-            # as a meter reset (#702).
-            if key in parsed and (
-                key in self._device_data or key in self._monotonic_floor
-            ):
-                old = self._device_data.get(key, self._monotonic_floor.get(key))
+            if key in parsed and key in self._device_data:
+                old = self._device_data[key]
                 new = parsed[key]
                 if (
                     isinstance(old, (int, float))
@@ -267,23 +262,6 @@ class MqttIngestMixin(_Base):
                 ):
                     del parsed[key]
         return parsed
-
-    def _seed_monotonic_floor(self, key: str, value: float) -> None:
-        """Take a restored device counter as the lowest it may read (#702).
-
-        Only for counters the device owns that must never fall (cycle counts,
-        `_MONOTONIC_KEYS`); a counter that resets by design gets no floor. A
-        lower value applied before the sensor was added is withdrawn, so the
-        sensor shows its restored value until the device passes it.
-        """
-        if key not in self._MONOTONIC_KEYS:
-            return
-        self._monotonic_floor[key] = max(value, self._monotonic_floor.get(key, value))
-        published = self._device_data.get(key)
-        if isinstance(published, (int, float)) and published < value:
-            del self._device_data[key]
-            if self.data is not None:
-                self.data.pop(key, None)
 
     def _on_mqtt_message(self, topic: str, payload: bytes) -> None:
         """Handle an incoming MQTT message (Paho thread).
@@ -1092,8 +1070,9 @@ class MqttIngestMixin(_Base):
                         if supports_powerheat(self.device_sn)
                         else {}
                     )
-                    # Only a report with a reading in it restarts the clock.
-                    if heatpump:
+                    # Only a report with a valid temperature in it restarts
+                    # the clock; one with a serial alone carries nothing.
+                    if any(value is not None for value in heatpump.values()):
                         merged.update(heatpump)
                         merged[HEATPUMP_REPORT_KEY] = True
                     continue
