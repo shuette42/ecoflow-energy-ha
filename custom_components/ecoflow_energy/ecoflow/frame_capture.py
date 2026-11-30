@@ -599,6 +599,18 @@ def _leaf_spans(
     return found
 
 
+def _sent_plain(region: bytes, key: int) -> bool:
+    """Whether a header that declares `key` carried its payload unmasked.
+
+    A device may set the flag without masking. The Stream parser then tries
+    the unmasked bytes first and reads the payload as sent only when those are
+    no protobuf message (`_pdata_candidates`, #753). The region pass of
+    `sanitize_frame` walks the unmasked reading; this names the other one, so
+    a field at its place is masked under whichever reading a parser takes.
+    """
+    return _read_message(_xor(region, key), 0, len(region), True) is None
+
+
 def _placed_fields(
     payload: bytes,
     cmd: tuple[int, int] | None,
@@ -613,6 +625,8 @@ def _placed_fields(
     under the command that header names, and a header with `enc_type == 1` and
     a `seq` is skipped, since its bytes are ciphertext until `sanitize_frame`
     has undone the mask. Without a `seq` the key is 0 and the bytes are plain.
+    One such header is walked all the same: one whose unmasked bytes are no
+    protobuf message, which a parser then reads as sent (`_sent_plain`).
     Never raises: a capture path never affects ingest.
     """
     try:
@@ -624,10 +638,6 @@ def _placed_fields(
         found: list[tuple[int, int]] = []
         headers, payload_span = _walk_headers(payload)
         for fields in headers:
-            if fields.get("enc_type") == _ENC_TYPE_XOR and isinstance(
-                fields.get("seq"), int
-            ):
-                continue
             func, ident = fields.get("cmd_func"), fields.get("cmd_id")
             if func is None or ident is None:
                 continue
@@ -635,8 +645,16 @@ def _placed_fields(
             span = fields.get("pdata_span")
             if span is None or span[1] <= span[0]:
                 span = payload_span if len(headers) == 1 else None
-            if paths and span is not None:
-                found.extend(_leaf_spans(payload, span[0], span[1], paths, accept))
+            if not paths or span is None:
+                continue
+            seq = fields.get("seq")
+            if (
+                fields.get("enc_type") == _ENC_TYPE_XOR
+                and isinstance(seq, int)
+                and not _sent_plain(payload[span[0] : span[1]], seq & 0xFF)
+            ):
+                continue
+            found.extend(_leaf_spans(payload, span[0], span[1], paths, accept))
         return found
     except Exception:  # noqa: BLE001
         return []
@@ -752,13 +770,40 @@ def _mask_lan_addresses(payload: bytes, cmd: tuple[int, int] | None) -> bytes:
     as many bytes (`80 ... 80 00`). A reader gets 0 and the same end offset,
     and a second pass finds no address in it.
     """
-    spans = _lan_address_fields(payload, cmd)
+    return _zero_varints(payload, _lan_address_fields(payload, cmd))
+
+
+def _zero_varints(payload: bytes, spans: list[tuple[int, int]]) -> bytes:
+    """Write a zero over every varint span, as many bytes as it had."""
     if not spans:
         return payload
     out = bytearray(payload)
     for start, end in spans:
         out[start:end] = b"\x80" * (end - start - 1) + b"\x00"
     return bytes(out)
+
+
+# A Stream in a linked system reports the id of its group, a number tied to the
+# owner's account (field 984 of 254/21, #753). The role beside it (field 990)
+# stays: it is what a diagnostics reader needs. Any nonzero varint there is the
+# id, zeroed the way an address is.
+_GROUP_ID_PATHS: dict[tuple[int, int], tuple[tuple[int, ...], ...]] = {
+    (254, 21): ((984,),),
+}
+
+
+def _is_group_id(
+    wire_type: int, payload: bytes, start: int, end: int, value: int | None
+) -> bool:
+    """A nonzero varint: a zeroed one is already masked."""
+    return wire_type == 0 and bool(value)
+
+
+def _group_id_fields(
+    payload: bytes, cmd: tuple[int, int] | None = None
+) -> list[tuple[int, int]]:
+    """Spans of every linked group id in `payload` (see `_placed_fields`)."""
+    return _placed_fields(payload, cmd, _GROUP_ID_PATHS, _is_group_id)
 
 
 # A Smart Home Panel 2 (`HD31`) reports where it is installed as one text
@@ -1069,6 +1114,7 @@ def _plain_passes(
     # which would blind the walk that finds the id by its place.
     sanitized = _mask_vehicle_ids(sanitized, cmd)
     sanitized = _mask_lan_addresses(sanitized, cmd)
+    sanitized = _zero_varints(sanitized, _group_id_fields(sanitized, cmd))
     sanitized = _SERIAL_RUN.sub(_mask_serial_run, sanitized)
     sanitized = _UUID_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)
     sanitized = _JOINED_HEX_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)

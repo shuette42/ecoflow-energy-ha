@@ -3691,11 +3691,12 @@ class TestWallboxVehicleIdMasking:
         wire = encode_field_bytes(13, b"7351") + encode_field_bytes(14, b"-1")
         assert _vehicle_id_fields(wire, (209, 8)) == [(2, 6)]
         assert _vehicle_id_fields(wire, (209, 9)) == []
-        # A header that declares the key but sends these bytes plain: read as
-        # ciphertext they would be fields of a path by chance, and the helper
-        # does not walk them. The id stays on the wire, the one accepted limit.
+        # A header that declares the key but sends these bytes plain: unmasked
+        # they are no message, so a parser reads them as sent, and the helper
+        # walks them the same way (#753).
         declared = _enc_header(209, 8, pdata_plain=_xor(wire, 7), seq=7)
-        assert _vehicle_id_fields(declared) == []
+        assert len(_vehicle_id_fields(declared)) == 1
+        assert sanitize_frame(declared, []).count(b"7351") == 0
         undeclared = _header(209, 8, wire)
         assert len(_vehicle_id_fields(undeclared)) == 1
 
@@ -4647,3 +4648,65 @@ def test_a_cut_value_keeps_the_masks_by_place(value: str, before: str) -> None:
 
     assert tag + clean in out
     _assert_stable(frame, out)
+
+
+# A linked group id as a Stream reports it (field 984 of 254/21), a dummy.
+_GROUP_ID = 987_654_321
+_GROUP_ROLE = 1
+
+
+def _group_report() -> bytes:
+    """The plaintext of one 254/21 report: group id and role, nothing else."""
+    return encode_field_varint(984, _GROUP_ID) + encode_field_varint(990, _GROUP_ROLE)
+
+
+def _group_id_value(pdata: bytes) -> int | None:
+    """Field 984 of one plaintext 254/21 payload, or None when absent."""
+    for field_num, _wire_type, raw in _iter_fields(pdata):
+        if field_num == 984:
+            return _DecodeVarint(raw, 0)[0]
+    return None
+
+
+class TestLinkedGroupIdMasking:
+    """The linked group id is tied to the owner's account (#753)."""
+
+    def test_plain_report_reads_zero_and_keeps_role_and_length(self) -> None:
+        frame = _header(254, 21, _group_report())
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        pdata = bytes.fromhex(decode_header_message(out)[0][0]["pdata"])
+        assert _group_id_value(pdata) == 0
+        role = parse_stream_proto_message(frame)["linked_system_role"]
+        assert role is not None
+        assert parse_stream_proto_message(out)["linked_system_role"] == role
+        assert sanitize_frame(out, []) == out
+
+    def test_xor_masked_report_reads_zero_under_its_key(self) -> None:
+        frame = _enc_header(254, 21, pdata_plain=_group_report(), seq=7)
+        assert _group_id_value(_unmask_pdata(decode_header_message(frame)[0][0])) == (
+            _GROUP_ID
+        )
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        assert _group_id_value(_unmask_pdata(decode_header_message(out)[0][0])) == 0
+
+    def test_xor_declared_report_sent_plain_reads_zero(self) -> None:
+        """A header may declare the key and still carry plaintext.
+
+        The parser reads such a payload as sent when the unmasked bytes are no
+        protobuf message (`_pdata_candidates`); the sanitizer has to read it
+        the same way, or the id leaves in the raw frame.
+        """
+        # `_enc_header` masks with the key; pre-masking makes the wire plain.
+        # Under key 0x81 the unmasked bytes are no message, so the parser
+        # falls back to the bytes as sent and reads the role from them.
+        key = 0x81
+        frame = _enc_header(254, 21, pdata_plain=_xor(_group_report(), key), seq=key)
+        assert _group_report() in frame
+        assert parse_stream_proto_message(frame)["linked_system_role"] == "main"
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        pdata = bytes.fromhex(decode_header_message(out)[0][0]["pdata"])
+        assert _group_id_value(pdata) == 0
+        assert sanitize_frame(out, []) == out
