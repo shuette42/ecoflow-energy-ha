@@ -34,6 +34,8 @@ from custom_components.ecoflow_energy.number import async_setup_entry as number_
 from custom_components.ecoflow_energy.sensor import async_setup_entry as sensor_setup
 
 OUTSIDE_GATE = ("BK11", "BK12", "BK41", "BK51", "BK61")
+# Outside the reserve gate, with a row admitting the LED number (#753).
+LED_ONLY = ("BK11", "BK61")
 
 
 def _device(prefix: str, device_type: str = DEVICE_TYPE_STREAM) -> dict[str, Any]:
@@ -63,7 +65,9 @@ def _entry(devices: list[dict[str, Any]]) -> MockConfigEntry:
 
 
 async def _keys(
-    hass: HomeAssistant, device: dict[str, Any], platform_setup
+    hass: HomeAssistant,
+    device: dict[str, Any],
+    platform_setup,
 ) -> set[str]:
     """Run one platform's setup and return the keys of the entities it created."""
     entry = _entry([device])
@@ -79,7 +83,9 @@ async def _keys(
 async def test_no_reserve_number_outside_the_gate(
     hass: HomeAssistant, prefix: str
 ) -> None:
-    assert await _keys(hass, _device(prefix), number_setup) == set()
+    """The Ultra and Ultra X get the LED number alone (#753), the rest none."""
+    expected = {"led_brightness"} if prefix in LED_ONLY else set()
+    assert await _keys(hass, _device(prefix), number_setup) == expected
 
 
 async def test_bk12_gets_the_bk11_sensor_set_and_no_control(
@@ -144,6 +150,9 @@ def test_cleanup_removes_the_old_reserve_number_outside_the_gate(
         ),
         # Other numbers of an ungated Stream are not part of this retirement.
         "led": _register(hass, entry, "number", "BK61TEST00000001_led_brightness"),
+        # The Ultra's LED number is admitted by its row (#753); only the
+        # reserve is retired.
+        "bk11_led": _register(hass, entry, "number", "BK11TEST00000001_led_brightness"),
         # The STREAM 5000 carries a reserve of its own.
         "es21": _register(hass, entry, "number", "ES21TEST00000001_backup_reserve"),
         # The Stream Ultra sits outside the reserve gate but has the outlet

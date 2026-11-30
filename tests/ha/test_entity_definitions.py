@@ -147,7 +147,7 @@ SERIALS: tuple[str, ...] = ("", "ZZZZ" + _FILLER) + tuple(
     prefix + _FILLER
     for prefix in sorted(
         C.STREAM_AC5000_CONTROL_PREFIXES
-        | C.STREAM_CONTROL_PREFIXES
+        | set(C.STREAM_NUMBER_CONTROLS)
         | C.STREAM_OUTLET_CONTROL_PREFIXES
         | C.STREAM_FEED_IN_CONTROL_PREFIXES
         | C.DELTA3_USB_CONTROL_PREFIXES
@@ -326,7 +326,7 @@ def test_no_unreachable_definition_inside_a_block() -> None:
     """Every single definition is reachable for at least one serial.
 
     A definition can be dispatched-but-unreachable: the Stream number gate
-    returns no Stream numbers for a serial outside STREAM_CONTROL_PREFIXES (see
+    returns no Stream numbers for a serial outside STREAM_NUMBER_CONTROLS (see
     the Stream branch of `_get_number_defs`), so the block is compared
     definition by definition rather than as a whole.
     """

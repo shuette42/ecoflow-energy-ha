@@ -2127,3 +2127,28 @@ Separately, the quota section of a diagnostics download carries the unit's own a
 3. Parse the JSON and write it back. Rejected: it changes lengths, and a cut frame or one that does not parse would stay unmasked.
 4. Search the quota text for addresses by shape. Rejected: the value is a plain number, and a shape on that path matches readings, times and dates.
 5. Write `0` for the station address. Rejected: `0` is the real value for no address and would mislead.
+
+## ADR-039: Stream number controls are admitted per model and per control in one table, not per model for all
+
+**Status:** Accepted.
+**Date:** 2026-11-29
+
+**Context:** One set of serial prefixes admitted a Stream (BK-series) model to the charge and discharge limits, the LED brightness, the Backup Reserve number and the reserve's floor of three points above the discharge limit, all at once. The Stream Ultra (`BK11`) and the Stream Ultra X (`BK61`) have the LED write on record (#753) and none of the rest. Adding them to that set would also send the Backup Reserve with every limit write and claim the three-point floor on hardware where it was never measured. A further parallel set would be one more name for a fact that already has one.
+
+**Decision:**
+1. One table, `STREAM_NUMBER_CONTROLS`, one row per model with `soc_limits`, `led`, `reserve_floor_offset` and `led_enhanced_only`, the pattern of the PowerPulse and Ocean 2 control tables. A prefix without a row gets no Stream number.
+2. Rows: `BK31` admits every number and does not restrict the LED by mode (all four number definitions are `enhanced_only`, so a Standard Mode entry creates none of them), with the floor offset `STREAM_BACKUP_RESERVE_MARGIN` (3, measured on a `BK31`, #264). `BK11` and `BK61` admit the LED alone, in Enhanced Mode only, because every recording of their LED write and read-back is from Enhanced Mode.
+3. Two predicates replace the single gate: `stream_number_allowed(serial, key)` for creating a number, and `stream_reserve_floor_offset(serial)` for the Backup Reserve, its floor and the registry retirement of the old reserve number. The old gate is removed rather than kept as "has a row", because every caller meant "may write the reserve" and would have widened silently.
+4. The outlet and Feed-in sets stay as they are. Folding them in is the same pattern but touches shipped switches.
+
+**Trade-offs:**
+- (+) The LED opens for the Ultra and Ultra X without the reserve floor or the limit writes following it.
+- (+) Admitting the SoC limits on another model later is a row edit, not another set.
+- (+) A stale caller of the removed gate fails at import instead of widening.
+- (-) More lines than a further set, and two shapes of gate in one family until the outlet and Feed-in sets are folded in.
+- (-) The reserve retirement must ask the reserve predicate. Asking "has a row" would keep a retired reserve number on the Ultra and Ultra X.
+
+**Alternatives considered:**
+1. Add `BK11` and `BK61` to the single set. Rejected: it opens the limits and the three-point floor on unproven hardware.
+2. A separate set for the LED, as for the outlets. Rejected: the next control would need yet another set.
+3. Fold every Stream control set into the table now. Deferred: outside the LED change.

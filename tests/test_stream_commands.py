@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ecoflow_energy.const import (
     STREAMFEEDIN_SWITCHES,
-    supports_stream_controls,
+    stream_reserve_floor_offset,
     supports_stream_feed_in_control,
 )
 from ecoflow_energy.ecoflow.stream_commands import build_feed_in_control_command
@@ -51,7 +51,7 @@ class TestFeedInControlGate:
         assert not supports_stream_feed_in_control("")
 
     def test_bk61_does_not_open_the_bk31_write_gate(self) -> None:
-        assert not supports_stream_controls("BK61TEST00000001")
+        assert stream_reserve_floor_offset("BK61TEST00000001") is None
 
     def test_switch_definition_is_standard_only(self) -> None:
         (definition,) = STREAMFEEDIN_SWITCHES

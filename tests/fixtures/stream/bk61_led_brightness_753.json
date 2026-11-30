@@ -1,0 +1,47 @@
+{
+ "source": "issue #753 diagnostics recorded by StudioCuda on 2026-11-18: the app setting the LED brightness of a Stream Ultra X (BK61) to 20 and back to 0, the unit acknowledging field 384 each time, and the same change on a Stream Ultra (BK11) with the app's write, the acknowledgements and the unit's field 994 report following. Frames as recorded, run through sanitize_frame. The BK61's own 994 read-backs are full status reports that also carry the unit's network address, so they are left out; the parser maps field 994 the same way on every Stream.",
+ "frames": [
+  {
+   "label": "device_ack_led_20",
+   "frame_index": 29,
+   "ts_iso": "2026-11-18T13:55:47.368079+00:00",
+   "topic": "set_reply",
+   "hex": "0a2c0a080880031001801814100218202001280140fe01481250085801600170adb8b4e001788270800103880101"
+  },
+  {
+   "label": "device_ack_led_0",
+   "frame_index": 35,
+   "ts_iso": "2026-11-18T13:57:02.307344+00:00",
+   "topic": "set_reply",
+   "hex": "0a2b0a080880031001801800100218202001280140fe01481250085801600170b1f2f838788270800103880101"
+  },
+  {
+   "label": "bk11_device_ack_led_20",
+   "frame_index": 66,
+   "ts_iso": "2026-11-18T14:02:08.855454+00:00",
+   "topic": "set_reply",
+   "hex": "0a2b0a080880031001801814100218202001280140fe014812500858016001708698cb58788270800103880101"
+  },
+  {
+   "label": "bk11_readback_led_20",
+   "frame_index": 67,
+   "ts_iso": "2026-11-18T14:02:10.185655+00:00",
+   "topic": "property",
+   "hex": "0a420a29f00f9916e0109916a52044b67c43ad2000405144b5206f120444853e225b9a43903e14d53e44b67c43100218202001280140fe01481550295801800103880101"
+  },
+  {
+   "label": "bk11_app_led_0",
+   "frame_index": 73,
+   "ts_iso": "2026-11-18T14:03:02.856121+00:00",
+   "topic": "set",
+   "hex": "0a330a093096e0f6d706801800102018022001280140fe0148115009580170e794ec3c7838800103880101ba0107416e64726f6964"
+  },
+  {
+   "label": "bk11_device_ack_led_0",
+   "frame_index": 74,
+   "ts_iso": "2026-11-18T14:03:03.026194+00:00",
+   "topic": "set_reply",
+   "hex": "0a2b0a080880031001801800100218202001280140fe01481250085801600170e794ec3c788270800103880101"
+  }
+ ]
+}
