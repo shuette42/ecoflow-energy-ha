@@ -2137,7 +2137,7 @@ Separately, the quota section of a diagnostics download carries the unit's own a
 
 **Decision:**
 1. One table, `STREAM_NUMBER_CONTROLS`, one row per model with `soc_limits`, `led`, `reserve_floor_offset` and `led_enhanced_only`, the pattern of the PowerPulse and Ocean 2 control tables. A prefix without a row gets no Stream number.
-2. Rows: `BK31` admits every number in both modes, with the floor offset `STREAM_BACKUP_RESERVE_MARGIN` (3, measured on a `BK31`, #264). `BK11` and `BK61` admit the LED alone, in Enhanced Mode only, because every recording of their LED write and read-back is from Enhanced Mode.
+2. Rows: `BK31` admits every number and does not restrict the LED by mode (all four number definitions are `enhanced_only`, so a Standard Mode entry creates none of them), with the floor offset `STREAM_BACKUP_RESERVE_MARGIN` (3, measured on a `BK31`, #264). `BK11` and `BK61` admit the LED alone, in Enhanced Mode only, because every recording of their LED write and read-back is from Enhanced Mode.
 3. Two predicates replace the single gate: `stream_number_allowed(serial, key)` for creating a number, and `stream_reserve_floor_offset(serial)` for the Backup Reserve, its floor and the registry retirement of the old reserve number. The old gate is removed rather than kept as "has a row", because every caller meant "may write the reserve" and would have widened silently.
 4. The outlet and Feed-in sets stay as they are. Folding them in is the same pattern but touches shipped switches.
 

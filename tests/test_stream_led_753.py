@@ -76,8 +76,8 @@ class TestRecordedFrames:
 
 class TestBk61Write:
     def test_bk61_frame_is_the_bk31_frame_with_its_own_serial(self) -> None:
-        bk61 = build_stream_led_brightness_payload(20, BK61_SN)
-        bk31 = build_stream_led_brightness_payload(20, BK31_SN)
+        bk61 = build_stream_led_brightness_payload(20, BK61_SN, seq=1753)
+        bk31 = build_stream_led_brightness_payload(20, BK31_SN, seq=1753)
         assert BK61_SN.encode() in bk61
         assert bk61.replace(BK61_SN.encode(), BK31_SN.encode()) == bk31
 
