@@ -354,6 +354,59 @@ class TestDelta3EnhancedModeRouting:
         assert {f["topic"] for f in frames} == set(topics)
         assert sorted(needed - filled) == []
 
+    def _bundle(self) -> bytes:
+        from custom_components.ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
+            Delta3BmsHeartbeat,
+            Delta3CmsHeartbeat,
+            Delta3DisplayProperty,
+        )
+
+        display = Delta3DisplayProperty()
+        display.cms_batt_soc = 85.0
+        display.cms_max_chg_soc = 90
+        display.pow_get_ac_in = 201.0
+        cms = Delta3CmsHeartbeat()
+        cms.v1p0.lcd_show_soc = 51
+        bms = Delta3BmsHeartbeat(num=0, temp=30, accu_chg_energy=18_572)
+        return (
+            self._frame(254, 21, display.SerializeToString())
+            + self._frame(32, 2, cms.SerializeToString())
+            + self._frame(32, 50, bms.SerializeToString())
+        )
+
+    async def test_bundle_fills_the_store_and_keeps_the_pushed_soc(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A full-read answer (#791) fills every header, the SoC stays with the push."""
+        coordinator = self._coordinator(hass)
+        sn = MOCK_DELTA3_DEVICE["sn"]
+        coordinator._apply_data({"cms_batt_soc": 42})
+
+        parsed = coordinator._parse_message(
+            f"/app/user123/{sn}/thing/property/get_reply", self._bundle()
+        )
+        assert parsed is not None
+        coordinator._apply_data(parsed)
+
+        assert coordinator.data["max_charge_soc_pct"] == 90
+        assert coordinator.data["bms_accu_chg_energy_kwh"] == 18.572
+        assert coordinator.data["cms_batt_soc"] == 42
+
+    async def test_standard_mode_keeps_the_single_header_route(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = self._coordinator(hass)
+        coordinator._enhanced_mode = False
+        sn = MOCK_DELTA3_DEVICE["sn"]
+        bundle = self._bundle()
+
+        parsed = coordinator._parse_message(
+            f"/app/user123/{sn}/thing/property/get_reply", bundle
+        )
+
+        assert parsed == coordinator._parse_proto_device_data(bundle)
+        assert "bms_accu_chg_energy_kwh" not in (parsed or {})
+
     async def test_battery_heartbeat_is_parsed(self, hass: HomeAssistant) -> None:
         from custom_components.ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
             Delta3CmsHeartbeat,

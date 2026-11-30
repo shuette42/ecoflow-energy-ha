@@ -37,6 +37,7 @@ from ecoflow_energy.ecoflow.parsers.delta3_proto import (
     parse_delta3_bms_heartbeat,
     parse_delta3_cms_heartbeat,
     parse_delta3_display_property,
+    parse_delta3_get_reply,
 )
 from ecoflow_energy.ecoflow.parsers.stream_proto import _iter_fields
 from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
@@ -57,6 +58,9 @@ _ALLOWED = {
     "ac_in_w",
     "ac_in_energy_kwh",
     "out_energy_kwh",
+    "dsg_remain_time_min",
+    "max_charge_soc_pct",
+    "min_discharge_soc_pct",
     "bms_soh_pct",
     "bms_cycles",
     "bms_accu_chg_energy_kwh",
@@ -104,6 +108,20 @@ def _at(clock: str) -> dict[str, Any]:
     matches = [f for f in _FRAMES if f["ts_iso"][11:19] == clock]
     assert len(matches) == 1, clock
     return _parse(matches[0])
+
+
+def _route(frame: dict[str, Any]) -> dict[str, Any]:
+    """Parse one frame by its recorded topic, as the Enhanced Mode ingest does."""
+    if frame["topic"] == "get_reply":
+        return parse_delta3_get_reply(bytes.fromhex(frame["hex"])) or {}
+    return _parse(frame)
+
+
+def _route_at(clock: str) -> dict[str, Any]:
+    """Route the one fixture frame recorded at ``clock`` (UTC, hh:mm:ss)."""
+    matches = [f for f in _FRAMES if f["ts_iso"][11:19] == clock]
+    assert len(matches) == 1, clock
+    return _route(matches[0])
 
 
 def _payloads() -> list[bytes]:
@@ -179,28 +197,35 @@ class TestRecordedFrames:
         assert _at("17:03:27")["ac_in_w"] == 1934
         assert _at("17:03:27")["pow_in_sum_w"] == 1934
 
-    def test_limits_and_discharge_time_arrive_only_in_bundled_replies(self) -> None:
-        """Why the three are withheld: no pushed frame carries them."""
-        withheld = {
-            "max_charge_soc_pct",
-            "min_discharge_soc_pct",
-            "dsg_remain_time_min",
-        }
+    def test_limits_and_discharge_time_arrive_in_bundled_replies(self) -> None:
+        """The three fill only from the full-read answers, which are now read."""
+        bundled = {"max_charge_soc_pct", "min_discharge_soc_pct", "dsg_remain_time_min"}
         by_topic = {
             topic: {
                 k
                 for f in _FRAMES
                 if f["topic"] == topic
-                for k, v in _parse(f).items()
+                for k, v in _route(f).items()
                 if v is not None
             }
             for topic in ("property", "get_reply")
         }
 
-        assert by_topic["get_reply"] >= withheld
-        assert not by_topic["property"] & withheld
-        assert not _ALLOWED & withheld
-        assert _at("17:02:26")["min_discharge_soc_pct"] == 10
+        assert by_topic["get_reply"] >= bundled
+        assert not by_topic["property"] & bundled
+        assert bundled <= _ALLOWED
+        assert _route_at("17:01:17")["min_discharge_soc_pct"] == 0
+        latest = _route_at("17:02:26")
+        assert latest["min_discharge_soc_pct"] == 10
+        assert latest["max_charge_soc_pct"] == 90
+        assert latest["dsg_remain_time_min"] == 774
+
+    def test_bundled_replies_never_set_the_state_of_charge(self) -> None:
+        replies = [f for f in _FRAMES if f["topic"] == "get_reply"]
+
+        # Positive control: the bundles do carry a state of charge.
+        assert any("cms_batt_soc" in _parse(f) for f in replies)
+        assert all("cms_batt_soc" not in _route(f) for f in replies)
 
 
 class TestNoLinkedGroupId:
@@ -217,10 +242,10 @@ class TestNoLinkedGroupId:
 
 
 class TestReadOnlyEntitySet:
-    def test_exactly_the_28_sensors(self) -> None:
+    def test_exactly_the_31_sensors(self) -> None:
         keys = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)]
 
-        assert len(keys) == 28
+        assert len(keys) == 31
         assert set(keys) == _ALLOWED
         assert DELTA3_ULTRA_SENSOR_KEYS == _ALLOWED
 

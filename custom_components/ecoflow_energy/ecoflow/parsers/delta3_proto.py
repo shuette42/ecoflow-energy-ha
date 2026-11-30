@@ -21,9 +21,12 @@ integer rounding exist exactly once.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from .delta3_http import parse_delta3_http_quota
+
+_LOGGER = logging.getLogger(__name__)
 
 # Power scaling for the protobuf transport. The protobuf field names are
 # identical to the HTTP quota field names, and the HTTP path was verified
@@ -383,3 +386,43 @@ def parse_delta3_bms_heartbeat(fields: dict[str, Any]) -> dict[str, Any]:
             result[sensor_key] = float(value) / 1000.0
 
     return result
+
+
+def parse_delta3_get_reply(payload: bytes) -> dict[str, Any] | None:
+    """Parse a bundled full-read answer (get_reply topic) into flat sensor keys.
+
+    One answer carries the status frame (254/21), the battery heartbeat (32/2)
+    and one BMS report (32/50) per pack, each in its own header. Every header
+    goes through the same parser as its pushed counterpart, so the keys are the
+    push keys, with two exceptions for the state of charge:
+
+    - The status copy in a bundle mostly holds 0 for `cms_batt_soc` while the
+      next push reads 15 to 51 %, so its value is dropped.
+    - The battery heartbeat copies in one bundle disagree with each other, so
+      that header is skipped. It carries nothing but the state of charge.
+
+    The state of charge therefore keeps the pushed reports as its only source.
+    Extra battery packs return nothing from `parse_delta3_bms_heartbeat`, so
+    only the built-in pack fills the `bms_` keys whatever its position. Returns
+    None when no header yields a value.
+    """
+    from ..const import DEVICE_TYPE_DELTA3
+    from ..proto.runtime import decode_proto_runtime_headers
+
+    merged: dict[str, Any] = {}
+    display_seen = False
+    for result in decode_proto_runtime_headers(payload, device_type=DEVICE_TYPE_DELTA3):
+        fields = {k: v for k, v in result.mapped.items() if not k.startswith("_")}
+        try:
+            if result.mapped.get("_is_delta3_display"):
+                if display_seen:
+                    continue
+                display_seen = True
+                parsed = parse_delta3_display_property(fields)
+                parsed.pop("cms_batt_soc", None)
+                merged.update(parsed)
+            elif result.mapped.get("_is_delta3_bms_heartbeat"):
+                merged.update(parse_delta3_bms_heartbeat(fields))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            _LOGGER.debug("DELTA 3 bundle: header %s skipped", result.parse_path)
+    return merged or None

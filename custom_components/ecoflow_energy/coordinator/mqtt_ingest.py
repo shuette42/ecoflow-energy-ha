@@ -45,6 +45,7 @@ from ..ecoflow.parsers.delta3_proto import (
     parse_delta3_bms_heartbeat,
     parse_delta3_cms_heartbeat,
     parse_delta3_display_property,
+    parse_delta3_get_reply,
 )
 from ..ecoflow.parsers.delta_http import parse_delta_http_quota
 from ..ecoflow.parsers.delta_pro_ultra_proto import parse_delta_pro_ultra_message
@@ -714,6 +715,13 @@ class MqttIngestMixin(_Base):
                     return parse_smart_home_panel_2_message(payload)
                 if self.device_type == DEVICE_TYPE_POWERPULSE2:
                     return parse_powerpulse_message(payload)
+                # DELTA 3 generation (#791): a full-read answer bundles the
+                # status frame, the battery heartbeat and one BMS report per
+                # pack. Every header is read; the state of charge is not,
+                # because the bundled copies hold a placeholder or disagree,
+                # so it stays with the pushed reports.
+                if self.device_type == DEVICE_TYPE_DELTA3 and self._enhanced_mode:
+                    return parse_delta3_get_reply(payload)
                 return self._parse_proto_device_data(payload)
             return None
 

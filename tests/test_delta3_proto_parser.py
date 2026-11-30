@@ -19,6 +19,7 @@ from ecoflow_energy.ecoflow.parsers.delta3_proto import (
     parse_delta3_bms_heartbeat,
     parse_delta3_cms_heartbeat,
     parse_delta3_display_property,
+    parse_delta3_get_reply,
 )
 from ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
     Delta3BmsHeartbeat,
@@ -708,3 +709,96 @@ def test_a_unit_without_an_extra_battery_is_untouched() -> None:
 
     # The pre-declaration shape: no `num` on the wire at all.
     assert parse_delta3_bms_heartbeat({"temp": 21, "cycles": 42})["bms_temp_c"] == 21.0
+
+
+# --- bundled full-read answer on the get_reply topic (#791) ---
+
+
+def _bundle_bms(num: int, temp: int, accu_chg_wh: int) -> bytes:
+    msg = Delta3BmsHeartbeat(num=num, temp=temp, cycles=7)
+    msg.accu_chg_energy = accu_chg_wh
+    return _build_frame(32, 50, msg.SerializeToString())
+
+
+def _bundle_cms(soc: int) -> bytes:
+    msg = Delta3CmsHeartbeat()
+    msg.v1p0.lcd_show_soc = soc
+    return _build_frame(32, 2, msg.SerializeToString())
+
+
+class TestGetReplyBundle:
+    """One get_reply envelope carries 254/21, 32/2 and 32/50 copies together."""
+
+    def _bundle(self) -> bytes:
+        return (
+            _build_frame(254, 21, _build_display_message().SerializeToString())
+            + _bundle_cms(51)
+            + _bundle_bms(0, 36, 12_956)
+            + _bundle_cms(98)
+            + _bundle_bms(1, 32, 11_113)
+        )
+
+    def test_state_of_charge_never_comes_from_a_bundle(self):
+        """The status copy in a bundle holds a placeholder, the heartbeats disagree."""
+        bundle = self._bundle()
+        # Positive control: both sources in this bundle do carry a SoC.
+        decoded = decode_proto_runtime_headers(bundle, device_type=DEVICE_TYPE_DELTA3)
+        assert parse_delta3_display_property(_fields(decoded[0]))["cms_batt_soc"] == 86
+        assert parse_delta3_cms_heartbeat(_fields(decoded[1]))["cms_batt_soc"] == 51
+
+        parsed = parse_delta3_get_reply(bundle)
+
+        assert parsed is not None
+        assert "cms_batt_soc" not in parsed
+
+    def test_status_values_and_limits_are_read(self):
+        parsed = parse_delta3_get_reply(self._bundle())
+
+        assert parsed["max_charge_soc_pct"] == 100
+        assert parsed["min_discharge_soc_pct"] == 5
+        assert parsed["ac_in_w"] == 500
+
+    def test_only_the_built_in_pack_reaches_the_battery_keys(self):
+        parsed = parse_delta3_get_reply(self._bundle())
+
+        assert parsed["bms_temp_c"] == 36.0
+        assert parsed["bms_accu_chg_energy_kwh"] == 12.956
+
+    def test_a_heartbeat_only_bundle_yields_nothing(self):
+        assert parse_delta3_get_reply(_bundle_cms(51) + _bundle_cms(98)) is None
+
+    def test_no_delta3_header_returns_none(self):
+        assert parse_delta3_get_reply(_build_frame(241, 36, b"\x08\x01")) is None
+
+    def test_a_repeated_status_copy_keeps_the_first(self):
+        later = _build_display_message()
+        later.cms_max_chg_soc = 80
+        bundle = self._bundle() + _build_frame(254, 21, later.SerializeToString())
+
+        assert parse_delta3_get_reply(bundle)["max_charge_soc_pct"] == 100
+
+    def test_a_failing_parser_keeps_the_other_headers(self, monkeypatch):
+        from ecoflow_energy.ecoflow.parsers import delta3_proto
+
+        def _boom(_fields):
+            raise ValueError("broken status copy")
+
+        monkeypatch.setattr(delta3_proto, "parse_delta3_display_property", _boom)
+
+        parsed = parse_delta3_get_reply(self._bundle())
+
+        assert parsed is not None
+        assert parsed["bms_temp_c"] == 36.0
+        assert "max_charge_soc_pct" not in parsed
+
+    def test_the_two_pack_recording_yields_pack_0_only(self):
+        parsed = parse_delta3_get_reply(_TWO_PACK_FIXTURE.read_bytes())
+
+        assert parsed is not None
+        assert parsed["bms_temp_c"] == _MAIN_TEMP_C
+        assert parsed["bms_accu_chg_energy_kwh"] == _MAIN_LIFETIME_CHARGE_KWH
+        assert "cms_batt_soc" not in parsed
+
+
+def _fields(result) -> dict:
+    return {k: v for k, v in result.mapped.items() if not k.startswith("_")}
