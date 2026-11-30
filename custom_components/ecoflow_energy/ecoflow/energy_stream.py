@@ -188,6 +188,38 @@ def build_soc_limit_set_payload(
     return encode_field_bytes(1, bytes(header))
 
 
+def build_powerocean_led_brightness_payload(
+    brightness_pct: int, seq: int = 0, device_sn: str = ""
+) -> bytes:
+    """Build the PowerOcean LED brightness write (cmd_func 96, cmd_id 119).
+
+    Replays the app frame quoted in Discussion #638: payload field 1 = 1 (the
+    only value the app sent) and field 2 = the level in percent, so 40 is
+    `08 01 10 28`. The header is the captured one, not the 96/112 default:
+    no check_type, product_id 1, version 19, from "android". The app offers
+    10 to 100; nothing outside that range was written.
+    """
+    if (
+        isinstance(brightness_pct, bool)
+        or not isinstance(brightness_pct, int)
+        or not 10 <= brightness_pct <= 100
+    ):
+        raise ValueError(
+            f"brightness_pct must be an int 10..100, got {brightness_pct!r}"
+        )
+    pdata = encode_field_varint(1, 1) + encode_field_varint(2, brightness_pct)
+    return _build_powerocean_set_envelope(
+        pdata,
+        cmd_id=119,
+        seq=seq,
+        device_sn=device_sn,
+        check_type=None,
+        product_id=1,
+        version=19,
+        source="android",
+    )
+
+
 def _build_powerocean_set_envelope(
     pdata: bytes,
     cmd_id: int,

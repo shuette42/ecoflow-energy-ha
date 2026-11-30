@@ -152,6 +152,7 @@ SERIALS: tuple[str, ...] = ("", "ZZZZ" + _FILLER) + tuple(
         | C.STREAM_FEED_IN_CONTROL_PREFIXES
         | C.DELTA3_USB_CONTROL_PREFIXES
         | set(C.OCEAN2_CONTROLS)
+        | set(EC.POWEROCEAN_LED_WRITE_PREFIXES)
     )
 )
 

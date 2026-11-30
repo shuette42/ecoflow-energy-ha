@@ -83,7 +83,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors, 69 binary sensors, 68 numbers, 67 switches and 3 selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors, 69 binary sensors, 69 numbers, 67 switches and 3 selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31`. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 
@@ -194,7 +194,7 @@ These sensors are pre-configured for the HA Energy Dashboard (`total_increasing`
 | PCS AC/DC Error Code | Inverter error codes | disabled |
 | PCS AC Warning Code | Inverter warnings | disabled |
 | WiFi/Ethernet/4G Status | Connectivity status | disabled |
-| EMS LED Brightness | LED brightness setting | disabled |
+| EMS LED Brightness | LED brightness setting, in percent. Standard Mode reads it from the cloud, Enhanced Mode from the PowerOcean's own report | disabled |
 | EMS Work State | Internal work state | disabled |
 | Total Battery Capacity | System battery capacity | disabled |
 | PCS Max Output/Input Power | Inverter power limits | disabled |
@@ -431,12 +431,15 @@ Session readings are created once a coupled wallbox reports a charging session; 
 |:---|:---:|:---:|:---|
 | Backup Reserve | Number | 0 - 100 % | Enhanced only |
 | Solar Surplus Threshold | Number | 0 - 100 % | Enhanced only |
+| EMS LED Brightness | Number | 10 - 100 % | Enhanced only, `HJ31` only |
 | Work Mode | Select | Self-use / AI Schedule | Enhanced only |
 | Heating Rod Target Power | Number | 0 - 9000 W (by model) | Enhanced only |
 | Heating Rod Target Temperature | Number | 10 - 80 °C | Enhanced only |
 | Heating Rod Mode | Select | Off / Solar / Manual | Enhanced only |
 
 Backup Reserve and Solar Surplus Threshold are sent to the PowerOcean as one pair, so each write repeats the value of the other. If the unit has not reported the other value, the write is refused and nothing is sent. The message names the missing value and points to the EcoFlow app. Backup Reserve is refused for as long as the Solar Surplus Threshold is missing, and the Solar Surplus Threshold for as long as the Backup Reserve is missing. A PowerOcean Plus `R372` does not send the Solar Surplus Threshold in that message. In the two diagnostics downloads from one unit it arrives in another report field that moves in the same second as a change in the EcoFlow app, so the integration reads that field as the Solar Surplus Threshold when the unit sends no value the other way. Writing the pair from Home Assistant on that unit was tested on v1.26.1-beta.2: each value reached the unit in the same second and the other value stayed where it was.
+
+EMS LED Brightness sets the brightness of the PowerOcean's LED, from 10 to 100 %, the range the EcoFlow app offers. It is a configuration entity and exists only on an `HJ31` in Enhanced Mode, the one model on which the app's write was recorded: the unit acknowledged it and reported the new level within a second. Writing it from Home Assistant has not been tried on any unit yet, so a note from an `HJ31` owner who uses it would settle it. Other models keep the EMS LED Brightness sensor only.
 
 ---
 

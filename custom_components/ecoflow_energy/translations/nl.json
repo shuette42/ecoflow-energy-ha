@@ -3799,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Instelwaarde batterijvermogen"
+      },
+      "ems_led_brightness": {
+        "name": "LED-helderheid"
       }
     },
     "select": {

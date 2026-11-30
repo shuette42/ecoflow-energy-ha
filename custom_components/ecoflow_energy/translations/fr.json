@@ -3799,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Consigne de puissance de la batterie"
+      },
+      "ems_led_brightness": {
+        "name": "Luminosité LED"
       }
     },
     "select": {

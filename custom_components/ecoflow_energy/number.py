@@ -62,6 +62,7 @@ from .ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
     schedule_power_max_w,
     schedule_power_min_w,
+    supports_powerocean_led_write,
 )
 from .ecoflow.delta3_commands import (
     BACKUP_RESERVE_SOC_KEY,
@@ -869,6 +870,23 @@ class EcoFlowNumber(
         key = self._definition.key
         int_value = int(value)
 
+        if key == "ems_led_brightness":
+            # LED brightness (Discussion #638), cmd 96/119. The device echoes
+            # the level on 96/8 within a second; the optimistic value covers
+            # that gap and a write of the level already set, which gets no echo.
+            if int_value != value:
+                raise_set_rejected(self.entity_id, "whole numbers only")
+            try:
+                ok = await self.coordinator.async_set_powerocean_led_brightness(
+                    int_value
+                )
+            except ValueError as err:
+                raise_set_rejected(self.entity_id, str(err))
+            if not ok:
+                raise_set_failed(self.entity_id)
+            self._apply_optimistic_number(value)
+            return
+
         if key in ("heating_rod_target_power_w", "heating_rod_target_temp_c"):
             # PowerGlow heating rod (#7). No optimistic apply: the coordinator
             # returns only once the rod's own 212/8 report carries the value,
@@ -1205,7 +1223,9 @@ def _get_number_defs(
     if device_type == DEVICE_TYPE_DELTA:
         return DELTA2MAX_NUMBERS
     if device_type == DEVICE_TYPE_POWEROCEAN:
-        return POWEROCEAN_NUMBERS
+        if supports_powerocean_led_write(device_sn):
+            return POWEROCEAN_NUMBERS
+        return [d for d in POWEROCEAN_NUMBERS if d.key != "ems_led_brightness"]
     if device_type == DEVICE_TYPE_SMARTPLUG:
         return SMARTPLUG_NUMBERS
     if device_type == DEVICE_TYPE_STREAM:

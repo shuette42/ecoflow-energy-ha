@@ -2813,6 +2813,21 @@ POWEROCEANLOCALONLY_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 ]
 
 POWEROCEAN_NUMBERS: list[EcoFlowNumberDef] = [
+    # LED brightness, cmd 96/119 (Discussion #638). Same key and name as the
+    # sensor of the same value; created only for the prefixes in
+    # POWEROCEAN_LED_WRITE_PREFIXES (see _get_number_defs in number.py).
+    EcoFlowNumberDef(
+        "ems_led_brightness",
+        "EMS LED Brightness",
+        "ems_led_brightness",
+        "%",
+        "mdi:brightness-6",
+        10,
+        100,
+        1,
+        enhanced_only=True,
+        entity_category="config",
+    ),
     # Backup-Reserve (App-slider): minimum SoC kept in reserve. Wire field 2
     # in cmd_id=112 SysBatChgDsgSet, sent as an app-replay payload (fields 1, 2,
     # 3 and 4; except R37x: fields 1, 2 and 4).

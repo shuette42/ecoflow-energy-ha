@@ -3799,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Battery Power Setpoint"
+      },
+      "ems_led_brightness": {
+        "name": "LED Brightness"
       }
     },
     "select": {

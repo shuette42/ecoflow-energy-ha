@@ -3799,6 +3799,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Moc zadana baterii"
+      },
+      "ems_led_brightness": {
+        "name": "Jasność LED"
       }
     },
     "select": {
