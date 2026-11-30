@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 
 - Stream and Stream Micro, Standard Mode: Grid Connection State shows "grid_in" when the unit reports it, instead of staying unknown. Other states stay unknown until one has been seen. (Ref #702)
 - Diagnostics: the id of a linked Stream system is masked in recorded frames. (Ref #753)
+- The raw data recording for an unsupported device retries a failed start on its own while the recording window is open, and diagnostics show why it has not started and whether the EcoFlow cloud listed the device as offline. (Ref #791)
 
 ## [1.29.0] - 2026-11-29
 

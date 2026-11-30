@@ -132,7 +132,9 @@ class AppApiClient:
         )
         return True
 
-    async def get_device_list(self) -> list[dict[str, Any]]:
+    async def get_device_list(
+        self, *, log_failures: bool = True
+    ) -> list[dict[str, Any]]:
         """Fetch the list of bound and shared devices.
 
         Returns a normalized list of device dicts compatible with
@@ -142,8 +144,11 @@ class AppApiClient:
                 ...,
             ]
 
-        Returns an empty list on failure.
+        Returns an empty list on failure. ``log_failures=False`` logs a
+        failure at debug level instead of warning, for callers where the
+        list is a diagnostics aid the user cannot act on.
         """
+        log_failure = _LOGGER.warning if log_failures else _LOGGER.debug
         if not self._token:
             _LOGGER.debug("App API: no token, cannot fetch device list")
             return []
@@ -158,7 +163,7 @@ class AppApiClient:
                 body = await resp.json()
 
                 if str(body.get("code")) != "0":
-                    _LOGGER.warning(
+                    log_failure(
                         "App API device list: code=%s msg=%s",
                         body.get("code"),
                         body.get("message"),
@@ -173,7 +178,7 @@ class AppApiClient:
                 return _parse_device_response(data)
 
         except (aiohttp.ClientError, TimeoutError) as exc:
-            _LOGGER.warning("App API device list failed: %s", exc)
+            log_failure("App API device list failed: %s", exc)
             return []
 
     async def get_powerpulse_orders(self, serial: str) -> list[dict[str, Any]]:

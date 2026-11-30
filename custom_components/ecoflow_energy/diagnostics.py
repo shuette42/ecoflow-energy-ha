@@ -30,6 +30,7 @@ from .const import (
     CONF_SECRET_KEY,
     CONF_UNIT_ID,
     DATA_DEVICE_PROBES,
+    DATA_PROBE_START_STATE,
     DATA_SKIPPED_DEVICES,
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_POWEROCEAN,
@@ -466,6 +467,39 @@ def _local_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any
     return _redact_serials(diagnostics, tails=_serial_tails(serials))
 
 
+_START_FAILURE_TEXT = {
+    "sign_in_refused": "the EcoFlow sign-in refused the account",
+    "sign_in_no_answer": "the EcoFlow sign-in did not answer",
+    "credential_fetch_failed": ("fetching the connection credentials did not succeed"),
+}
+
+
+def _probe_start_hint(state: Any) -> str:
+    """Word the hint for a capture whose start is being retried."""
+    if state.gave_up:
+        return (
+            "the raw capture is switched on, but the EcoFlow sign-in refused "
+            f"the account {state.refusals_in_row} times in a row, so the "
+            "capture stopped trying. Check the account sign-in, then reload "
+            "the integration entry."
+        )
+    reason = _START_FAILURE_TEXT.get(
+        state.last_failure, "signing in or fetching the credentials did not succeed"
+    )
+    if state.next_attempt_at is None:
+        retry = "Reloading the integration entry tries again right away."
+    else:
+        minutes = max(1, round((state.next_attempt_at - time.time()) / 60))
+        retry = (
+            f"The integration tries again on its own in about {minutes} "
+            "minutes; reloading the integration entry tries again right away."
+        )
+    return (
+        "the raw capture is switched on, but no session has started for this "
+        f"device yet: {reason} (attempt {state.attempts}). {retry}"
+    )
+
+
 async def _skipped_devices_diagnostics(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -490,6 +524,7 @@ async def _skipped_devices_diagnostics(
     session = async_get_clientsession(hass) if has_dev_creds else None
 
     probe_by_sn = {probe.device_sn: probe for probe in (probes or [])}
+    start_state = hass.data.get(DATA_PROBE_START_STATE, {}).get(entry.entry_id)
 
     result: list[dict[str, Any]] = []
     for item in skipped_devices:
@@ -555,20 +590,30 @@ async def _skipped_devices_diagnostics(
                     "on in the integration options, let the device report, then "
                     "download diagnostics again"
                 )
-            else:
+            elif start_state is None:
                 # The capture is on and inside its window, and a probe that
                 # failed to connect is kept and reports its own reason above.
                 # So what is left is a probe that never started at all.
                 hint = (
                     "the raw capture is switched on, but no session was "
                     "started for this device: signing in or fetching the "
-                    "connection credentials did not succeed"
+                    "connection credentials did not succeed; reloading the "
+                    "integration entry tries again"
                 )
+            else:
+                hint = _probe_start_hint(start_state)
             out["raw_capture"] = {
                 "status": "no probe running for this device",
                 "capture_enabled": raw_capture_window_open(entry.data),
                 "hint": hint,
             }
+            if start_state is not None and raw_capture_window_open(entry.data):
+                out["raw_capture"]["start_attempts"] = start_state.attempts
+                out["raw_capture"]["last_start_failure"] = start_state.last_failure
+                if start_state.next_attempt_at is not None:
+                    out["raw_capture"]["next_start_attempt_in_s"] = max(
+                        0, round(start_state.next_attempt_at - time.time())
+                    )
 
         if not has_dev_creds:
             if not probe_eligible:

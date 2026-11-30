@@ -28,6 +28,7 @@ from .const import (
     CONF_RAW_CAPTURE,
     CONF_RAW_CAPTURE_UNTIL,
     DATA_DEVICE_PROBES,
+    DATA_PROBE_START_STATE,
     DATA_SKIPPED_DEVICES,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_POWEROCEAN,
@@ -48,7 +49,9 @@ from .const import (
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .device_probe import (
+    ProbeStartState,
     UnroutedDeviceProbe,
+    async_retry_probe_start,
     async_start_probe_watchdog,
     async_start_probes,
 )
@@ -746,11 +749,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
         if device.get("probe_eligible", True)
     ]
     if capture_on and probe_devices:
+        probe_email = entry.data.get(CONF_EMAIL, "")
+        probe_password = entry.data.get(CONF_PASSWORD, "")
+        start_state = ProbeStartState()
         probes = await async_start_probes(
-            hass,
-            probe_devices,
-            entry.data.get(CONF_EMAIL, ""),
-            entry.data.get(CONF_PASSWORD, ""),
+            hass, probe_devices, probe_email, probe_password, state=start_state
         )
         hass.data.setdefault(DATA_DEVICE_PROBES, {})[entry.entry_id] = probes
 
@@ -758,9 +761,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
         # window gets dropped at some point. Its client cannot rebuild one
         # on its own - the broker refuses a client id it has already seen -
         # so without this the recording ends at the first drop and usually
-        # arrives empty.
-        if probes:
-            entry.async_on_unload(async_start_probe_watchdog(hass, probes))
+        # arrives empty. Started even with no probe yet: a retried start
+        # appends to the same list, and walking an empty list costs nothing.
+        entry.async_on_unload(async_start_probe_watchdog(hass, probes))
 
         # Probes hold live WSS connections and their own paho threads. If
         # setup fails after this point, async_unload_entry never runs, so
@@ -772,6 +775,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
                 await probe.async_stop()
 
         entry.async_on_unload(_stop_orphaned_probes)
+
+        # A start that failed (sign-in refused or unanswered, no
+        # credentials) is retried inside the window instead of waiting for a
+        # reload. Registered after _stop_orphaned_probes on purpose: Home
+        # Assistant runs on_unload callbacks last-registered first, so the
+        # retry is stopped before the orphan cleanup pops the probe list.
+        if not probes:
+            hass.data.setdefault(DATA_PROBE_START_STATE, {})[entry.entry_id] = (
+                start_state
+            )
+            entry.async_on_unload(
+                async_retry_probe_start(
+                    hass,
+                    entry,
+                    probes,
+                    probe_devices,
+                    probe_email,
+                    probe_password,
+                    start_state,
+                )
+            )
 
     # Bound to the window, not to the probes. The deeper frame buffers run on
     # every configured device, so an account whose devices are all supported
@@ -848,6 +872,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> 
         str, EcoFlowDeviceCoordinator | EcoFlowLocalModbusCoordinator
     ] = hass.data[DOMAIN].pop(entry.entry_id, {})
     hass.data.get(DATA_SKIPPED_DEVICES, {}).pop(entry.entry_id, None)
+    # Before the probe list goes: a start retry finishing inside one of the
+    # awaits below would otherwise append to a list nobody stops any more.
+    # With the flag up, the attempt stops its own probes instead.
+    start_state: ProbeStartState | None = hass.data.get(DATA_PROBE_START_STATE, {}).pop(
+        entry.entry_id, None
+    )
+    if start_state is not None:
+        start_state.stopped = True
     probes: list[UnroutedDeviceProbe] = hass.data.get(DATA_DEVICE_PROBES, {}).pop(
         entry.entry_id, []
     )

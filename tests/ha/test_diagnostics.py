@@ -18,6 +18,7 @@ from custom_components.ecoflow_energy.const import (
     CONF_RAW_CAPTURE,
     CONF_RAW_CAPTURE_UNTIL,
     CONF_SECRET_KEY,
+    DATA_PROBE_START_STATE,
     DATA_SKIPPED_DEVICES,
     DOMAIN,
     MODE_STANDARD,
@@ -32,6 +33,7 @@ from custom_components.ecoflow_energy.const import (
     UNKNOWN_FIELD_NUMBERS_MAX,
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
+from custom_components.ecoflow_energy.device_probe import ProbeStartState
 from custom_components.ecoflow_energy.diagnostics import (
     REDACTED,
     _device_diagnostics,
@@ -2169,6 +2171,69 @@ class TestUnroutedDeviceCapture:
 
         assert capture["capture_enabled"] is True
         assert "did not succeed" in capture["hint"]
+
+    async def _retrying_capture(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        state: Any,
+        now: float,
+    ) -> dict[str, Any]:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                **enhanced_config_entry.data,
+                CONF_RAW_CAPTURE: True,
+                CONF_RAW_CAPTURE_UNTIL: now + 3600,
+            },
+            unique_id="capture-retry@example.com",
+        )
+        hass.data.setdefault(DATA_PROBE_START_STATE, {})[entry.entry_id] = state
+        with patch(
+            "custom_components.ecoflow_energy.const.time.time", return_value=now
+        ):
+            return (
+                await _skipped_devices_diagnostics(hass, entry, self._skipped(), [])
+            )[0]["raw_capture"]
+
+    async def test_a_retried_start_names_reason_attempt_and_minutes(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """The owner sees why, how often, and that it tries again (#791)."""
+        now = 1_800_000_000.0
+        state = ProbeStartState(
+            attempts=2, last_failure="sign_in_no_answer", next_attempt_at=now + 900
+        )
+
+        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
+
+        assert capture["start_attempts"] == 2
+        assert capture["last_start_failure"] == "sign_in_no_answer"
+        assert capture["next_start_attempt_in_s"] == 900
+        assert "did not answer (attempt 2)" in capture["hint"]
+        assert "in about 15 minutes" in capture["hint"]
+
+    async def test_a_refused_account_says_check_and_reload(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        now = 1_800_000_000.0
+        state = ProbeStartState(
+            attempts=3,
+            refusals_in_row=3,
+            last_failure="sign_in_refused",
+            gave_up=True,
+        )
+
+        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
+
+        assert "next_start_attempt_in_s" not in capture
+        assert "refused the account 3 times" in capture["hint"]
+        assert "reload the integration entry" in capture["hint"]
 
     async def test_expired_window_reads_as_off_not_as_a_failure(
         self,
