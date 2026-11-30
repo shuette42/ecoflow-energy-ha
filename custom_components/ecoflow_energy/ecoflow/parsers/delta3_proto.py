@@ -22,6 +22,8 @@ integer rounding exist exactly once.
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from .delta3_http import parse_delta3_http_quota
@@ -388,41 +390,94 @@ def parse_delta3_bms_heartbeat(fields: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def parse_delta3_get_reply(payload: bytes) -> dict[str, Any] | None:
+# Status fields a full-read answer never supplies. The state of charge: the
+# bundled copy mostly holds 0 while the next push reads 15 to 51 %. The
+# remaining discharge time: nothing requests another full read while the
+# pushes keep coming, so the connect-time estimate would stay on the entity
+# through hours of discharge and charging alike (#791).
+_GET_REPLY_DROPPED_FIELDS: tuple[str, ...] = ("cms_batt_soc", "cms_dsg_rem_time")
+
+
+def _non_finite(value: Any) -> bool:
+    """True for an infinite or NaN float, also in its JSON spelling ("Infinity")."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    return isinstance(value, str) and value.strip().lower() in _NON_FINITE_SPELLINGS
+
+
+_NON_FINITE_SPELLINGS = frozenset(
+    {"inf", "+inf", "-inf", "infinity", "+infinity", "-infinity", "nan"}
+)
+
+
+def _finite_only(value: Any) -> Any:
+    """Drop infinite and NaN floats, nested messages and repeated fields included.
+
+    A field is dropped. An item of a repeated field becomes None instead,
+    because its position says which socket it is.
+    """
+    if isinstance(value, dict):
+        return {k: _finite_only(v) for k, v in value.items() if not _non_finite(v)}
+    if isinstance(value, (str, bytes, bytearray)):
+        return value
+    if isinstance(value, Iterable):
+        return [None if _non_finite(v) else _finite_only(v) for v in value]
+    return value
+
+
+def parse_delta3_get_reply(
+    payload: bytes,
+    on_header: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any] | None:
     """Parse a bundled full-read answer (get_reply topic) into flat sensor keys.
 
     One answer carries the status frame (254/21), the battery heartbeat (32/2)
     and one BMS report (32/50) per pack, each in its own header. Every header
     goes through the same parser as its pushed counterpart, so the keys are the
-    push keys, with two exceptions for the state of charge:
+    push keys, with these exceptions:
 
-    - The status copy in a bundle mostly holds 0 for `cms_batt_soc` while the
-      next push reads 15 to 51 %, so its value is dropped.
+    - The status fields in `_GET_REPLY_DROPPED_FIELDS` (state of charge,
+      remaining discharge time) are removed before parsing.
     - The battery heartbeat copies in one bundle disagree with each other, so
       that header is skipped. It carries nothing but the state of charge.
+    - Every status header is parsed; the first one that yields a key keeps it.
 
     The state of charge therefore keeps the pushed reports as its only source.
     Extra battery packs return nothing from `parse_delta3_bms_heartbeat`, so
-    only the built-in pack fills the `bms_` keys whatever its position. Returns
-    None when no header yields a value.
+    only the built-in pack fills the `bms_` keys whatever its position.
+    Infinite and NaN values are dropped before any rounding, and a header that
+    still fails is skipped without costing the others. ``on_header`` receives
+    every decoded header's mapping (the unknown-field record). Returns None
+    when no header yields a value or the envelope does not decode.
     """
     from ..const import DEVICE_TYPE_DELTA3
-    from ..proto.runtime import decode_proto_runtime_headers
+    from ..proto import runtime
+
+    try:
+        results = runtime.decode_proto_runtime_headers(
+            payload, device_type=DEVICE_TYPE_DELTA3
+        )
+    except Exception:  # noqa: BLE001 - a malformed answer must never cost ingest
+        _LOGGER.debug("DELTA 3 bundle: envelope not decodable", exc_info=True)
+        return None
 
     merged: dict[str, Any] = {}
-    display_seen = False
-    for result in decode_proto_runtime_headers(payload, device_type=DEVICE_TYPE_DELTA3):
-        fields = {k: v for k, v in result.mapped.items() if not k.startswith("_")}
+    for result in results:
+        if on_header is not None:
+            on_header(result.mapped)
+        fields = _finite_only(
+            {
+                k: v
+                for k, v in result.mapped.items()
+                if not k.startswith("_") and k not in _GET_REPLY_DROPPED_FIELDS
+            }
+        )
         try:
             if result.mapped.get("_is_delta3_display"):
-                if display_seen:
-                    continue
-                display_seen = True
-                parsed = parse_delta3_display_property(fields)
-                parsed.pop("cms_batt_soc", None)
-                merged.update(parsed)
+                for key, value in parse_delta3_display_property(fields).items():
+                    merged.setdefault(key, value)
             elif result.mapped.get("_is_delta3_bms_heartbeat"):
                 merged.update(parse_delta3_bms_heartbeat(fields))
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             _LOGGER.debug("DELTA 3 bundle: header %s skipped", result.parse_path)
     return merged or None

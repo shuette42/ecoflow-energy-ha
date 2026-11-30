@@ -58,7 +58,6 @@ _ALLOWED = {
     "ac_in_w",
     "ac_in_energy_kwh",
     "out_energy_kwh",
-    "dsg_remain_time_min",
     "max_charge_soc_pct",
     "min_discharge_soc_pct",
     "bms_soh_pct",
@@ -197,9 +196,9 @@ class TestRecordedFrames:
         assert _at("17:03:27")["ac_in_w"] == 1934
         assert _at("17:03:27")["pow_in_sum_w"] == 1934
 
-    def test_limits_and_discharge_time_arrive_in_bundled_replies(self) -> None:
-        """The three fill only from the full-read answers, which are now read."""
-        bundled = {"max_charge_soc_pct", "min_discharge_soc_pct", "dsg_remain_time_min"}
+    def test_limits_arrive_in_bundled_replies(self) -> None:
+        """The two limits fill only from the full-read answers, which are now read."""
+        bundled = {"max_charge_soc_pct", "min_discharge_soc_pct"}
         by_topic = {
             topic: {
                 k
@@ -218,7 +217,6 @@ class TestRecordedFrames:
         latest = _route_at("17:02:26")
         assert latest["min_discharge_soc_pct"] == 10
         assert latest["max_charge_soc_pct"] == 90
-        assert latest["dsg_remain_time_min"] == 774
 
     def test_bundled_replies_never_set_the_state_of_charge(self) -> None:
         replies = [f for f in _FRAMES if f["topic"] == "get_reply"]
@@ -226,6 +224,14 @@ class TestRecordedFrames:
         # Positive control: the bundles do carry a state of charge.
         assert any("cms_batt_soc" in _parse(f) for f in replies)
         assert all("cms_batt_soc" not in _route(f) for f in replies)
+
+    def test_bundled_replies_never_set_the_discharge_time(self) -> None:
+        """774 min stayed after 1934 W of charging began; nothing refreshes it."""
+        replies = [f for f in _FRAMES if f["topic"] == "get_reply"]
+
+        # Positive control: the recorded bundle does carry the 774 min estimate.
+        assert _at("17:02:26")["dsg_remain_time_min"] == 774
+        assert all("dsg_remain_time_min" not in _route(f) for f in replies)
 
 
 class TestNoLinkedGroupId:
@@ -242,10 +248,10 @@ class TestNoLinkedGroupId:
 
 
 class TestReadOnlyEntitySet:
-    def test_exactly_the_31_sensors(self) -> None:
+    def test_exactly_the_30_sensors(self) -> None:
         keys = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)]
 
-        assert len(keys) == 31
+        assert len(keys) == 30
         assert set(keys) == _ALLOWED
         assert DELTA3_ULTRA_SENSOR_KEYS == _ALLOWED
 

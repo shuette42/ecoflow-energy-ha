@@ -7713,13 +7713,16 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # - SoC: 90 %, matching 53945 of 59960 mAh.
 # - Power: input equals output while AC passes through, one frame at 1934 W AC
 #   input. The two energy sensors integrate `ac_in_w` and `pow_out_sum_w`.
-# - Discharge runtime: 774 min at about 210 W from about 2700 Wh.
+# - Discharge runtime: 774 min at about 210 W from about 2700 Wh, but only in
+#   a full-read answer, and nothing requests one again while the reports keep
+#   coming. The entity would have kept 774 after 1934 W of charging began, so
+#   it stays off.
 # - Limits: the minimum discharge level moved 0 to 10 with the change in the
 #   app, and the battery holds at the 90 % maximum.
 # - Pack: -4.1 A at 53.2 V against a load of about 200 W, 16 cells, 60000 mAh
 #   design capacity, lifetime energy repeated by a second report.
-# The limits and the discharge time arrive only in the bundled answers to a
-# full read (`parse_delta3_get_reply`), never in the regular reports.
+# The limits arrive only in the bundled answers to a full read
+# (`parse_delta3_get_reply`), never in the regular reports.
 # Withheld until a frame shows them:
 # - AC output per socket: all of it arrives in one field and which socket that
 #   is stays unknown.
@@ -7740,7 +7743,6 @@ DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = frozenset(
         "ac_in_w",
         "ac_in_energy_kwh",
         "out_energy_kwh",
-        "dsg_remain_time_min",
         "max_charge_soc_pct",
         "min_discharge_soc_pct",
         "bms_soh_pct",

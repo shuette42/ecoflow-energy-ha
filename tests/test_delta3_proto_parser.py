@@ -791,6 +791,72 @@ class TestGetReplyBundle:
         assert parsed["bms_temp_c"] == 36.0
         assert "max_charge_soc_pct" not in parsed
 
+    def test_the_discharge_time_never_comes_from_a_bundle(self):
+        """Nothing refreshes a full read, so its runtime estimate would freeze."""
+        msg = _build_display_message()
+        msg.cms_chg_dsg_state = 1
+        msg.cms_dsg_rem_time = 774
+        frame = _build_frame(254, 21, msg.SerializeToString())
+        # Positive control: the push parser does read it from this frame.
+        decoded = decode_proto_runtime_headers(frame, device_type=DEVICE_TYPE_DELTA3)
+        assert (
+            parse_delta3_display_property(_fields(decoded[0]))["dsg_remain_time_min"]
+            == 774
+        )
+
+        parsed = parse_delta3_get_reply(frame)
+
+        assert parsed is not None
+        assert "dsg_remain_time_min" not in parsed
+
+    def test_a_later_status_copy_fills_keys_the_first_lacks(self):
+        first = Delta3DisplayProperty()
+        first.cms_batt_soc = 50
+        later = _build_display_message()
+        later.cms_max_chg_soc = 80
+        bundle = _build_frame(254, 21, first.SerializeToString()) + _build_frame(
+            254, 21, later.SerializeToString()
+        )
+
+        assert parse_delta3_get_reply(bundle)["max_charge_soc_pct"] == 80
+
+    def test_a_non_finite_value_keeps_the_rest_of_the_header(self):
+        msg = _build_display_message()
+        msg.pow_get_ac_out_list.pow_get_ac_out_item[0] = float("inf")
+        bundle = _build_frame(254, 21, msg.SerializeToString()) + _bundle_bms(
+            0, 36, 12_956
+        )
+
+        parsed = parse_delta3_get_reply(bundle)
+
+        assert parsed["max_charge_soc_pct"] == 100
+        assert parsed["bms_temp_c"] == 36.0
+
+    def test_a_failing_envelope_decode_returns_none(self, monkeypatch):
+        from ecoflow_energy.ecoflow.proto import runtime
+
+        def _overflow(_payload, device_type):
+            raise OverflowError("length varint past 2**63")
+
+        monkeypatch.setattr(runtime, "decode_proto_runtime_headers", _overflow)
+
+        assert parse_delta3_get_reply(self._bundle()) is None
+
+    def test_every_header_reaches_the_unknown_field_sink(self):
+        status = _build_display_message().SerializeToString() + encode_field_varint(
+            9000, 7
+        )
+        seen: list[dict] = []
+
+        parse_delta3_get_reply(
+            _build_frame(254, 21, status) + _bundle_bms(0, 36, 12_956),
+            on_header=seen.append,
+        )
+
+        assert len(seen) == 2
+        assert seen[0]["_cmd_key"] == "254/21"
+        assert 9000 in seen[0]["_unknown_fields"]
+
     def test_the_two_pack_recording_yields_pack_0_only(self):
         parsed = parse_delta3_get_reply(_TWO_PACK_FIXTURE.read_bytes())
 

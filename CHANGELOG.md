@@ -10,14 +10,14 @@ All notable changes to this project will be documented in this file.
 - Stream, Standard Mode: Battery Cycles, read from the unit's own report for its first battery pack. (Ref #702)
 - PowerOcean Plus, Enhanced Mode: eight read-only sensors for a coupled PowerHeat heat pump (outdoor, flow, return, zone A, zone B and hot water temperatures, hot water target temperature, and power). They turn unknown when the heat pump stops reporting for two minutes. Confirmed on one unit. Thanks to @GeriundBobby for the recordings. (Ref #707)
 - Smart Meter Dual CT (`ES81`): new Solar Clamp Power sensor for a solar clamp on the second CT channel, positive while the panels produce, created once the clamp reads non-zero. After a restart or reconnect it shows unknown until the meter reports the clamp again. (Ref #596)
-- DELTA 3 Ultra (`D511`) is recognised, read-only and in Enhanced Mode only, with 31 sensors. The readings check each other but have not yet been compared with the values in the EcoFlow app. Thanks to @JekZevs for the recording. (Ref #791)
+- DELTA 3 Ultra (`D511`) is recognised, read-only and in Enhanced Mode only, with 30 sensors. The readings check each other but have not yet been compared with the values in the EcoFlow app. Thanks to @JekZevs for the recording. (Ref #791)
 
 ### Fixed
 
 - Stream and Stream Micro, Standard Mode: Grid Connection State shows "grid_in" when the unit reports it, instead of staying unknown. Other states stay unknown until one has been seen. (Ref #702)
 - Diagnostics: the id of a linked Stream system is masked in recorded frames. (Ref #753)
 - Diagnostics for an unsupported device: when the raw data recording could not start because the sign-in or the credential fetch failed, the hint now says that reloading the integration entry starts it again. When the recording is connected but has received nothing and the EcoFlow cloud listed the device as offline at the start, diagnostics say so. A Developer Key entry that skips a model needing Enhanced Mode now names Enhanced Mode in the recording hint. (Ref #791)
-- DELTA 3 family in Enhanced Mode: the full-state answer is now read, so readings fill at connect instead of with the next full report. The battery level still comes only from the regular reports. The DELTA 3 Ultra gets its charge limit, discharge limit and remaining discharge time. (Ref #791)
+- DELTA 3 family in Enhanced Mode: the full-state answer is now read, so readings fill at connect instead of with the next full report. The battery level still comes only from the regular reports. The remaining discharge time also stays with the regular reports. The DELTA 3 Ultra gets its charge limit and discharge limit. (Ref #791)
 
 ## [1.29.0] - 2026-11-29
 

@@ -717,11 +717,13 @@ class MqttIngestMixin(_Base):
                     return parse_powerpulse_message(payload)
                 # DELTA 3 generation (#791): a full-read answer bundles the
                 # status frame, the battery heartbeat and one BMS report per
-                # pack. Every header is read; the state of charge is not,
-                # because the bundled copies hold a placeholder or disagree,
-                # so it stays with the pushed reports.
+                # pack. Every header is read; the state of charge and the
+                # remaining discharge time are not (a placeholder, and an
+                # estimate nothing refreshes), so they stay with the pushes.
                 if self.device_type == DEVICE_TYPE_DELTA3 and self._enhanced_mode:
-                    return parse_delta3_get_reply(payload)
+                    return parse_delta3_get_reply(
+                        payload, on_header=self._record_unknown_fields
+                    )
                 return self._parse_proto_device_data(payload)
             return None
 
