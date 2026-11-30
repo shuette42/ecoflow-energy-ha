@@ -1031,6 +1031,52 @@ def build_wallbox_charge_action_payload(
     )
 
 
+def build_wallbox_timer_task_enable_payload(
+    ev_sn: str,
+    device_sn: str,
+    *,
+    task_index: int,
+    enable: bool,
+    seq: int = 0,
+) -> bytes:
+    """Build EVChargingTimerTaskCfgSet (209/101): switch one PowerPulse 1
+    schedule task on or off.
+
+    Sent on the PowerOcean's own set topic, the same way the app writes it
+    (#789, one enable and one disable write of one recording). `pdata` is
+    field 1 the wallbox's 16-character serial and field 2 the task config,
+    which for on/off carries only field 1 = 2 (the app always sends 2), field
+    2 the task index and field 3 = 1 when enabling. Off is expressed by
+    leaving field 3 out, as the app does. No time, current or repeat field is
+    sent, so the rest of the task stays as the wallbox holds it.
+
+    Raises:
+        ValueError: if `task_index` is not a positive int, `enable` is not a
+            bool, or a serial is not 16 alphanumeric ASCII characters.
+    """
+    if type(task_index) is not int or task_index < 1:
+        raise ValueError(f"task_index must be a positive int, got {task_index!r}")
+    if type(enable) is not bool:
+        raise ValueError(f"enable must be a bool, got {enable!r}")
+    _validate_powerpulse_serial("ev_sn", ev_sn)
+    _validate_powerpulse_serial("device_sn", device_sn)
+    cfg = encode_field_varint(1, 2) + encode_field_varint(2, task_index)
+    if enable:
+        cfg += encode_field_varint(3, 1)
+    pdata = encode_field_bytes(1, ev_sn.encode("ascii")) + encode_field_bytes(2, cfg)
+    return _build_powerocean_set_envelope(
+        pdata,
+        cmd_id=101,
+        seq=seq,
+        device_sn=device_sn,
+        check_type=None,
+        product_id=1,
+        version=19,
+        source="android",
+        cmd_func=209,
+    )
+
+
 def build_work_mode_set_payload(work_mode: int, seq: int = 0) -> bytes:
     """Build SysWorkModeSet (cmd_id=98) for PowerOcean work mode selection.
 

@@ -1,0 +1,40 @@
+{
+  "source": "Issue #731/#789, reporter diagnostics, 2026-11-14 (PowerOcean Plus R372 with a PowerPulse 1), recorded while the app switched schedule task 2 on (18:48:02 UTC) and off again (18:50:30 UTC): the two 209/101 writes (task config field 1 = 2, field 2 the task index, field 3 = 1 only when enabling), the unit acknowledgements, and two 209/2 schedule reports, the first after the enable with the task already off again (field 3 absent), the second after the disable. The serial was already masked in the download. index is the position in the recorded frames. The acknowledgement of the disable is on record but left out, because its encoded bytes read like an identifier to the fixture check.",
+  "frames": [
+    {
+      "label": "app_enable",
+      "index": 104,
+      "topic": "set",
+      "ts_iso": "2026-11-14T18:48:02.917040+00:00",
+      "hex": "0a570a1a0a10585858585858585858585858585858581206080210021801102018602001280140d1014865501a580170f7a4ef407801800113880101ba0107616e64726f6964ca011058585858585858585858585858585858"
+    },
+    {
+      "label": "ack_enable",
+      "index": 105,
+      "topic": "set_reply",
+      "ts_iso": "2026-11-14T18:48:02.948656+00:00",
+      "hex": "0a4f0a147d672f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f6f7510601820200128013001380340d101486550145801600170f7a4ef407881ae01800103880101c2011058585858585858585858585858585858"
+    },
+    {
+      "label": "report_after_enable_off",
+      "index": 110,
+      "topic": "property",
+      "ts_iso": "2026-11-14T18:48:54.069081+00:00",
+      "hex": "0a5f0a265f450d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d4747455775557d54655f6d1415551f51add5fd5f10601820200128013001380340d10148025026580170d5b6a7027881ae01800103880101c2011058585858585858585858585858585858"
+    },
+    {
+      "label": "app_disable",
+      "index": 117,
+      "topic": "set",
+      "ts_iso": "2026-11-14T18:50:30.546547+00:00",
+      "hex": "0a560a180a1058585858585858585858585858585858120408021002102018602001280140d10148655018580170e096f794017801800113880101ba0107616e64726f6964ca011058585858585858585858585858585858"
+    },
+    {
+      "label": "report_after_disable",
+      "index": 132,
+      "topic": "property",
+      "ts_iso": "2026-11-14T18:53:38.213387+00:00",
+      "hex": "0a5f0a262c367e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e3434362406260e27162c1e6766266c22f4a78e2c10601820200128013001380340d10148025026580170a6bea7027881ae01800103880101c2011058585858585858585858585858585858"
+    }
+  ]
+}

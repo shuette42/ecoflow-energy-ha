@@ -3073,6 +3073,9 @@ POWERPULSE1_CONTROL_KEYS: frozenset[str] = POWERPULSE1_SWITCH_KEYS | {
     "ev_charge_mode",
     "ev_start_charging",
     "ev_stop_charging",
+    # The schedule task on/off switches (#789), one per reported task; the
+    # gate is checked under this one name.
+    "ev_schedule_enabled",
 }
 
 

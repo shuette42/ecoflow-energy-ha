@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from base64 import b64decode
-from typing import Any
+from typing import Any, Literal
 
 from ..const import device_log_tag
 from .powerocean_http import (
@@ -1187,11 +1187,56 @@ def remap_ev_timer_task_keys(raw: dict[str, Any]) -> dict[str, Any]:
         if raw.get("ev_sn") is None:
             return {}
         tasks = []
-    return {
-        EV_TASK_LIST_KEY: [
-            _ev_task_entry(task) for task in tasks if isinstance(task, dict)
-        ]
+    entries = [task for task in tasks if isinstance(task, dict)]
+    remapped: dict[str, Any] = {
+        EV_TASK_LIST_KEY: [_ev_task_entry(task) for task in entries],
+        # Private (not shown by the list sensor): the task type per index,
+        # which decides whether a task gets an on/off switch, and the wallbox
+        # the list belongs to, which ties a write's confirmation to it (#789).
+        EV_TASK_TYPES_KEY: {
+            task["task_index"]: task.get("type")
+            for task in entries
+            if type(task.get("task_index")) is int
+        },
     }
+    if isinstance(raw.get("ev_sn"), str):
+        remapped[EV_TASK_SN_KEY] = raw["ev_sn"]
+    return remapped
+
+
+# Private keys of the 209/2 report (#789), see `remap_ev_timer_task_keys`.
+EV_TASK_TYPES_KEY = "_ev_task_types"
+EV_TASK_SN_KEY = "_ev_task_sn"
+
+# The only task type on record (a charging window with a current); every
+# other type gets no switch and its write is refused.
+EV_TASK_TYPE_SWITCHABLE = 1
+
+
+def ev_task_write_refusal(
+    data: dict[str, Any], task_index: int, enable: bool
+) -> Literal["missing", "type", "unchanged"] | None:
+    """Return why switching wallbox schedule task `task_index` must not be sent.
+
+    `missing`: the last list does not carry the task (or no list yet).
+    `type`: the task is not a type 1 charging window. `unchanged`: the list
+    already reports the target state, so there is nothing to send. None: send.
+    """
+    tasks = data.get(EV_TASK_LIST_KEY)
+    if not isinstance(tasks, list):
+        return "missing"
+    entry = next(
+        (t for t in tasks if isinstance(t, dict) and t.get("task") == task_index),
+        None,
+    )
+    if entry is None:
+        return "missing"
+    types = data.get(EV_TASK_TYPES_KEY)
+    if not isinstance(types, dict) or types.get(task_index) != EV_TASK_TYPE_SWITCHABLE:
+        return "type"
+    if entry.get("enabled") is enable:
+        return "unchanged"
+    return None
 
 
 def remap_timer_task_keys(

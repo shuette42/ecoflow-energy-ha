@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
 - Stream, Standard Mode: Battery Cycles, read from the unit's own report for its first battery pack. (Ref #702)
 - PowerOcean Plus, Enhanced Mode: eight read-only sensors for a coupled PowerHeat heat pump (outdoor, flow, return, zone A, zone B and hot water temperatures, hot water target temperature, and power). They turn unknown when the heat pump stops reporting for two minutes. Confirmed on one unit. Thanks to @GeriundBobby for the recordings. (Ref #707)
 
+- PowerPulse 1 on a PowerOcean: one switch per charging schedule turns a schedule made in the app on or off, confirmed by the wallbox's schedule list. Switching one on arms a charge from the grid at its next window. Not yet tried from Home Assistant. (Ref #789)
+
 ### Fixed
 
 - Stream and Stream Micro, Standard Mode: Grid Connection State shows "grid_in" when the unit reports it, instead of staying unknown. Other states stay unknown until one has been seen. (Ref #702)

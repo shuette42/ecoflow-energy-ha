@@ -19,6 +19,7 @@ import pytest
 from ecoflow_energy.ecoflow.const import DEVICE_TYPE_POWEROCEAN
 from ecoflow_energy.ecoflow.parsers.powerocean_proto import (
     EV_TASK_LIST_KEY,
+    ev_task_write_refusal,
     remap_ev_charging_keys,
     remap_ev_timer_task_keys,
 )
@@ -177,7 +178,12 @@ def _schedule_from_frame(frame: bytes) -> dict:
     mapped = [r.mapped for r in results if r.mapped.get("_is_ev_timer_task")]
     assert mapped, "the 209/2 header was not routed"
     raw = {k: v for k, v in mapped[0].items() if not k.startswith("_")}
-    return remap_ev_timer_task_keys(raw)
+    return _public(remap_ev_timer_task_keys(raw))
+
+
+def _public(remapped: dict) -> dict:
+    """The keys the list sensor publishes; the private 209/2 keys (#789) aside."""
+    return {k: v for k, v in remapped.items() if not k.startswith("_")}
 
 
 def _task(current_a: int, window: str, repeat: str, weekdays: list[str]) -> dict:
@@ -232,7 +238,9 @@ class TestChargingSchedule:
     def test_a_report_with_the_wallbox_and_no_task_is_an_empty_schedule(
         self,
     ) -> None:
-        assert remap_ev_timer_task_keys({"ev_sn": "X" * 16}) == {EV_TASK_LIST_KEY: []}
+        assert _public(remap_ev_timer_task_keys({"ev_sn": "X" * 16})) == {
+            EV_TASK_LIST_KEY: []
+        }
 
     def test_a_report_with_nothing_in_it_yields_nothing(self) -> None:
         assert remap_ev_timer_task_keys({}) == {}
@@ -268,7 +276,7 @@ class TestChargingSchedule:
             {"ev_time_task_cfg": [{"task_index": 2, "time_mode": 66, "time_param": 0}]}
         )
 
-        assert result == {
+        assert _public(result) == {
             EV_TASK_LIST_KEY: [
                 {
                     "task": 2,
@@ -280,3 +288,50 @@ class TestChargingSchedule:
                 }
             ]
         }
+
+
+def _task_list(*tasks: dict) -> dict:
+    """The store keys a 209/2 report with `tasks` leaves behind (#789)."""
+    return remap_ev_timer_task_keys(
+        {"ev_sn": "X" * 16, "ev_time_task_cfg": list(tasks)}
+    )
+
+
+class TestTaskWriteRefusal:
+    """`ev_task_write_refusal`: which schedule switch writes are never sent
+    (#789), decided on the keys the parser itself stores."""
+
+    def test_no_list_yet_is_missing(self) -> None:
+        assert ev_task_write_refusal({}, 2, True) == "missing"
+
+    def test_task_not_in_the_last_list_is_missing(self) -> None:
+        data = _task_list({"task_index": 1, "type": 1})
+
+        assert ev_task_write_refusal(data, 2, True) == "missing"
+
+    @pytest.mark.parametrize("task_type", [2, 0, None])
+    def test_a_task_that_is_not_type_1_is_refused(self, task_type: int | None) -> None:
+        """Only type 1 is on record; type 2, a zero and an absent type are
+        refused in both directions."""
+        task = {"task_index": 2, "is_enable": True}
+        if task_type is not None:
+            task["type"] = task_type
+        data = _task_list(task)
+
+        assert ev_task_write_refusal(data, 2, False) == "type"
+        assert ev_task_write_refusal(data, 2, True) == "type"
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_the_reported_state_sends_nothing(self, enabled: bool) -> None:
+        data = _task_list({"task_index": 2, "type": 1, "is_enable": enabled})
+
+        assert ev_task_write_refusal(data, 2, enabled) == "unchanged"
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_the_other_state_is_sent(self, enabled: bool) -> None:
+        data = _task_list(
+            {"task_index": 1, "type": 2, "is_enable": not enabled},
+            {"task_index": 2, "type": 1, "is_enable": enabled},
+        )
+
+        assert ev_task_write_refusal(data, 2, not enabled) is None

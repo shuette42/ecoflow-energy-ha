@@ -597,6 +597,21 @@ class StateApplyMixin(_Base):
             required_key, required_value = record.require
             if parsed.get(required_key) != required_value:
                 return
+        if record.task_index is not None:
+            # A schedule task on/off (#789): the task's entry in the list.
+            tasks = parsed.get(record.state_key)
+            if not isinstance(tasks, list):
+                return
+            target = bool(record.expected_value)
+            for task in tasks:
+                if (
+                    isinstance(task, dict)
+                    and task.get("task") == record.task_index
+                    and task.get("enabled") is target
+                ):
+                    record.future.set_result(float(target))
+                    return
+            return
         if record.expected_value is not None:
             if record.state_key not in parsed:
                 return

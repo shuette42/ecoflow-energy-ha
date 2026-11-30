@@ -3219,6 +3219,9 @@
       "scheduled_charge_task": {
         "name": "Scheduled Charge Task {slot}"
       },
+      "ev_schedule_enabled": {
+        "name": "Wallbox Schedule {index}"
+      },
       "scheduled_discharge_task": {
         "name": "Scheduled Discharge Task {slot}"
       },

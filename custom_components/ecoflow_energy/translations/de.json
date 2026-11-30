@@ -3219,6 +3219,9 @@
       "scheduled_charge_task": {
         "name": "Geplante Ladeaufgabe {slot}"
       },
+      "ev_schedule_enabled": {
+        "name": "Wallbox-Zeitplan {index}"
+      },
       "scheduled_discharge_task": {
         "name": "Geplante Entladeaufgabe {slot}"
       },

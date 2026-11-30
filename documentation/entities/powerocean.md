@@ -45,7 +45,8 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 > five readings describe the **current charging session** and reset when the next
 > one starts, so the session energy restarts at 0 each time. It is a
 > `total_increasing` sensor, so Home Assistant books each restart as a new
-> cycle. A PowerPulse 1 also gets four controls and two buttons, see
+> cycle. A PowerPulse 1 also gets four controls, two buttons and a switch for
+> each of its charging schedules, see
 > [Wallbox Controls](#wallbox-controls-powerpulse-1-enhanced-mode).
 >
 > **The PowerPulse 2 is a device of its own** and is not listed here. It
@@ -83,7 +84,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 310 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 310 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A coupled PowerPulse 1 adds one switch for each charging schedule it reports, not counted here. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 
@@ -422,6 +423,21 @@ Created once the PowerOcean reports the settings of a coupled PowerPulse 1, and 
 | Wallbox Stop Charging | Button | Ends the running charging session, as in the EcoFlow app | enabled |
 
 The two buttons are created once the PowerOcean reports the wallbox's charging status. A press is sent only in a matching state: Start while Wallbox Charging Status reads Charging session ended or Vehicle connected, Stop while it reads Charging or Paused by Charger. In any other state Home Assistant shows an error and sends nothing. After a press Home Assistant waits up to 20 seconds for Wallbox Charging Status to follow (Charging or Paused by Charger after a start, Charging session ended or Unplugged after a stop) and shows an error if it does not. The buttons are not counted in the totals above.
+
+### Wallbox schedule switches
+
+| Entity | Type | Description | Default |
+|:---|:---:|:---|:---:|
+| Wallbox Schedule 1 | Switch | Turns charging schedule 1 of the wallbox on or off, as the on/off toggle of that schedule in the EcoFlow app | enabled |
+
+One switch for each charging schedule the wallbox reports in its schedule list (the `tasks` attribute of Wallbox Charging Schedule). The number in the name is the schedule's own number from that list, so a single schedule can be Wallbox Schedule 2. A schedule created later in the app gets its switch when the list next carries it. A schedule deleted in the app leaves its switch unavailable.
+
+- **Switching a schedule on arms a charge from the grid.** The wallbox then charges at the schedule's current when its next window opens, drawing from the grid as needed. Switching a schedule off while its window is running may or may not end the session that is already charging.
+- **The state is the wallbox's own.** After a change Home Assistant waits up to 20 seconds for the wallbox's schedule list to show the new state. If it does not, Home Assistant shows an error and the switch keeps the reported state. A second wallbox change while one is still waiting is refused.
+- **Creating, deleting and editing a schedule stays in the EcoFlow app.** The switch only turns an existing schedule on or off. The time window, the current and the repeat days are set in the app.
+- **Not yet tried from Home Assistant.** The switch sends the same message the app sends for this toggle, as seen in an owner's recording of the app. Nobody has switched a schedule from Home Assistant yet.
+
+These switches are not counted in the totals above, because their number follows the schedules set up in the app.
 
 ---
 
