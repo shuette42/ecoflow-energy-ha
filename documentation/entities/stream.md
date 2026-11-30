@@ -2,11 +2,11 @@
 
 Full list of all entities created for Stream devices.
 
-**Models:** Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Pro (`BK12`), Stream Max (`BK41`), Stream AC (`BK51`), Stream Ultra X (`BK61`). All six share the sensor and binary-sensor set below. The hardware-confirmed writable controls are limited to the AC Pro, apart from the two AC outlet switches, which the Stream Ultra (`BK11`), the Stream Ultra X (`BK61`) and the Stream Pro (`BK12`) have as well: on the Ultra, outlet 1 is confirmed by a recording of the app and outlet 2 by an owner switching it from Home Assistant. On the Ultra X and the Stream Pro both outlets were recorded. On the other models Backup Reserve is no longer a number. The Backup Reserve sensor shows the value. The Stream Pro (`BK12`) has been seen in Enhanced Mode only. It has not been tried in Standard Mode. Which of the entities below fill on it is not confirmed yet. On one Stream Pro in Enhanced Mode, AC Current stayed unknown, also while the unit reported about 800 W at its grid connection: the unit did not send a current reading.
+**Models:** Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Pro (`BK12`), Stream Max (`BK41`), Stream AC (`BK51`), Stream Ultra X (`BK61`). All six share the sensor and binary-sensor set below. The hardware-confirmed writable controls are limited to the AC Pro, apart from LED Brightness, which the Stream Ultra (`BK11`) and the Stream Ultra X (`BK61`) have in Enhanced Mode, and the two AC outlet switches, which the Stream Ultra (`BK11`), the Stream Ultra X (`BK61`) and the Stream Pro (`BK12`) have as well: on the Ultra, outlet 1 is confirmed by a recording of the app and outlet 2 by an owner switching it from Home Assistant. On the Ultra X and the Stream Pro both outlets were recorded. On the other models Backup Reserve is no longer a number. The Backup Reserve sensor shows the value. The Stream Pro (`BK12`) has been seen in Enhanced Mode only. It has not been tried in Standard Mode. Which of the entities below fill on it is not confirmed yet. On one Stream Pro in Enhanced Mode, AC Current stayed unknown, also while the unit reported about 800 W at its grid connection: the unit did not send a current reading.
 
 **The Stream Micro (`BK01`, `BK02`) does not.** It is a grid-tie inverter with two solar strings and no battery, and it gets a reduced set. See [Stream Micro (BK01, BK02)](#stream-micro-bk01-bk02) at the end of this page.
 
-**Totals:** 65 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eight of the 65 are *accessory* entities (PV 3 and PV 4, power, voltage, current and energy) and exist only on a unit that reports those strings.
+**Totals:** 65 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 1 number in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 1 number in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eight of the 65 are *accessory* entities (PV 3 and PV 4, power, voltage, current and energy) and exist only on a unit that reports those strings.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Stream > Entities** (click the filter icon and show disabled entities).
 
@@ -142,7 +142,7 @@ Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Ultra X (`BK61`) and Strea
 |:---|:---:|:---:|:---:|:---|:---|
 | Max Charge SoC | % | 3 - 100 | 1 | Stream AC Pro (`BK31`) | Maximum charging SoC. **Enhanced Mode only.** |
 | Min Discharge SoC | % | 0 - 95 | 1 | Stream AC Pro (`BK31`) | Minimum discharging SoC. **Enhanced Mode only.** |
-| LED Brightness | % | 0 - 100 | 5 | Stream AC Pro (`BK31`) | LED brightness. **Enhanced Mode only.** |
+| LED Brightness | % | 0 - 100 | 5 | Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Ultra X (`BK61`) | LED brightness. **Enhanced Mode only.** |
 | Backup Reserve | % | 3 - 95 | 1 | Stream AC Pro (`BK31`) | Minimum SoC the system keeps in reserve. **Enhanced Mode only.** |
 
 **Linked Stream units:** Max Charge SoC, Min Discharge SoC and Backup Reserve are settings of the whole linked system. In recordings of one linked system the app sent them to the main unit. Home Assistant sends them to the unit the control belongs to, and no test of these controls on a linked Stream AC Pro is on record. After a change, check the value in the EcoFlow app, and please report it if it goes back or differs.
@@ -151,7 +151,7 @@ The AC Pro holds both limits and Backup Reserve as one grouped setting, so every
 
 The capture baseline showed Max Charge SoC 95%, Min Discharge SoC 20% and Backup Reserve 23% in the app, matching raw ConfigWrite fields `33=95`, `34=20` and `102=23`. Both Home Assistant controls were then exercised on the live AC Pro and confirmed in the EcoFlow app and in the telemetry the device sent afterwards. The device's immediate reply can name field `33` even when field `34` was the value that changed, so it is the telemetry that follows, not the reply, that confirms a write.
 
-The LED control reproduces the hardware-confirmed app ConfigWrite field `384` with its `from="ios"` header. The immediate reply carries the requested target, so only the subsequent live telemetry field `994` is treated as the actual brightness state.
+The LED control reproduces the hardware-confirmed app ConfigWrite field `384` with its `from="ios"` header. The immediate reply carries the requested target, so only the subsequent live telemetry field `994` is treated as the actual brightness state. On the Stream Ultra (`BK11`) and the Stream Ultra X (`BK61`) the app's LED write was recorded with the unit's reply and its field `994` report, from 0 to 20 and back. The write from Home Assistant has not been tried on either model yet. Only 0 and 20 were observed there; if a unit rounds a value, the number shows the level the unit reports.
 
 ---
 

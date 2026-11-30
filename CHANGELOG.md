@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.30.0] - 2026-12-07
+
+### Added
+
+- STREAM Ultra (`BK11`) and STREAM Ultra X (`BK61`): LED Brightness number in Enhanced Mode. Both units acknowledged the app's LED write and reported the new level, from 0 to 20 and back. The write from Home Assistant has not been tried on either model yet. Charge and discharge limits and Backup Reserve stay on the STREAM AC Pro. Thanks to @StudioCuda for the recordings. (Ref #753)
+
 ## [1.29.0] - 2026-11-29
 
 ### Added

@@ -43,10 +43,11 @@ from .const import (
     filter_defs_for_serial,
     ocean2_controls,
     powerpulse_control_allowed,
+    stream_number_allowed,
+    stream_reserve_floor_offset,
     supports_ocean2_reserve,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
-    supports_stream_controls,
 )
 from .coordinator import (
     DeviceValueNotReported,
@@ -129,7 +130,11 @@ async def async_setup_entry(
         ):
             continue
         defs = filter_defs_for_serial(
-            _get_number_defs(coordinator.device_type, coordinator.device_sn),
+            _get_number_defs(
+                coordinator.device_type,
+                coordinator.device_sn,
+                enhanced_mode=coordinator.enhanced_mode,
+            ),
             coordinator.device_sn,
         )
         if coordinator.device_type == DEVICE_TYPE_POWERPULSE2:
@@ -557,16 +562,15 @@ class EcoFlowNumber(
         """Return True for the Stream backup reserve on a write-gated model.
 
         The key alone does not identify it: the STREAM AC 5000 carries a
-        backup reserve of its own. The gate is `supports_stream_controls`, the
-        same allowlist the other Stream writes ride, rather than a second set
-        holding the one model the floor was measured on - see the note at
-        STREAM_CONTROL_PREFIXES. The number is only created behind that gate
+        backup reserve of its own. The gate is the row's reserve floor offset
+        in STREAM_NUMBER_CONTROLS, not the presence of a row: a row may admit
+        the LED alone. The number is only created behind that gate
         (`_get_number_defs`), so the check is a second line of defence.
         """
         return (
             self._definition.key == "backup_reserve"
             and self.coordinator.device_type == DEVICE_TYPE_STREAM
-            and supports_stream_controls(self.coordinator.device_sn)
+            and stream_reserve_floor_offset(self.coordinator.device_sn) is not None
         )
 
     def _is_ocean2_backup_reserve(self) -> bool:
@@ -1184,16 +1188,19 @@ class EcoFlowLocalNumber(
         self._write_state_if_changed(self.native_value)
 
 
-def _get_number_defs(device_type: str, device_sn: str = "") -> list[EcoFlowNumberDef]:
+def _get_number_defs(
+    device_type: str, device_sn: str = "", *, enhanced_mode: bool = True
+) -> list[EcoFlowNumberDef]:
     """Return number definitions based on device type.
 
     ``device_sn`` gates the STREAM AC 5000, Stream and Ocean 2 controls, each
     confirmed on the variants of its family that have produced a write frame of
-    their own: both for the STREAM AC 5000, one for the Stream, one for the
-    Ocean 2. See STREAM_AC5000_CONTROL_PREFIXES, STREAM_CONTROL_PREFIXES and
-    OCEAN2_CONTROLS (the Backup Reserve is gated on the row's
-    ``reserve_floor``). All three gates are closed on an empty serial: a
-    write entity that cannot be tied to a confirmed model is not created.
+    their own. See STREAM_AC5000_CONTROL_PREFIXES, STREAM_NUMBER_CONTROLS (per
+    model and per number; ``enhanced_mode`` matters only there, for the LED
+    rows on record from Enhanced Mode alone) and OCEAN2_CONTROLS (the Backup
+    Reserve is gated on the row's ``reserve_floor``). All three gates are
+    closed on an empty serial: a write entity that cannot be tied to a
+    confirmed model is not created.
     """
     if device_type == DEVICE_TYPE_DELTA:
         return DELTA2MAX_NUMBERS
@@ -1202,16 +1209,18 @@ def _get_number_defs(device_type: str, device_sn: str = "") -> list[EcoFlowNumbe
     if device_type == DEVICE_TYPE_SMARTPLUG:
         return SMARTPLUG_NUMBERS
     if device_type == DEVICE_TYPE_STREAM:
-        if not supports_stream_controls(device_sn):
-            # An allowlist, not a denylist: every Stream number, the Backup
-            # Reserve included, reaches only the models the write gate lists.
-            # The Backup Reserve number used to stay on the others so existing
-            # registrations were not orphaned; it wrote a bare level to the unit
-            # itself, never confirmed there, so it is gone and the registry
-            # cleanup in `__init__` removes the old entries (#561). The value
-            # stays on the Backup Reserve sensor.
-            return []
-        return STREAM_NUMBERS
+        # An allowlist, not a denylist: every Stream number, the Backup
+        # Reserve included, reaches only the models whose row admits it.
+        # The Backup Reserve number used to stay on the others so existing
+        # registrations were not orphaned; it wrote a bare level to the unit
+        # itself, never confirmed there, so it is gone and the registry
+        # cleanup in `__init__` removes the old entries (#561). The value
+        # stays on the Backup Reserve sensor.
+        return [
+            defn
+            for defn in STREAM_NUMBERS
+            if stream_number_allowed(device_sn, defn.key, enhanced_mode=enhanced_mode)
+        ]
     if device_type == DEVICE_TYPE_DELTA3:
         return DELTA3_NUMBERS
     if device_type == DEVICE_TYPE_STREAM_AC5000:
