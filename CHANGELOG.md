@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 - PowerOcean Plus, Enhanced Mode: eight read-only sensors for a coupled PowerHeat heat pump (outdoor, flow, return, zone A, zone B and hot water temperatures, hot water target temperature, and power). They turn unknown when the heat pump stops reporting for two minutes. Confirmed on one unit. Thanks to @GeriundBobby for the recordings. (Ref #707)
 - Smart Meter Dual CT (`ES81`): new Solar Clamp Power sensor for a solar clamp on the second CT channel, positive while the panels produce, created once the clamp reads non-zero. After a restart or reconnect it shows unknown until the meter reports the clamp again. (Ref #596)
 
+- DELTA 3 Ultra (`D511`) is recognised, read-only in Enhanced Mode, with 31 sensors. The readings check each other but have not yet been compared with the values in the EcoFlow app. Thanks to @JekZevs for the recording. (Ref #791)
+
 ### Fixed
 
 - Stream and Stream Micro, Standard Mode: Grid Connection State shows "grid_in" when the unit reports it, instead of staying unknown. Other states stay unknown until one has been seen. (Ref #702)

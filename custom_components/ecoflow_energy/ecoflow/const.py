@@ -295,6 +295,12 @@ _SN_PREFIX_MAP = {
     # RIVER 3 Plus Wireless (#704). Its own recording shows the same
     # 254/21, 32/2 and 32/50 frames. Read-only on the RIVER 3 terms.
     "R635": DEVICE_TYPE_DELTA3,
+    # DELTA 3 Ultra (#791), routed on its own recording: the same 254/21,
+    # 32/2 and 32/50 frames, and the values check each other (53.2 V over 16
+    # cells inside the reported cell range, 53945 of 59960 mAh against 90 %,
+    # 60000 mAh design). Not yet compared with the app. Read-only, see
+    # `_SN_PREFIX_EXCLUDED_KEYS`.
+    "D511": DEVICE_TYPE_DELTA3,
     # RIVER 2 Max (#585), routed on its own recording: one unit in Enhanced
     # Mode pushes the Delta 2 JSON, dotted `pd.`, `inv.` and `bms_bmsStatus.`
     # keys on `/app/device/property/{sn}` and the same keys in a latestQuotas
@@ -455,6 +461,8 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     "R655": "RIVER 3",
     "R631": "RIVER 3 Plus",
     "R635": "RIVER 3 Plus Wireless",
+    # DELTA 3 Ultra (#791).
+    "D511": "DELTA 3 Ultra",
     # The app API reports an empty product name for it (#585).
     "R611": "RIVER 2 Max",
     "BK01": "Stream Micro",

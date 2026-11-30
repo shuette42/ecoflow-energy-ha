@@ -265,6 +265,7 @@ class TestVariantGating:
             "P321TEST00000001",
             "P322TEST00000001",
             "D3N1TEST00000001",
+            "D511TEST00000001",
         ],
     )
     def test_other_delta3_variants_do_not(self, serial: str) -> None:

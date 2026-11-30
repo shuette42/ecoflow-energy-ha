@@ -7699,6 +7699,66 @@ _SN_PREFIX_EXCLUDED_KEYS["R631"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # (num 1) is dropped as on the R631.
 _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 
+# DELTA 3 Ultra (`D511`) reads and never writes (#791). One unit recorded in
+# Enhanced Mode; the readings check each other and none has been compared with
+# a value in the app yet. What backs each group:
+# - SoC: 90 %, matching 53945 of 59960 mAh.
+# - Power: input equals output while AC passes through, one frame at 1934 W AC
+#   input. The two energy sensors integrate `ac_in_w` and `pow_out_sum_w`.
+# - Discharge runtime: 774 min at about 210 W from about 2700 Wh.
+# - Limits: the minimum discharge level moved 0 to 10 with the change in the
+#   app, and the battery holds at the 90 % maximum.
+# - Pack: -4.1 A at 53.2 V against a load of about 200 W, 16 cells, 60000 mAh
+#   design capacity, lifetime energy repeated by a second report.
+# Withheld until a frame shows them:
+# - AC output per socket: all of it arrives in one field and which socket that
+#   is stays unknown.
+# - Solar: recorded after dark, only zero.
+# - 12 V, Anderson and USB power: only zero, the port count is not shown.
+# - Charge state and charge time: charging never showed in either of them.
+# - AC charging power limit: reads 200 W while the AC input reads 1934 W.
+# - Every control, port priority included: nothing recorded a write. The app
+#   offers port priority on serials starting D51, so leaving it out is a choice
+#   of this read-only set.
+# A withheld key joins the set only with a frame that carries a changing,
+# non-zero value matched to a reading in the app.
+DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = frozenset(
+    {
+        "cms_batt_soc",
+        "pow_in_sum_w",
+        "pow_out_sum_w",
+        "ac_in_w",
+        "ac_in_energy_kwh",
+        "out_energy_kwh",
+        "dsg_remain_time_min",
+        "max_charge_soc_pct",
+        "min_discharge_soc_pct",
+        "bms_soh_pct",
+        "bms_cycles",
+        "bms_accu_chg_energy_kwh",
+        "bms_accu_dsg_energy_kwh",
+        "bms_voltage_v",
+        "bms_current_a",
+        "bms_temp_c",
+        "bms_max_cell_temp_c",
+        "bms_min_cell_temp_c",
+        "bms_max_mos_temp_c",
+        "bms_min_mos_temp_c",
+        "bms_max_cell_vol_mv",
+        "bms_min_cell_vol_mv",
+        "bms_cell_vol_diff_mv",
+        "bms_remain_cap_mah",
+        "bms_full_cap_mah",
+        "bms_design_cap_mah",
+        "bms_cell_count",
+        "bms_real_soh_pct",
+        "bms_calendar_soh_pct",
+        "bms_cycle_soh_pct",
+        "bms_error_code",
+    }
+)
+_SN_PREFIX_EXCLUDED_KEYS["D511"] = _delta3_names_outside(DELTA3_ULTRA_SENSOR_KEYS)
+
 # RIVER 2 Max (`R611`) reads and never writes (#585). One unit recorded in
 # Enhanced Mode, 08:25-08:55 local time on 2026-10-18, with the owner's
 # readings from the app at known moments: 60 W from AC to the load, then on
