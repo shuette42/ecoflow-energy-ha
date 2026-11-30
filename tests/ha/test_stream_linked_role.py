@@ -97,6 +97,8 @@ async def test_standard_mode_has_no_role_sensor(hass: HomeAssistant) -> None:
     await _report(hass, coordinator, "main")
 
     assert not _roles(created)
+    # Standard Mode polls: cancel the refresh timer the update scheduled.
+    await coordinator.async_shutdown()
 
 
 def test_the_stream_micro_does_not_get_it() -> None:
@@ -167,6 +169,7 @@ async def test_standard_mode_has_no_role_reset(hass: HomeAssistant) -> None:
     _check_stale(coordinator, age_s=100_000.0, connected=False)
 
     assert coordinator.device_data[KEY] == "main"
+    await coordinator.async_shutdown()
 
 
 async def test_a_broker_disconnect_clears_the_role_before_the_next_check(
