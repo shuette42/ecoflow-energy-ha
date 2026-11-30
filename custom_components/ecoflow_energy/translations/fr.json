@@ -1544,6 +1544,14 @@
       "feed_grid_power_limit_w": {
         "name": "Limite de puissance d'injection"
       },
+      "linked_system_role": {
+        "name": "Rôle dans le système lié",
+        "state": {
+          "main": "Principal",
+          "secondary": "Secondaire",
+          "not_leading": "Non meneur"
+        }
+      },
       "grid_connection_state": {
         "name": "État de raccordement au réseau",
         "state": {

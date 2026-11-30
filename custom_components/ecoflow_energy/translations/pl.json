@@ -1544,6 +1544,14 @@
       "feed_grid_power_limit_w": {
         "name": "Limit mocy oddawania do sieci"
       },
+      "linked_system_role": {
+        "name": "Rola w połączonym systemie",
+        "state": {
+          "main": "Urządzenie główne",
+          "secondary": "Urządzenie podrzędne",
+          "not_leading": "Urządzenie nieprowadzące"
+        }
+      },
       "grid_connection_state": {
         "name": "Stan połączenia z siecią",
         "state": {

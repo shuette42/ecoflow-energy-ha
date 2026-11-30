@@ -4993,6 +4993,20 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
     ),
+    # Field 990 (#753, #776). Created on the first report: a unit that never
+    # sends it gets no entity.
+    EcoFlowSensorDef(
+        "linked_system_role",
+        "Linked System Role",
+        None,
+        "enum",
+        None,
+        "mdi:sitemap",
+        "diagnostic",
+        enhanced_only=True,
+        accessory=True,
+        options=["main", "secondary", "not_leading"],
+    ),
     EcoFlowSensorDef(
         "wifi_rssi_dbm",
         "WiFi Signal",
@@ -6165,6 +6179,9 @@ STREAM_MICRO_EXCLUDED_KEYS: frozenset[str] = frozenset(
         # lifetime total on the device that can never move off zero.
         "solar_w",
         "solar_energy_kwh",
+        # Role in a linked battery system: not in any recorded frame of this
+        # unit.
+        "linked_system_role",
     }
 )
 

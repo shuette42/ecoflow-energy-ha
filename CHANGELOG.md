@@ -2,12 +2,6 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.30.0] - 2026-12-07
-
-### Added
-
-- STREAM Ultra (`BK11`) and STREAM Ultra X (`BK61`): LED Brightness number in Enhanced Mode. Both units acknowledged the app's LED write and reported the new level, from 0 to 20 and back. The write from Home Assistant has not been tried on either model yet. Charge and discharge limits and Backup Reserve stay on the STREAM AC Pro. Thanks to @StudioCuda for the recordings. (Ref #753)
-
 ## [1.29.0] - 2026-11-29
 
 ### Added
@@ -19,6 +13,8 @@ All notable changes to this project will be documented in this file.
 - STREAM AC 5000 / STREAM 5000: Expansion Battery 1 SOC and Expansion Battery 1 Temp on units that report an expansion battery. (Ref #751)
 - RIVER 3 Plus Wireless (`R635`) is recognised, read-only and in Enhanced Mode, with the RIVER 3 Plus sensors. Thanks to @roosbpalm-ops for the diagnostics download. (Ref #704)
 - The Stream entity reference now notes that the Max Charge SoC, Min Discharge SoC and Backup Reserve controls of a Stream AC Pro have no test on record on a linked system. Documentation only, the integration behaves as before.
+- STREAM Ultra (`BK11`) and STREAM Ultra X (`BK61`): LED Brightness number in Enhanced Mode. Both units acknowledged the app's LED write and reported the new level, from 0 to 20 and back. The write from Home Assistant has not been tried on either model yet. Charge and discharge limits and Backup Reserve stay on the STREAM AC Pro. Thanks to @StudioCuda for the recordings. (Ref #753)
+- Stream, Enhanced Mode: a new diagnostic sensor, Linked System Role, shows the role a unit reports in a linked system: Main, Secondary or Not leading. It is created once the unit reports the value. Showing the reported value 0 as Not leading is an assumption, since it has been seen only on a chained Stream AC Pro. Standard Mode does not report the role, and the Stream Micro does not get the sensor. The sensor only reads, no control changes. Thanks to @StudioCuda for the recordings and the idea. (Ref #753, Discussion #776)
 
 ### Fixed
 

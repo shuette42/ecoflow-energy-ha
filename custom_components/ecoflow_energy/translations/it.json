@@ -1544,6 +1544,14 @@
       "feed_grid_power_limit_w": {
         "name": "Limite potenza di immissione in rete"
       },
+      "linked_system_role": {
+        "name": "Ruolo nel sistema collegato",
+        "state": {
+          "main": "Principale",
+          "secondary": "Secondario",
+          "not_leading": "Non alla guida"
+        }
+      },
       "grid_connection_state": {
         "name": "Stato connessione rete",
         "state": {

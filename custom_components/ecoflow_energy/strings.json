@@ -1544,6 +1544,14 @@
       "feed_grid_power_limit_w": {
         "name": "Feed-in Power Limit"
       },
+      "linked_system_role": {
+        "name": "Linked System Role",
+        "state": {
+          "main": "Main",
+          "secondary": "Secondary",
+          "not_leading": "Not leading"
+        }
+      },
       "grid_connection_state": {
         "name": "Grid Connection State",
         "state": {
