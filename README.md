@@ -63,7 +63,7 @@
 | **PowerPulse 2** | `C371` | Enhanced only | 21 + 1 binary | 3 numbers · 1 select · 2 buttons (with one PowerOcean) | 1 | ~1 min observed |
 | **Ocean 2** | `RE11` `RE17` `RE41` `RE42` `RE43` | Enhanced only | 54 + 12 per module | 1 number · 1 switch on `RE11` and `RE41` (Backup Reserve, Storm Guard), 1 number on `RE43` (Backup Reserve), others read-only | 6 | ~3 s |
 | **OCEAN Smart Electrical Panel 40** | `HR61` | Enhanced only | 19 + 3 per circuit, 1 binary per circuit | none, read-only | - | ~3 s |
-| **OCEAN Pro** | `HR51` | Enhanced only | 30 | none, read-only | 2 | ~3 s |
+| **OCEAN Pro** | `HR51` | Enhanced only | 32 | none, read-only | 4 | ~3 s |
 | **DELTA Pro Ultra** | `Y711` | Enhanced only | 21 + 2 per battery pack | none, read-only | - | ~60 s when idle |
 | **Smart Home Panel 2** | `HD31` | Enhanced only | 9 + 2 per circuit, 1 per storage channel | none, read-only | - | ~2 s |
 | **RIVER 3** | `R655` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~20-30 s when idle |

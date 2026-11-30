@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.30.0] - 2026-11-30
+
+### Added
+
+- OCEAN Pro: Solar Energy and Home Energy counters for the Energy Dashboard, calculated from Solar Power and Home Power. Grid energy counters follow once Grid Power has been checked against the EcoFlow app. (Ref #427)
+
 ## [1.29.0] - 2026-11-29
 
 ### Added

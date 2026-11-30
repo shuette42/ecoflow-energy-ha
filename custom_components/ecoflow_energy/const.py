@@ -9828,8 +9828,9 @@ SMARTPANEL40_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # read-only: both recordings came over the app channel. The six system figures
 # are the panel's own definitions (`CMSCORE_SENSORS`), so a home with both
 # units shows the same Battery SOC figure on both device pages. The battery's
-# lifetime counters come from the pack's own heartbeat; there are no PV, grid
-# or load energy counters, for the same reason as on the panel.
+# lifetime counters come from the pack's own heartbeat. Solar and home energy
+# are integrated from Solar Power and Home Power (`OCEANPRO_POWER_TO_ENERGY`);
+# grid counters are held until Grid Power is checked against the app.
 def _build_ocean_pro_pv_string_sensor(string: int) -> EcoFlowSensorDef:
     return EcoFlowSensorDef(
         f"pv_string_{string}_power_w",
@@ -9932,6 +9933,27 @@ OCEANPRO_SENSORS: list[EcoFlowSensorDef] = [
         "energy",
         "total_increasing",
         "mdi:battery",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    # Integrated from Solar Power and Home Power (`OCEANPRO_POWER_TO_ENERGY`).
+    EcoFlowSensorDef(
+        "solar_energy_kwh",
+        "Solar Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:solar-power",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "home_energy_kwh",
+        "Home Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:home-lightning-bolt",
         suggested_display_precision=2,
         enhanced_only=True,
     ),
@@ -11085,6 +11107,19 @@ OCEAN2_POWER_TO_ENERGY: dict[str, str] = {
 }
 
 OCEAN2_ENERGY_FROM_API: list[tuple[str, str]] = []
+
+
+# OCEAN Pro (`HR51`, #427): the unit sends no solar or home counter, so both
+# are integrated from the power readings it does send. `grid_power_w` is
+# deliberately absent: it is signed, so `abs()` would add export to import,
+# and Grid Power is not yet checked against the app. The battery counters are
+# the pack's own lifetime counters and stay out of this map.
+OCEANPRO_POWER_TO_ENERGY: dict[str, str] = {
+    "pv_power_w": "solar_energy_kwh",
+    "load_power_w": "home_energy_kwh",
+}
+
+OCEANPRO_ENERGY_FROM_API: list[tuple[str, str]] = []
 
 
 # ===========================================================================
