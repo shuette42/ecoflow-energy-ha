@@ -29,6 +29,7 @@ full reasoning.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -59,6 +60,10 @@ from .ecoflow.frame_capture import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# The online flag only words the diagnostics verdict. The entry setup waits for
+# it, so the device list gets this long and setup goes on without the flag.
+_CLOUD_ONLINE_TIMEOUT_S = 3.0
 
 
 class UnroutedDeviceProbe:
@@ -591,12 +596,15 @@ async def _async_cloud_online(app_api: Any) -> dict[str, bool]:
     """Return what the app device list says about each unit being online.
 
     Read once per successful start with the token the sign-in just produced.
-    A failed list is not something the owner acts on, so it stays at debug
-    level and leaves every unit without a flag. A unit whose flag is absent
-    or unrecognised is left out: unknown, never offline.
+    The entry setup waits for it, so the request gets
+    ``_CLOUD_ONLINE_TIMEOUT_S`` and no more. A failed or slow list is not
+    something the owner acts on, so it stays at debug level and leaves every
+    unit without a flag. A unit whose flag is absent or unrecognised is left
+    out: unknown, never offline.
     """
     try:
-        devices = await app_api.get_device_list(log_failures=False)
+        async with asyncio.timeout(_CLOUD_ONLINE_TIMEOUT_S):
+            devices = await app_api.get_device_list(log_failures=False)
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Probe device list failed", exc_info=True)
         return {}

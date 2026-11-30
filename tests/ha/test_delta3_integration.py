@@ -312,6 +312,48 @@ class TestDelta3EnhancedModeRouting:
         assert result["chg_dsg_state"] == "charging"
         assert result["chg_remain_time_min"] == 96
 
+    async def test_d511_recording_fills_every_ultra_sensor(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Replay the DELTA 3 Ultra frames (#791) on their recorded topics.
+
+        Every sensor the D511 gets must fill through the production route, or
+        it would sit at unknown. The two energy sensors integrate a power key,
+        so that key must fill instead.
+        """
+        import json
+        from pathlib import Path
+
+        from custom_components.ecoflow_energy.const import (
+            DELTA3_POWER_TO_ENERGY,
+            DELTA3_ULTRA_SENSOR_KEYS,
+        )
+
+        fixture = (
+            Path(__file__).resolve().parents[1]
+            / "fixtures"
+            / "delta3"
+            / "d511_frames_issue791.json"
+        )
+        frames = json.loads(fixture.read_text())["frames"]
+        coordinator = self._coordinator(hass)
+        sn = MOCK_DELTA3_DEVICE["sn"]
+        topics = {
+            "property": f"/app/device/property/{sn}",
+            "get_reply": f"/app/user123/{sn}/thing/property/get_reply",
+        }
+        filled: set[str] = set()
+        for frame in frames:
+            result = coordinator._parse_message(
+                topics[frame["topic"]], bytes.fromhex(frame["hex"])
+            )
+            filled |= {k for k, v in (result or {}).items() if v is not None}
+
+        energy_source = {e: p for p, e in DELTA3_POWER_TO_ENERGY.items()}
+        needed = {energy_source.get(k, k) for k in DELTA3_ULTRA_SENSOR_KEYS}
+        assert {f["topic"] for f in frames} == set(topics)
+        assert sorted(needed - filled) == []
+
     async def test_battery_heartbeat_is_parsed(self, hass: HomeAssistant) -> None:
         from custom_components.ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
             Delta3CmsHeartbeat,

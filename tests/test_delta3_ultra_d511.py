@@ -57,9 +57,6 @@ _ALLOWED = {
     "ac_in_w",
     "ac_in_energy_kwh",
     "out_energy_kwh",
-    "dsg_remain_time_min",
-    "max_charge_soc_pct",
-    "min_discharge_soc_pct",
     "bms_soh_pct",
     "bms_cycles",
     "bms_accu_chg_energy_kwh",
@@ -182,14 +179,28 @@ class TestRecordedFrames:
         assert _at("17:03:27")["ac_in_w"] == 1934
         assert _at("17:03:27")["pow_in_sum_w"] == 1934
 
-    def test_minimum_discharge_level_follows_the_app_change(self) -> None:
-        before = _at("17:01:17")
-        after = _at("17:02:26")
+    def test_limits_and_discharge_time_arrive_only_in_bundled_replies(self) -> None:
+        """Why the three are withheld: no pushed frame carries them."""
+        withheld = {
+            "max_charge_soc_pct",
+            "min_discharge_soc_pct",
+            "dsg_remain_time_min",
+        }
+        by_topic = {
+            topic: {
+                k
+                for f in _FRAMES
+                if f["topic"] == topic
+                for k, v in _parse(f).items()
+                if v is not None
+            }
+            for topic in ("property", "get_reply")
+        }
 
-        assert before["min_discharge_soc_pct"] == 0
-        assert after["min_discharge_soc_pct"] == 10
-        assert after["max_charge_soc_pct"] == 90
-        assert after["dsg_remain_time_min"] == 774
+        assert by_topic["get_reply"] >= withheld
+        assert not by_topic["property"] & withheld
+        assert not _ALLOWED & withheld
+        assert _at("17:02:26")["min_discharge_soc_pct"] == 10
 
 
 class TestNoLinkedGroupId:
@@ -206,10 +217,10 @@ class TestNoLinkedGroupId:
 
 
 class TestReadOnlyEntitySet:
-    def test_exactly_the_31_sensors(self) -> None:
+    def test_exactly_the_28_sensors(self) -> None:
         keys = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)]
 
-        assert len(keys) == 31
+        assert len(keys) == 28
         assert set(keys) == _ALLOWED
         assert DELTA3_ULTRA_SENSOR_KEYS == _ALLOWED
 

@@ -11,7 +11,7 @@ Complete list of all sensors, switches, numbers, and binary sensors per device:
 - [PowerOcean](entities/powerocean.md) - 310 sensors, 69 binary sensors, 69 numbers on an `HJ31` (68 on every other model, without the LED Brightness number), 67 switches, 3 selects, all controls in Enhanced Mode only (`HJ31`, `HJ32`, `HJ35`, `HJ36`, `HJ37`, `J32B`, `J327`, `J329`, `J32D`, `J32E`, the Plus variants `R371`, `R372`, `R373`, `R374`, `HJ3C`, and the DC Fit `HC31`) on an account entry. A Local (Modbus/TCP) entry for a three-phase PowerOcean has 29 sensors, 4 binary sensors, 2 numbers and 1 switch
 - [Delta 2 Max](entities/delta-2-max.md) - 94 sensors, 4 binary sensors, 7 switches, 8 numbers (`R351`, `R331`)
 - [Delta 3 Max Plus](entities/delta-3-max-plus.md) - 47 sensors, 7 switches, 4 numbers, 5 selects (`D3M1`, `D3N1`, `P321`, `P231`, `P322`, `P351`), plus 3 switches, 3 numbers and 1 binary sensor for port priority on `D3M` serials, and a USB output switch on `P231` in Enhanced Mode
-- [DELTA 3 Ultra](entities/delta-3-max-plus.md) - 31 sensors, read-only, Enhanced Mode (`D511`)
+- [DELTA 3 Ultra](entities/delta-3-max-plus.md) - 28 sensors, read-only, Enhanced Mode (`D511`)
 - [Smart Plug](entities/smart-plug.md) - 11 sensors, 1 binary sensor, 1 switch, 2 numbers (`HW52`)
 - [Stream](entities/stream.md) - 66 sensors, 2 binary sensors, 0 numbers (`BK11`, `BK12`, `BK31`, `BK41`, `BK51`, `BK61`), plus 4 numbers on `BK31` and the LED Brightness number on `BK11` and `BK61` (Enhanced Mode), 2 outlet switches on `BK31`, `BK11`, `BK12` and `BK61` (Enhanced Mode), and 1 feed-in switch on `BK61` (Standard Mode)
 - [Stream AC Pro outlet notes](entities/stream-ac-pro.md) - Enhanced Mode outlet controls and telemetry (`BK31`)

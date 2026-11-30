@@ -3,6 +3,7 @@
 # The probe's MQTT client is replaced by a mock on the instance; under the long
 # import name mypy sees the real type, which has no `return_value`.
 
+import asyncio
 import itertools
 import logging
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
+from custom_components.ecoflow_energy import device_probe
 from custom_components.ecoflow_energy.const import (
     PROBE_WATCHDOG_INTERVAL_S,
     RAW_FRAME_KEYS_MAX,
@@ -1048,3 +1050,32 @@ class TestCloudOnline:
 
         assert probes[0].connection["cloud_online_at_start"] is None
         assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []
+
+    async def test_a_stalled_device_list_is_cut_short(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A list that never answers costs the setup the short bound, no more."""
+        caplog.set_level(logging.DEBUG)
+        api = _api()
+        never = asyncio.Event()
+
+        async def _stall(**_kwargs: Any) -> list[dict[str, Any]]:
+            await never.wait()
+            return [{"sn": SKIPPED_SN, "online": 0}]
+
+        api.get_device_list = AsyncMock(side_effect=_stall)
+        with (
+            patch(_API, return_value=api),
+            patch(_CLIENT, MagicMock()),
+            patch.object(UnroutedDeviceProbe, "async_start", AsyncMock()),
+            patch.object(device_probe, "_CLOUD_ONLINE_TIMEOUT_S", 0.05),
+        ):
+            probes = await asyncio.wait_for(
+                async_start_probes(hass, _SKIPPED, "a@b.c", "pw"), timeout=2
+            )
+
+        assert probes[0].connection["cloud_online_at_start"] is None
+        assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []
+
+    def test_the_bound_is_three_seconds(self) -> None:
+        assert device_probe._CLOUD_ONLINE_TIMEOUT_S == 3.0
