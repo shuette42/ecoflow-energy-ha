@@ -914,6 +914,7 @@ class StateApplyMixin(_Base):
             parsed.pop(SOLAR_CLAMP_POWER_KEY)
 
         self._note_value_change(parsed)
+        self._note_linked_limits(parsed)
 
         self._device_data.update(parsed)
 

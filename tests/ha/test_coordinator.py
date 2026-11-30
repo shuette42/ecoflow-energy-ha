@@ -6757,9 +6757,39 @@ class TestEventLog:
         coordinator._stale_reactivate_tried = True
 
         coordinator._check_stale()
+        assert coordinator._stale_check_unsub is not None
+        coordinator._stale_check_unsub.cancel()
 
         log = coordinator.event_log
         assert any(e["type"] == "stale_force_reconnect" for e in log)
+
+    async def test_stale_force_reconnect_drops_connection_bound_values(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """A forced reconnect ends the connection even if no disconnect fires."""
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
+        )
+        coordinator._mqtt_client = MagicMock()
+        coordinator._mqtt_client.is_connected.return_value = True
+        coordinator._mqtt_client.force_reconnect.return_value = None
+        coordinator._mqtt_client.reconnect_attempts = 0
+        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
+        coordinator._last_stale_reconnect_ts = 0.0
+        coordinator._stale_reactivate_tried = True
+        identity = {"linked_system_role": "main", "linked_group_id": 7}
+        coordinator._device_data.update(identity)
+        coordinator.async_set_updated_data(dict(identity))
+
+        coordinator._check_stale()
+        assert coordinator._stale_check_unsub is not None
+        coordinator._stale_check_unsub.cancel()
+
+        assert coordinator.data["linked_system_role"] is None
+        assert coordinator.data["linked_group_id"] is None
 
         if coordinator._stale_check_unsub is not None:
             coordinator._stale_check_unsub.cancel()

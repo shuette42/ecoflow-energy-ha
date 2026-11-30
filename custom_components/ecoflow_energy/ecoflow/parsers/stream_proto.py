@@ -403,6 +403,11 @@ def _finalize_stream_state(parsed: dict[str, Any]) -> dict[str, Any]:
     role_raw = result.pop("_linked_system_role_raw", None)
     if isinstance(role_raw, int):
         result["linked_system_role"] = _LINKED_SYSTEM_ROLE.get(role_raw)
+    # The group id stands only beside the role of the same report: a report
+    # with one of the two makes the stored id unknown, so a stored role and
+    # id always come from one report (#753).
+    if ("linked_system_role" in result) != ("linked_group_id" in result):
+        result["linked_group_id"] = None
 
     batt_voltage_mv = result.pop("_batt_voltage_mv", None)
 

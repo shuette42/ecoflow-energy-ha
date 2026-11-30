@@ -297,6 +297,9 @@ class AvailabilityMixin(_Base):
                             age,
                         )
                         self._log_event("stale_force_reconnect", f"age={age:.0f}s")
+                        # The old connection ends here even when its client,
+                        # stopped first, never reports the disconnect.
+                        self._drop_connection_bound_on_disconnect()
                         self.hass.async_add_executor_job(
                             self._mqtt_client.force_reconnect
                         )

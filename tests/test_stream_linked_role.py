@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ecoflow_energy.ecoflow.frame_capture import sanitize_frame
 from ecoflow_energy.ecoflow.parsers.stream_proto import (
     _finalize_stream_state,
     parse_stream_proto_message,
@@ -59,3 +60,55 @@ def test_every_unit_of_the_group_reports_the_same_group_id() -> None:
     (group_id,) = ids
     assert isinstance(group_id, int)
     assert not isinstance(group_id, bool)
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param({"_linked_system_role_raw": 2}, id="role_alone"),
+        pytest.param({"linked_group_id": 5}, id="group_alone"),
+    ],
+)
+def test_a_report_with_one_half_of_the_identity_drops_the_group_id(
+    report: dict[str, Any],
+) -> None:
+    """A stored group id always comes from the report of the stored role."""
+    assert _finalize_stream_state(dict(report))["linked_group_id"] is None
+
+
+def test_a_report_with_role_and_group_keeps_both() -> None:
+    finalized = _finalize_stream_state(
+        {"_linked_system_role_raw": 1, "linked_group_id": 5}
+    )
+
+    assert (finalized[KEY], finalized["linked_group_id"]) == ("main", 5)
+
+
+# Field 984 as a varint tag, then the zero the fixture mask left (5 bytes).
+_MASKED_GROUP_ID = bytes.fromhex("c03d8080808000")
+_DUMMY_GROUP_ID = 0x12345678  # five varint bytes, like the masked one
+
+
+def _with_group_id(raw: bytes, value: int) -> bytes:
+    encoded = bytearray()
+    while value > 0x7F:
+        encoded.append(value & 0x7F | 0x80)
+        value >>= 7
+    encoded.append(value)
+    assert raw.count(_MASKED_GROUP_ID) == 1
+    return raw.replace(_MASKED_GROUP_ID, _MASKED_GROUP_ID[:2] + bytes(encoded))
+
+
+@pytest.mark.parametrize("role", ["main", "secondary", "not_leading"])
+def test_a_captured_frame_keeps_the_role_and_hides_the_group_id(role: str) -> None:
+    frames = json.loads((FIXTURES / "bk_linked_system_role_753.json").read_text())
+    frame = next(f for f in frames["frames"] if f["label"] == role)
+    raw = _with_group_id(bytes.fromhex(frame["hex"]), _DUMMY_GROUP_ID)
+    assert parse_stream_proto_message(raw)["linked_group_id"] == _DUMMY_GROUP_ID
+
+    masked = sanitize_frame(raw, [])
+
+    assert len(masked) == len(raw)
+    parsed = parse_stream_proto_message(masked)
+    assert parsed is not None
+    assert (parsed[KEY], parsed["linked_group_id"]) == (role, 0)

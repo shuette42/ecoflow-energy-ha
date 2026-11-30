@@ -82,6 +82,7 @@ def _group(
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = table
     for sn, values in units.items():
         coordinator = EcoFlowDeviceCoordinator(hass, entry, _device(sn))
+        coordinator._note_linked_limits(values)
         coordinator._device_data = dict(values)
         coordinator.async_set_updated_data(dict(values))
         coordinator.async_send_proto_set_command = AsyncMock(return_value=True)  # type: ignore[method-assign]
@@ -205,6 +206,8 @@ async def test_without_one_eligible_main_nothing_is_sent(
     [
         pytest.param(_unit(None), id="role_unreported"),
         pytest.param(_unit("secondary", group=None), id="group_unreported"),
+        pytest.param(_unit("secondary", group=0), id="group_zero"),
+        pytest.param(_unit("secondary", group=True), id="group_bool"),
     ],
 )
 async def test_an_unreported_writer_identity_is_not_ready(
@@ -240,6 +243,85 @@ async def test_a_main_whose_connection_ended_is_no_target(hass: HomeAssistant) -
     assert units[BK11].data["linked_group_id"] is None
     with pytest.raises(StreamMainUnitUnavailable):
         await units[BK61].async_set_stream_soc_limits(charge=90)
+    _nothing_sent(units)
+
+
+def _report(coordinator: EcoFlowDeviceCoordinator, **values: Any) -> None:
+    """Merge one report the way the frame path does: freshness, then store."""
+    coordinator._note_linked_limits(values)
+    coordinator._device_data.update(values)
+    coordinator.data.update(values)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(
+            lambda units: _report(units[BK61], linked_group_id=GROUP + 1),
+            id="writer_moved",
+        ),
+        pytest.param(
+            lambda units: _report(units[BK61_B], **_unit("main")),
+            id="second_main",
+        ),
+        pytest.param(
+            lambda units: setattr(units[BK11], "_shutdown", True),
+            id="main_shutting_down",
+        ),
+        pytest.param(
+            lambda units: units[BK11]._drop_connection_bound_values(),
+            id="main_connection_ended",
+        ),
+    ],
+)
+async def test_a_group_that_changes_during_the_lock_wait_is_refused(
+    hass: HomeAssistant, change: Any
+) -> None:
+    """The target is resolved before the lock; it is checked again inside."""
+    units = _group(
+        hass,
+        {BK61: _unit("secondary"), BK11: _unit("main"), BK61_B: _unit("secondary")},
+    )
+    lock = units[BK11]._device_config_lock
+    await lock.acquire()
+    write = asyncio.ensure_future(units[BK61].async_set_stream_soc_limits(charge=90))
+    await asyncio.sleep(0)
+    change(units)
+    lock.release()
+
+    with pytest.raises(StreamMainUnitUnavailable):
+        await asyncio.wait_for(write, 1)
+    _nothing_sent(units)
+
+
+async def test_a_companion_limit_from_before_the_group_change_is_not_used(
+    hass: HomeAssistant,
+) -> None:
+    """A main that joined this group keeps its old limits until it reports anew."""
+    units = _group(
+        hass, {BK61: _unit("secondary"), BK11: _unit("main", group=GROUP + 1)}
+    )
+    _report(units[BK11], linked_group_id=GROUP, linked_system_role="main")
+
+    with pytest.raises(DeviceValueNotReported):
+        await units[BK61].async_set_stream_soc_limits(charge=90)
+    _nothing_sent(units)
+
+    _report(units[BK11], min_discharge_soc_pct=30)
+    assert await units[BK61].async_set_stream_soc_limits(charge=90)
+    fields = _pdata_fields(_sent(units[BK11]).call_args.args[0])
+    assert (fields[33], fields[34]) == (90, 30)
+
+
+async def test_a_companion_limit_from_an_ended_connection_is_not_used(
+    hass: HomeAssistant,
+) -> None:
+    units = _group(hass, {BK61: _unit("secondary"), BK11: _unit("main")})
+    units[BK11]._drop_connection_bound_values()
+    _report(units[BK11], linked_group_id=GROUP, linked_system_role="main")
+
+    with pytest.raises(DeviceValueNotReported):
+        await units[BK61].async_set_stream_soc_limits(discharge=15)
     _nothing_sent(units)
 
 

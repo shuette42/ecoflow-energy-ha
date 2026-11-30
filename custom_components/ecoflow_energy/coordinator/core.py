@@ -249,6 +249,9 @@ class EcoFlowDeviceCoordinator(
         # anything.
         self._last_value_change_ts: float = 0.0
         self._unchanged_updates: int = 0
+        # SoC limits reported since the linked role or group last changed
+        # (#753, see `_note_linked_limits`).
+        self._linked_limits_reported: set[str] = set()
         self._snapshot = DeviceSnapshot()
         # Raw HTTP quota snapshot (Delta 3 only): the field map is
         # community-researched but not yet hardware-verified for every key,

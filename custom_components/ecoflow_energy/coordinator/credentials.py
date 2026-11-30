@@ -225,6 +225,8 @@ class CredentialsMixin(_Base):
                         "force reconnect",
                         self.device_tag,
                     )
+                    # Ends the connection whether or not its disconnect fires.
+                    self._drop_connection_bound_on_disconnect()
                     self.hass.async_add_executor_job(self._mqtt_client.force_reconnect)
             else:
                 self._log_event("credential_proactive_fail", "no credentials")
@@ -245,6 +247,8 @@ class CredentialsMixin(_Base):
                         "force reconnect",
                         self.device_tag,
                     )
+                    # Ends the connection whether or not its disconnect fires.
+                    self._drop_connection_bound_on_disconnect()
                     self.hass.async_add_executor_job(self._mqtt_client.force_reconnect)
             else:
                 self._log_event("credential_proactive_fail", "api failed")

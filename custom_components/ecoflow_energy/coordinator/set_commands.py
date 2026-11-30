@@ -16,6 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from ..const import (
     AUTH_METHOD_APP,
+    CONNECTION_BOUND_KEYS,
     DEVICE_TYPE_OCEAN2,
     DOMAIN,
     POWERGLOW_WRITE_WINDOW_S,
@@ -229,6 +230,15 @@ class StreamMainUnitUnavailable(ValueError):
     than one, or a main whose model does not take the routed frame. Nothing
     was sent. A ValueError, so the number reports it as a rejected value.
     """
+
+
+# The two limits of a Stream's routed write (#753).
+_STREAM_SOC_LIMIT_KEYS = ("max_charge_soc_pct", "min_discharge_soc_pct")
+
+
+def _is_group_id(value: Any) -> bool:
+    """A linked group id: a nonzero int, never a bool."""
+    return type(value) is int and value != 0
 
 
 class ScheduleTaskConflict(Exception):
@@ -1045,11 +1055,34 @@ class SetCommandsMixin(_Base):
             )
             return False
         target = self._resolve_stream_main_coordinator()
+        group_id = (self.data or {}).get("linked_group_id")
         async with target._device_config_lock:
+            # The wait for the lock can outlast the group: the writer may have
+            # moved, or a second main may have appeared, or the main's entry
+            # may be shutting down. Resolve again; a main whose connection
+            # ended has lost its role and no longer resolves.
+            moved = (self.data or {}).get("linked_group_id") != group_id
+            if (
+                moved
+                or target._shutdown
+                or self._resolve_stream_main_coordinator() is not target
+            ):
+                raise StreamMainUnitUnavailable(
+                    "the linked group changed while the write waited"
+                )
             data = target.data or {}
             current_charge = as_known_int(data.get("max_charge_soc_pct"))
             current_discharge = as_known_int(data.get("min_discharge_soc_pct"))
-            if current_charge is None or current_discharge is None:
+            # A limit the write keeps has to be one the main reported in its
+            # current group on its current connection, or the write would
+            # carry an older group's value into this one.
+            reported = target._linked_limits_reported
+            if (
+                current_charge is None
+                or current_discharge is None
+                or (charge is None and "max_charge_soc_pct" not in reported)
+                or (discharge is None and "min_discharge_soc_pct" not in reported)
+            ):
                 raise DeviceValueNotReported("Stream system SoC limits")
 
             requested_charge = current_charge if charge is None else charge
@@ -1066,7 +1099,26 @@ class SetCommandsMixin(_Base):
                 max_charge_soc_pct=requested_charge,
                 min_discharge_soc_pct=requested_discharge,
             )
+            target._linked_limits_reported.update(_STREAM_SOC_LIMIT_KEYS)
             return True
+
+    def _note_linked_limits(self, parsed: dict[str, Any]) -> None:
+        """Track which SoC limits arrived since the linked identity last changed.
+
+        Called before the merge. A report that changes the role or the group
+        id starts the set over, the limits it carries itself count. A new
+        connection is covered as well: the reset at its end makes both values
+        unknown, so its first report of them is a change. Only the routed
+        write reads it (#753).
+        """
+        if any(
+            key in parsed and parsed[key] != self._device_data.get(key)
+            for key in CONNECTION_BOUND_KEYS
+        ):
+            self._linked_limits_reported.clear()
+        self._linked_limits_reported.update(
+            key for key in _STREAM_SOC_LIMIT_KEYS if parsed.get(key) is not None
+        )
 
     def _resolve_stream_main_coordinator(self) -> EcoFlowDeviceCoordinator:
         """The one main unit of this unit's linked group, within this entry.
@@ -1078,14 +1130,16 @@ class SetCommandsMixin(_Base):
         """
         data = self.data or {}
         group_id = data.get("linked_group_id")
-        if data.get("linked_system_role") is None or not isinstance(group_id, int):
+        # A bool is no id, and 0 is what an unset (or masked) id reads as.
+        if data.get("linked_system_role") is None or not _is_group_id(group_id):
             raise DeviceValueNotReported("Stream linked group")
 
         coordinators = self._entry_coordinators() or {}
         mains = [
             coordinator
             for coordinator in coordinators.values()
-            if (coordinator.data or {}).get("linked_group_id") == group_id
+            if _is_group_id(other := (coordinator.data or {}).get("linked_group_id"))
+            and other == group_id
             and (coordinator.data or {}).get("linked_system_role") == "main"
         ]
         if len(mains) != 1:

@@ -1362,15 +1362,18 @@ class TestMaskingDoesNotCorruptRealFrames:
                 if not before:
                     continue
                 after = parser(sanitize_frame(raw, [])) or {}
+                # The linked group id is masked on purpose (#753): it reads 0.
+                if isinstance(before.get("linked_group_id"), int):
+                    assert after.get("linked_group_id") == 0, name
                 numeric_before = {
                     key: value
                     for key, value in before.items()
-                    if isinstance(value, (int, float))
+                    if isinstance(value, (int, float)) and key != "linked_group_id"
                 }
                 numeric_after = {
                     key: value
                     for key, value in after.items()
-                    if isinstance(value, (int, float))
+                    if isinstance(value, (int, float)) and key != "linked_group_id"
                 }
                 assert numeric_before == numeric_after, (parser.__name__, name)
                 checked[parser.__name__] = checked.get(parser.__name__, 0) + len(
