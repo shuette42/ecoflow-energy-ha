@@ -388,6 +388,37 @@ class TestStreamLedBrightnessSet:
         coordinator.async_send_proto_set_command.assert_not_called()
         assert coordinator.data["led_brightness"] == 70
 
+    @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
+    async def test_an_acknowledged_write_leaves_the_reported_level_alone(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        prefix: str,
+    ) -> None:
+        """On the Ultra and Ultra X the write is a test whose proof is the
+        read-back: only field 994 moves the shared level, the number holds the
+        requested value for itself during the short lock."""
+        enhanced_config_entry.add_to_hass(hass)
+        device = {**MOCK_STREAM_DEVICE, "sn": f"{prefix}TEST00000001"}
+        coordinator = EcoFlowDeviceCoordinator(hass, enhanced_config_entry, device)
+        coordinator._device_data = {"led_brightness": 70}
+        coordinator.async_set_updated_data(dict(coordinator._device_data))
+        definition = next(
+            item for item in STREAM_NUMBERS if item.key == "led_brightness"
+        )
+        entity = EcoFlowNumber(coordinator, definition)
+        entity.async_write_ha_state = MagicMock()  # type: ignore[misc]
+        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+
+        await entity.async_set_native_value(10)
+
+        assert entity.native_value == 10
+        assert coordinator.device_data["led_brightness"] == 70
+        assert coordinator.data["led_brightness"] == 70
+        entity._optimistic_lock_until = 0.0
+        entity._handle_coordinator_update()
+        assert entity.native_value == 70
+
 
 class TestStreamSocLimitSet:
     """Charge/discharge numbers preserve the captured grouped configuration."""

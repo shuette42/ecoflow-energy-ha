@@ -507,9 +507,12 @@ def _parse_telemetry(pdata: bytes) -> dict[str, Any]:
         wire = walked.get(walker_key)
         if wire is not None and wire in table:
             out[sensor_key] = table[wire]
+    # A reported mode this table does not name reads unknown: keeping the
+    # previous mode would show one the device no longer reports. An absent
+    # field is still no update.
     saving_mode = walked.get("_power_saving_mode")
-    if saving_mode is not None and saving_mode in OCEAN2_POWER_SAVING_MODES:
-        out["power_saving_mode"] = OCEAN2_POWER_SAVING_MODES[saving_mode]
+    if saving_mode is not None:
+        out["power_saving_mode"] = OCEAN2_POWER_SAVING_MODES.get(saving_mode)
     for key in ("power_saving_entry_w", "power_saving_exit_w"):
         threshold = walked.get(key)
         if threshold is not None:

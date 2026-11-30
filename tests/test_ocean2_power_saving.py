@@ -74,7 +74,8 @@ def test_a_report_without_field_67_leaves_the_keys_absent() -> None:
     assert not KEYS & parsed.keys()
 
 
-def test_an_unnamed_mode_value_is_dropped_and_the_thresholds_stay() -> None:
+def test_an_unnamed_mode_value_reads_unknown_and_the_thresholds_stay() -> None:
+    """A reported mode this table does not name clears the previous mode."""
     record = (
         encode_field_varint(1, 1)
         + b"\x15"
@@ -85,6 +86,6 @@ def test_an_unnamed_mode_value_is_dropped_and_the_thresholds_stay() -> None:
 
     parsed = _parsed(_frame(encode_field_bytes(67, record)))
 
-    assert "power_saving_mode" not in parsed
+    assert parsed["power_saving_mode"] is None
     assert parsed["power_saving_entry_w"] == pytest.approx(450.0)
     assert parsed["power_saving_exit_w"] == pytest.approx(900.0)

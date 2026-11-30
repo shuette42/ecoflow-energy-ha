@@ -182,3 +182,24 @@ async def test_store_keeps_the_level_across_a_report_without_152(
     assert coordinator.data["grid_status"] is not None
     assert coordinator.data[_KEY] == 60
     assert number.native_value == 60
+
+
+async def test_an_acknowledged_write_leaves_the_reported_level_alone(
+    hass: HomeAssistant,
+) -> None:
+    """Only a 96/8 report moves the shared level; the write is a test whose
+    proof is the read-back, so the sensor must not show the requested value."""
+    coordinator, entry, _ = _setup(hass, "HJ31")
+    coordinator.set_device_value(_KEY, 20)
+    coordinator.data[_KEY] = 20
+    (number,) = await _led_numbers(hass, coordinator, entry)
+    _wire(number)
+
+    await number.async_set_native_value(40.0)
+
+    assert number.native_value == 40
+    assert coordinator.device_data[_KEY] == 20
+    assert coordinator.data[_KEY] == 20
+    number._optimistic_lock_until = 0.0
+    number._handle_coordinator_update()
+    assert number.native_value == 20

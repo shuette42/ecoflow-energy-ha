@@ -133,6 +133,7 @@ class SetupMixin(_Base):
                 self._enhanced_mode and self.device_type == DEVICE_TYPE_POWEROCEAN
             ),
             auth_error_handler=self._on_mqtt_auth_error,
+            status_handler=self._on_mqtt_status,
             # Read once here, like the buffer depth in core.py: writing the
             # flag reloads the entry and builds a new client, so it never has
             # to change underneath a live subscription.

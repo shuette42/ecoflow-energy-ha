@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..const import (
     CONNECTION_BOUND_KEYS,
@@ -180,6 +180,24 @@ class AvailabilityMixin(_Base):
                 self.data[key] = None
             changed = True
         return changed
+
+    def _on_mqtt_status(self, event: str, _code: Any, _reason: str) -> None:
+        """MQTT client status callback (paho network thread).
+
+        A broker disconnect ends the connection that reported the
+        connection-bound values, so they are dropped right away. The health
+        check alone would miss a reconnect that completes between two of its
+        runs. Only the disconnect acts here: a frame or a connect never
+        changes those values.
+        """
+        if event != "disconnected":
+            return
+        self.hass.loop.call_soon_threadsafe(self._drop_connection_bound_on_disconnect)
+
+    def _drop_connection_bound_on_disconnect(self) -> None:
+        """Event-loop half of the disconnect callback."""
+        if self._drop_connection_bound_values():
+            self.async_update_listeners()
 
     def _check_stale(self) -> None:
         """Check MQTT data freshness and manage graduated availability.

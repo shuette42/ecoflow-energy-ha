@@ -167,3 +167,30 @@ async def test_standard_mode_has_no_role_reset(hass: HomeAssistant) -> None:
     _check_stale(coordinator, age_s=100_000.0, connected=False)
 
     assert coordinator.device_data[KEY] == "main"
+
+
+async def test_a_broker_disconnect_clears_the_role_before_the_next_check(
+    hass: HomeAssistant,
+) -> None:
+    """A reconnect between two health checks must not keep the old role."""
+    coordinator, created = await _setup(hass)
+    await _report(hass, coordinator, "main")
+    (sensor,) = _roles(created)
+
+    coordinator._on_mqtt_status("disconnected", 7, "Disconnected (rc=7)")
+    await hass.async_block_till_done()
+
+    assert coordinator.device_data[KEY] is None
+    assert sensor.native_value is None
+    await _report(hass, coordinator, "main")
+    assert sensor.native_value == "main"
+
+
+async def test_a_connect_status_keeps_the_role(hass: HomeAssistant) -> None:
+    coordinator, created = await _setup(hass)
+    await _report(hass, coordinator, "main")
+
+    coordinator._on_mqtt_status("connected", 0, "Connected")
+    await hass.async_block_till_done()
+
+    assert _roles(created)[0].native_value == "main"
