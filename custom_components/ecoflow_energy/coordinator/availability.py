@@ -192,7 +192,20 @@ class AvailabilityMixin(_Base):
         """
         if event != "disconnected":
             return
-        self.hass.loop.call_soon_threadsafe(self._drop_connection_bound_on_disconnect)
+        # Same guards as the frame dispatch in mqtt_ingest: the paho thread
+        # outlives the event loop at shutdown, and the loop can close between
+        # the check and the post.
+        if self._shutdown or self.hass.loop.is_closed():
+            return
+        try:
+            self.hass.loop.call_soon_threadsafe(
+                self._drop_connection_bound_on_disconnect
+            )
+        except RuntimeError:
+            _LOGGER.debug(
+                "Dropped a disconnect for %s: the event loop closed mid-dispatch",
+                self.device_tag,
+            )
 
     def _drop_connection_bound_on_disconnect(self) -> None:
         """Event-loop half of the disconnect callback."""

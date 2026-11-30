@@ -186,6 +186,31 @@ async def test_a_broker_disconnect_clears_the_role_before_the_next_check(
     assert sensor.native_value == "main"
 
 
+async def test_a_disconnect_after_the_loop_closed_raises_nothing(
+    hass: HomeAssistant,
+) -> None:
+    """The paho thread outlives the event loop at shutdown.
+
+    A closed loop is not posted to at all, and the race where it closes
+    between the check and the post is swallowed instead of reaching paho.
+    """
+    coordinator, _created = await _setup(hass)
+    real_hass = coordinator.hass
+    fake = MagicMock()
+    fake.loop.call_soon_threadsafe.side_effect = RuntimeError("Event loop is closed")
+    coordinator.hass = fake
+    try:
+        fake.loop.is_closed.return_value = True
+        coordinator._on_mqtt_status("disconnected", 7, "Disconnected (rc=7)")
+        fake.loop.call_soon_threadsafe.assert_not_called()
+
+        fake.loop.is_closed.return_value = False
+        coordinator._on_mqtt_status("disconnected", 7, "Disconnected (rc=7)")
+        assert fake.loop.call_soon_threadsafe.call_count == 1
+    finally:
+        coordinator.hass = real_hass
+
+
 async def test_a_connect_status_keeps_the_role(hass: HomeAssistant) -> None:
     coordinator, created = await _setup(hass)
     await _report(hass, coordinator, "main")
