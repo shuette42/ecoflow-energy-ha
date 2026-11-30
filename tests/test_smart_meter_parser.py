@@ -862,3 +862,13 @@ class TestES81SolarClamp:
         assert any(results)
         for result in results:
             assert not {"ct2_solar_w", "_ct2_raw_w"} & set(result or {})
+
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+    def test_a_non_finite_clamp_reading_is_unknown(self, value: float) -> None:
+        """Mutation probe: dropping the `isfinite` branch publishes the NaN or
+        infinity, which the non-zero gate would take as a first reading."""
+        inner = _encode_fixed32_field(998, value)
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result == {"ct2_solar_w": None}

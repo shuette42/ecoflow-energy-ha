@@ -10,7 +10,7 @@ The meter is read-only. It reports through the account connection only, so it ne
 
 ## Smart Meter Dual CT (ES81)
 
-The Dual CT uses 18 of the 19 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. Besides the grid measurements, **Solar Clamp Power** reports what a solar clamp on the second CT channel measures. The entity is created once that clamp reads non-zero and is kept from then on, so a unit without a solar clamp does not get it. The per-phase values of the second channel and Wi-Fi signal diagnostics are not exposed.
+The Dual CT uses 18 of the 19 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. Besides the grid measurements, **Solar Clamp Power** reports what a solar clamp on the second CT channel measures. The entity is created once that clamp reads non-zero and is kept from then on, so a unit without a solar clamp does not get it. After a restart or a reconnect it shows unknown until the meter reports the clamp again. The per-phase values of the second channel and Wi-Fi signal diagnostics are not exposed.
 
 A linked STREAM shows the same clamp in its Third-Party Solar Power. The lifetime counter stays on the STREAM (Third-Party Solar Energy), so the Energy Dashboard keeps one solar source.
 

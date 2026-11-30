@@ -37,6 +37,7 @@ from ..const import (
     POWERPULSE2_SETTINGS_FRESH_WAIT_S,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     POWERPULSE2_SETTINGS_WINDOW_S,
+    WALLBOX_TASK_WRITE_WINDOW_S,
     ocean2_controls,
     powerpulse_control_allowed,
 )
@@ -3313,7 +3314,6 @@ class SetCommandsMixin(_Base):
         *,
         kind: Literal["powerglow", "wallbox"] = "powerglow",
         task_index: int | None = None,
-        serial_key_override: str | None = None,
     ) -> None:
         """Send one accessory setting and wait for its report (PLAN-190, #731).
 
@@ -3363,15 +3363,23 @@ class SetCommandsMixin(_Base):
 
         `task_index` (#789, wallbox only) switches one schedule task on or off
         instead: the builder is the timer-task one, `state_key` is the task
-        list and the record confirms on that task's `enabled` flag. The
-        serial is the one the list itself reported (`serial_key_override`),
-        so only that wallbox's list confirms the write.
+        list and the record confirms on that task's `enabled` flag. Every
+        check runs under the lock right before the payload is built, after
+        the in-flight check: the wallbox serial is a PowerPulse 1 (`validate`),
+        the last list belongs to that serial and carries the task once as a
+        type 1 window (`ev_task_write_refusal`). A target the list already
+        reports returns without sending. Only that wallbox's list confirms the
+        write, within `WALLBOX_TASK_WRITE_WINDOW_S`.
         """
         from ..ecoflow.energy_stream import (
             build_powerglow_param_set_payload,
             build_wallbox_charge_action_payload,
             build_wallbox_param_set_payload,
             build_wallbox_timer_task_enable_payload,
+        )
+        from ..ecoflow.parsers.powerocean_proto import (
+            EV_TASK_SN_KEY,
+            ev_task_write_refusal,
         )
         from .core import PendingDeviceWrite
 
@@ -3407,8 +3415,6 @@ class SetCommandsMixin(_Base):
                     translation_domain=DOMAIN,
                     translation_key=f"{kind}_offline",
                 )
-            if serial_key_override is not None:
-                serial_key = serial_key_override
             sn = self._device_data.get(serial_key)
             if not isinstance(sn, str) or len(sn) != 16:
                 raise HomeAssistantError(
@@ -3424,6 +3430,17 @@ class SetCommandsMixin(_Base):
                     # write may belong to either, so the text names neither.
                     translation_key="accessory_write_in_progress",
                 )
+            require: tuple[str, object] = (serial_key, sn)
+            if task_index is not None:
+                refusal = ev_task_write_refusal(
+                    self._device_data, task_index, bool(expected_value), sn
+                )
+                if refusal == "missing":
+                    raise DeviceValueNotReported(state_key)
+                if refusal == "unchanged":
+                    return
+                # The list names its wallbox under its own key.
+                require = (EV_TASK_SN_KEY, sn)
             try:
                 payload = builder(sn, self.device_sn, **setting)
             except ValueError:
@@ -3441,7 +3458,7 @@ class SetCommandsMixin(_Base):
                 future=future,
                 state_key=state_key,
                 expected_value=expected_value,
-                require=(serial_key, sn),
+                require=require,
                 task_index=task_index,
             )
             # The record lives exactly as long as this call and is cleared on
@@ -3463,7 +3480,12 @@ class SetCommandsMixin(_Base):
                 raise
 
         try:
-            confirmed_value = await asyncio.wait_for(future, POWERGLOW_WRITE_WINDOW_S)
+            confirmed_value = await asyncio.wait_for(
+                future,
+                POWERGLOW_WRITE_WINDOW_S
+                if task_index is None
+                else WALLBOX_TASK_WRITE_WINDOW_S,
+            )
         except TimeoutError:
             last_reported = self._device_data.get(state_key)
             self._log_event(f"{kind}_{action}_unconfirmed", str(last_reported))
@@ -3643,26 +3665,17 @@ class SetCommandsMixin(_Base):
         Written as `209/101` on this PowerOcean's own set topic with only the
         task number and the on flag, as the app does, and confirmed on the
         next `209/2` list whose entry for that task reports the target.
-        Refused before anything is sent: a task the last list does not carry
-        (`DeviceValueNotReported`), a task that is not a type 1 charging
-        window (`ValueError`). A target the list already reports sends
-        nothing. Lock, record and wait: `_async_powerglow_write`.
+        Refused before anything is sent (`ValueError`): a task number that is
+        not an int >= 1 or a target that is not a bool. Every other check,
+        including "already in that state", runs under the write lock right
+        before the payload is built: `_async_powerglow_write`.
         """
-        from ..ecoflow.parsers.powerocean_proto import (
-            EV_TASK_LIST_KEY,
-            EV_TASK_SN_KEY,
-            ev_task_write_refusal,
-        )
+        from ..ecoflow.parsers.powerocean_proto import EV_TASK_LIST_KEY
 
+        if type(task_index) is not int or task_index < 1:
+            raise ValueError(f"task_index must be an int >= 1, got {task_index!r}")
         if type(enable) is not bool:
             raise ValueError(f"enable must be a bool, got {enable!r}")
-        refusal = ev_task_write_refusal(self._device_data, task_index, enable)
-        if refusal == "missing":
-            raise DeviceValueNotReported(EV_TASK_LIST_KEY)
-        if refusal == "type":
-            raise ValueError(f"wallbox schedule task {task_index} is not switchable")
-        if refusal == "unchanged":
-            return
         await self._async_powerglow_write(
             f"schedule_{task_index}_enabled",
             EV_TASK_LIST_KEY,
@@ -3671,7 +3684,6 @@ class SetCommandsMixin(_Base):
             self._require_powerpulse1_serial,
             kind="wallbox",
             task_index=task_index,
-            serial_key_override=EV_TASK_SN_KEY,
         )
 
     async def async_send_delta3_set(self, command: dict[str, Any]) -> bool:

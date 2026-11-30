@@ -1050,6 +1050,10 @@ def build_wallbox_timer_task_enable_payload(
     leaving field 3 out, as the app does. No time, current or repeat field is
     sent, so the rest of the task stays as the wallbox holds it.
 
+    The envelope addresses the PowerOcean (`device_sn`) with the header
+    values of the 209/100 charge action; that the two recorded writes
+    carried the same is ASSUMED, the byte test against them decides.
+
     Raises:
         ValueError: if `task_index` is not a positive int, `enable` is not a
             bool, or a serial is not 16 alphanumeric ASCII characters.

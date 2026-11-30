@@ -20,6 +20,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.components.sensor import SensorExtraStoredData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -52,6 +53,7 @@ from custom_components.ecoflow_energy.ecoflow.const import (
     get_device_name,
     get_device_type,
 )
+from custom_components.ecoflow_energy.sensor import EcoFlowSensor
 from custom_components.ecoflow_energy.sensor import async_setup_entry as sensor_setup
 
 from .conftest import add_entities_collector
@@ -735,3 +737,35 @@ class TestES81SharedSmartMeter:
         )
 
         assert "ct2_solar_w" not in {entity._definition.key for entity in entities}
+
+    async def test_the_solar_clamp_shows_no_old_wattage(
+        self, hass: HomeAssistant
+    ) -> None:
+        """After a restart and after a disconnect the clamp reads unknown until
+        field 998 arrives; the entity itself stays.
+
+        Mutation probes: `restore=True` on the definition shows the restored
+        4258 W; dropping `ct2_solar_w` from `CONNECTION_BOUND_KEYS` keeps the
+        last connection's wattage.
+        """
+        entry, coordinator = self._coordinator(hass)
+        definition = next(d for d in SMARTMETER_SENSORS if d.key == "ct2_solar_w")
+        entity = EcoFlowSensor(coordinator, definition)
+        entity.hass = hass
+        with patch.object(
+            entity,
+            "async_get_last_sensor_data",
+            new_callable=AsyncMock,
+            return_value=SensorExtraStoredData(4258, "W"),
+        ):
+            await entity.async_added_to_hass()
+        assert entity.native_value is None
+
+        topic = f"/app/device/property/{coordinator.device_sn}"
+        frames = json.loads(ES81_CT2_CAPTURE.read_text())["frames"]
+        coordinator._on_mqtt_message(topic, bytes.fromhex(frames[0]["hex"]))
+        await hass.async_block_till_done()
+        assert entity.native_value == 4258
+
+        coordinator._drop_connection_bound_values()
+        assert entity.native_value is None

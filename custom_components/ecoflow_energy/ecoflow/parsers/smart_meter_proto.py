@@ -229,9 +229,11 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
 
     # Production reads positive. Negated before the near-zero pass below, so an
     # idle clamp comes out as 0.0 and not -0.0.
+    # A non-finite reading publishes unknown: it neither creates the entity
+    # (the non-zero gate skips None) nor leaves an earlier wattage displayed.
     ct2_raw = result.pop("_ct2_raw_w", None)
     if isinstance(ct2_raw, float):
-        result["ct2_solar_w"] = -ct2_raw
+        result["ct2_solar_w"] = -ct2_raw if isfinite(ct2_raw) else None
 
     for key, value in list(result.items()):
         if (

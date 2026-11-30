@@ -78,8 +78,7 @@ from .ecoflow.delta3_commands import (
 from .ecoflow.parsers.delta3_proto import port_priority_keys
 from .ecoflow.parsers.powerocean_proto import (
     EV_TASK_LIST_KEY,
-    EV_TASK_TYPE_SWITCHABLE,
-    EV_TASK_TYPES_KEY,
+    ev_task_switchable_entry,
 )
 from .ecoflow.parsers.smartplug import build_plug_switch_payload
 from .ecoflow.wave3_commands import Wave3WriteRefused
@@ -190,23 +189,24 @@ async def async_setup_entry(
 def _wallbox_task_ids(coordinator: EcoFlowDeviceCoordinator) -> list[int]:
     """Return the number of every switchable PowerPulse 1 schedule task (#789).
 
-    Switchable: in the last list and of type 1. Nothing while the PowerOcean's
-    wallbox is not a PowerPulse 1 (`wallbox_control_withheld`).
+    Switchable: `ev_task_switchable_entry` for the PowerOcean's current
+    wallbox. Nothing while that wallbox is not a PowerPulse 1
+    (`wallbox_control_withheld`).
     """
     if wallbox_control_withheld(coordinator, WALLBOX_TASK_GATE_KEY):
         return []
     data = coordinator.data or {}
     tasks = data.get(EV_TASK_LIST_KEY)
-    types = data.get(EV_TASK_TYPES_KEY)
-    if not isinstance(tasks, list) or not isinstance(types, dict):
+    if not isinstance(tasks, list):
         return []
+    owner = data.get("ev_charger_sn")
     found: list[int] = []
     for task in tasks:
         index = task.get("task") if isinstance(task, dict) else None
         if (
             type(index) is int
-            and types.get(index) == EV_TASK_TYPE_SWITCHABLE
             and index not in found
+            and ev_task_switchable_entry(data, index, owner) is not None
         ):
             found.append(index)
     return found
@@ -916,8 +916,10 @@ class EcoFlowWallboxTaskSwitch(
     Wallbox Charging Schedule sensor shows, nothing else: a write succeeds
     only once the wallbox's own list reports the new state, so there is no
     optimistic value. Unavailable while the PowerOcean or its MQTT connection
-    is down, while the last list does not carry the task, and when the
-    wallbox is no PowerPulse 1.
+    is down, when the wallbox is no PowerPulse 1, and while the last list is
+    not that wallbox's own from this connection or does not carry the task
+    once as a type 1 window: an index the app reuses for another task type
+    keeps its switch, which then reads unavailable.
     """
 
     _attr_has_entity_name = True
@@ -933,18 +935,15 @@ class EcoFlowWallboxTaskSwitch(
         self._attr_translation_placeholders = {"index": str(index)}
 
     def _task(self) -> dict[str, Any] | None:
-        """Return this task's entry from the last list, None when absent."""
-        tasks = (self.coordinator.data or {}).get(EV_TASK_LIST_KEY)
-        if not isinstance(tasks, list):
-            return None
-        return next(
-            (
-                task
-                for task in tasks
-                if isinstance(task, dict) and task.get("task") == self._index
-            ),
-            None,
-        )
+        """Return this task's entry while it is switchable, else None.
+
+        Switchable: the last list is the current wallbox's own, fresh on this
+        connection (its owner is connection-bound), and carries this index
+        once as a type 1 window (`ev_task_switchable_entry`). An index reused
+        for another task type, or a list of another wallbox, reads None.
+        """
+        data = self.coordinator.data or {}
+        return ev_task_switchable_entry(data, self._index, data.get("ev_charger_sn"))
 
     @property
     def available(self) -> bool:

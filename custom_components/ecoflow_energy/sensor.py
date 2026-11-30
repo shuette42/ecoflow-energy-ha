@@ -374,6 +374,8 @@ class EcoFlowSensor(
     async def async_added_to_hass(self) -> None:
         """Restore last known value when entity is added."""
         await super().async_added_to_hass()
+        if not self._definition.restore:
+            return
         if (
             last := await self.async_get_last_sensor_data()
         ) and last.native_value is not None:

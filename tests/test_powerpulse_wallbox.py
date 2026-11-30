@@ -297,17 +297,27 @@ def _task_list(*tasks: dict) -> dict:
     )
 
 
+OWNER = "X" * 16
+
+
+def test_a_list_of_another_wallbox_is_missing() -> None:
+    """Mutation probe: dropping the owner comparison sends the write."""
+    data = _task_list({"task_index": 2, "type": 1})
+    assert ev_task_write_refusal(data, 2, True, OWNER) is None
+    assert ev_task_write_refusal(data, 2, True, "AC31" + "1" * 12) == "missing"
+
+
 class TestTaskWriteRefusal:
     """`ev_task_write_refusal`: which schedule switch writes are never sent
     (#789), decided on the keys the parser itself stores."""
 
     def test_no_list_yet_is_missing(self) -> None:
-        assert ev_task_write_refusal({}, 2, True) == "missing"
+        assert ev_task_write_refusal({}, 2, True, OWNER) == "missing"
 
     def test_task_not_in_the_last_list_is_missing(self) -> None:
         data = _task_list({"task_index": 1, "type": 1})
 
-        assert ev_task_write_refusal(data, 2, True) == "missing"
+        assert ev_task_write_refusal(data, 2, True, OWNER) == "missing"
 
     @pytest.mark.parametrize("task_type", [2, 0, None])
     def test_a_task_that_is_not_type_1_is_refused(self, task_type: int | None) -> None:
@@ -318,14 +328,14 @@ class TestTaskWriteRefusal:
             task["type"] = task_type
         data = _task_list(task)
 
-        assert ev_task_write_refusal(data, 2, False) == "type"
-        assert ev_task_write_refusal(data, 2, True) == "type"
+        assert ev_task_write_refusal(data, 2, False, OWNER) == "missing"
+        assert ev_task_write_refusal(data, 2, True, OWNER) == "missing"
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_the_reported_state_sends_nothing(self, enabled: bool) -> None:
         data = _task_list({"task_index": 2, "type": 1, "is_enable": enabled})
 
-        assert ev_task_write_refusal(data, 2, enabled) == "unchanged"
+        assert ev_task_write_refusal(data, 2, enabled, OWNER) == "unchanged"
 
     @pytest.mark.parametrize("enabled", [True, False])
     def test_the_other_state_is_sent(self, enabled: bool) -> None:
@@ -334,4 +344,4 @@ class TestTaskWriteRefusal:
             {"task_index": 2, "type": 1, "is_enable": enabled},
         )
 
-        assert ev_task_write_refusal(data, 2, not enabled) is None
+        assert ev_task_write_refusal(data, 2, not enabled, OWNER) is None
