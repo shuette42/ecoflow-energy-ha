@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Heating Rod Water Temperature"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "PowerHeat Outdoor Temperature"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "PowerHeat Flow Temperature"
+      },
+      "heatpump_return_temp_c": {
+        "name": "PowerHeat Return Temperature"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "PowerHeat Zone A Temperature"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "PowerHeat Zone B Temperature"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "PowerHeat Hot Water Temperature"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "PowerHeat Hot Water Target Temperature"
+      },
+      "heatpump_power_w": {
+        "name": "PowerHeat Power"
+      },
       "heating_rod_target_power_w": {
         "name": "Heating Rod Target Power"
       },

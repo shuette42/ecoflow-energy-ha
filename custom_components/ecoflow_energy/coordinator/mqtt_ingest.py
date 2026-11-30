@@ -53,6 +53,7 @@ from ..ecoflow.parsers.powerocean_http import parse_powerocean_http_quota
 from ..ecoflow.parsers.powerocean_proto import (
     HEATING_ROD_BARE_SHARE_REPORT_KEY,
     HEATING_ROD_POWER_SOURCE_TO_SENSOR,
+    HEATPUMP_REPORT_KEY,
     flatten_heartbeat,
     remap_bp_keys,
     remap_ems_param_change_keys,
@@ -61,6 +62,8 @@ from ..ecoflow.parsers.powerocean_proto import (
     remap_ev_timer_task_keys,
     remap_heating_rod_keys,
     remap_heating_rod_power_source_keys,
+    remap_heatpump_keys,
+    remap_heatpump_power,
     remap_parallel_unit_keys,
     remap_proto_keys,
     remap_timer_task_keys,
@@ -1032,6 +1035,16 @@ class MqttIngestMixin(_Base):
                         raw.keys() & HEATING_ROD_POWER_SOURCE_TO_SENSOR.keys()
                     ):
                         bare_power_source = True
+                    continue
+                # A PowerHeat heat pump on a PowerOcean Plus (#707). The
+                # marker restarts the heat pump clock in `_apply_data`, on
+                # the loop, which also decides whether its power is kept.
+                if result.mapped.get("_is_heatpump_report"):
+                    merged.update(remap_heatpump_keys(raw))
+                    merged[HEATPUMP_REPORT_KEY] = True
+                    continue
+                if result.mapped.get("_is_heatpump_power"):
+                    merged.update(remap_heatpump_power(raw))
                     continue
                 # The scheduled charge tasks, the whole list at once. An empty
                 # payload is an empty list rather than a header with nothing

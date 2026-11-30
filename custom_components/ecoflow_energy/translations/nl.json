@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Watertemperatuur verwarmingselement"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "Buitentemperatuur PowerHeat"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "Aanvoertemperatuur PowerHeat"
+      },
+      "heatpump_return_temp_c": {
+        "name": "Retourtemperatuur PowerHeat"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "Temperatuur zone A PowerHeat"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "Temperatuur zone B PowerHeat"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "Warmwatertemperatuur PowerHeat"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "Doeltemperatuur warm water PowerHeat"
+      },
+      "heatpump_power_w": {
+        "name": "Vermogen PowerHeat"
+      },
       "heating_rod_target_power_w": {
         "name": "Doelvermogen verwarmingselement"
       },

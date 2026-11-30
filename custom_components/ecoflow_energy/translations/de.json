@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Heizstab-Wassertemperatur"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "PowerHeat Außentemperatur"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "PowerHeat Vorlauftemperatur"
+      },
+      "heatpump_return_temp_c": {
+        "name": "PowerHeat Rücklauftemperatur"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "PowerHeat Temperatur Zone A"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "PowerHeat Temperatur Zone B"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "PowerHeat Warmwassertemperatur"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "PowerHeat Warmwasser-Solltemperatur"
+      },
+      "heatpump_power_w": {
+        "name": "PowerHeat Leistung"
+      },
       "heating_rod_target_power_w": {
         "name": "Heizstab-Zielleistung"
       },

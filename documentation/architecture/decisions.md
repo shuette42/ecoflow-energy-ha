@@ -2152,3 +2152,20 @@ Separately, the quota section of a diagnostics download carries the unit's own a
 1. Add `BK11` and `BK61` to the single set. Rejected: it opens the limits and the three-point floor on unproven hardware.
 2. A separate set for the LED, as for the outlets. Rejected: the next control would need yet another set.
 3. Fold every Stream control set into the table now. Deferred: outside the LED change.
+
+## ADR-040: A relayed accessory reading expires to unknown through an explicit None
+
+**Status:** Accepted.
+**Date:** 2026-11-30
+
+**Context:** A PowerOcean Plus relays the readings of a coupled heat pump in its own report. When that report stops, the readings must not look current. In this integration a key that is missing from the device data shows the last restored value again, so removing the keys would freeze the old reading (#707).
+
+**Decision:** After `HEATPUMP_STALE_THRESHOLD_S` without a heat pump report, every heat pump reading is written as `None`. The power reading is accepted only while those reports arrive.
+
+**Trade-offs:**
+- (+) A lost link shows as unknown instead of a stale temperature.
+- (-) The threshold is assumed: no recording shows the link dropping and returning. A report that keeps arriving with frozen values would not trigger it.
+
+**Alternatives considered:**
+1. Remove the keys on expiry. Rejected: the old value comes back from restore.
+2. Mark the entities unavailable. Rejected: availability stays a device-level statement.

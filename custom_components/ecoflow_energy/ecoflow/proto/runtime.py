@@ -238,6 +238,24 @@ def _build_powerocean_table(pb2: Any) -> dict[tuple[int, int], CmdConfig]:
             flags={"_is_heating_rod_power_source": True},
             flatten_key="report",
         ),
+        # PowerHeat heat pump, forwarded by the PowerOcean Plus it is coupled
+        # to (#707). The report carries all seven temperatures together, about
+        # once a second, and is also a member of the get-all reply. Its
+        # siblings stay unregistered: (211, 2) is the timer task list and
+        # (211, 100) a parameter read the app asks for. See the reporter
+        # capture on #707 of 2026-11-17.
+        (211, 1): CmdConfig(
+            msg_class=pb2.HPUIReport,
+            parse_path="typed_runtime:heatpump_report",
+            flags={"_is_heatpump_report": True},
+        ),
+        # The heat pump's power. (96, 40) carries the same value once a minute
+        # and stays unregistered: one reading from one source.
+        (96, 41): CmdConfig(
+            msg_class=pb2.EmsEcologyDevEnergyStreamReport,
+            parse_path="typed_runtime:heatpump_power",
+            flags={"_is_heatpump_power": True},
+        ),
         # The device's scheduled charge tasks, the whole list in one
         # message. It rides inside the get-all reply the integration already
         # receives, twice under the same sequence number, and the two copies

@@ -984,6 +984,54 @@ message HRChargingParamReport {
   oneof _hr_run_flag { uint32 hr_run_flag = 12; }
 }
 
+// PowerHeat heat pump, forwarded by the PowerOcean Plus it is coupled to
+// (frames 211/1 and 96/41, Ref #707, PowerOcean Plus only). Every scalar is
+// optional so a field the device sends as zero is told apart from one it
+// leaves out; each of fields 1-6 of HPBoard arrives in the same report, so
+// none of them may share a oneof.
+// One heating zone or the hot water tank: field 2 is the stored target,
+// field 3 the measured temperature, both degC.
+message HPTempSector {
+  optional uint32 switch_stat = 1;
+  optional float temp_target = 2;
+  optional float temp_curr = 3;
+}
+
+// The heat pump unit itself: outdoor (3), return (4) and flow (5)
+// temperatures in degC, plus state fields nothing reads.
+message HPBoard {
+  optional uint32 hp_mode = 1;
+  optional uint32 switch_stat = 2;
+  optional float temp_ambient = 3;
+  optional float temp_inlet = 4;
+  optional float temp_outlet = 5;
+  optional uint32 run_mode = 6;
+  optional uint32 run_flg0 = 7;
+  optional uint32 run_flg1 = 8;
+  optional uint32 icon_bits = 9;
+  optional uint32 spec_mode = 10;
+  optional bytes ext_info = 11;
+}
+
+// 211/1 on the PowerOcean Plus: the heat pump report, about once a second.
+message HPUIReport {
+  optional string hp_sn = 1;
+  optional int32 result = 2;
+  optional HPBoard hp_master = 3;
+  optional HPTempSector sector_a = 4;
+  optional HPTempSector sector_b = 5;
+  optional HPTempSector sector_dhw = 6;
+}
+
+// 96/41 on the PowerOcean Plus: the heat pump's power in W.
+message HeatpumpEnergy {
+  optional float hp_pwr = 1;
+}
+
+message EmsEcologyDevEnergyStreamReport {
+  optional HeatpumpEnergy hp_energy = 1;
+}
+
 // The rod's power report on cmd_id 33 of the same command family.
 //
 // A reporter download of 2026-10-23 holds seven of these. Five carry only the

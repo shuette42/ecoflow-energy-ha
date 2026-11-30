@@ -522,9 +522,12 @@ class TestGridConnectionAndSockets:
 
     def test_grid_connection_state_requires_a_standard_mode_report(self) -> None:
         assert "grid_connection_state" not in parse_stream_quota({"num": 0})
-        assert parse_stream_quota(
-            {"gridConnectionSta": "PANEL_GRID_IN"}, proto_readings=False
-        ) == {}
+        assert (
+            parse_stream_quota(
+                {"gridConnectionSta": "PANEL_GRID_IN"}, proto_readings=False
+            )
+            == {}
+        )
 
     def test_grid_connection_states_are_sensor_options(self) -> None:
         from ecoflow_energy.ecoflow.parsers.stream_http import _GRID_STATE_NAMES

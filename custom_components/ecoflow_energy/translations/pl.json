@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Temperatura wody grzałki"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "Temperatura zewnętrzna PowerHeat"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "Temperatura zasilania PowerHeat"
+      },
+      "heatpump_return_temp_c": {
+        "name": "Temperatura powrotu PowerHeat"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "Temperatura strefy A PowerHeat"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "Temperatura strefy B PowerHeat"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "Temperatura ciepłej wody PowerHeat"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "Temperatura docelowa ciepłej wody PowerHeat"
+      },
+      "heatpump_power_w": {
+        "name": "Moc PowerHeat"
+      },
       "heating_rod_target_power_w": {
         "name": "Moc docelowa grzałki"
       },

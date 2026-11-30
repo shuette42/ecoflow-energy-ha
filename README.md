@@ -24,7 +24,7 @@
 ## Highlights
 
 - **In the Home Assistant Marketplace** - listed in the default catalog (HACS before Home Assistant 2026.11), no custom repository to add
-- **Up to 302 sensors on one device** - power, energy, battery packs, temperature, diagnostics. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports.
+- **Up to 310 sensors on one device** - power, energy, battery packs, temperature, diagnostics. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports.
 - **Energy Dashboard ready** - local Riemann-sum kWh with gap detection
 - **Real-time out of the box** - Enhanced Mode: ~2-4 s updates for most devices
 - **Local option for a three-phase PowerOcean** - Modbus/TCP on your own network, about every 2 s, no account and no cloud
@@ -42,8 +42,8 @@
 
 | Device | Serial prefix | Connection | Sensors | Controls | Energy Dashboard | Update |
 |:---|:---|:---|:---:|:---|:---:|:---|
-| **PowerOcean** | `HJ31` `HJ32` `HJ35` `HJ36` `HJ37` `J32B` `J329` `J327`\* `J32D`\* `J32E`\* `HC31` | Standard, Enhanced, Local† | 302 + 69 binary | 67 switches · 69 numbers on `HJ31`, 68 otherwise · 3 selects (all Enhanced only) | 6 | ~30 s / ~3 s / ~2 s (Local) |
-| **PowerOcean Plus** | `R371` `R372` `R373` `R374` `HJ3C` | Enhanced only (no Local yet) | 302 + 69 binary | 67 switches · 68 numbers · 3 selects | 6 | ~3 s |
+| **PowerOcean** | `HJ31` `HJ32` `HJ35` `HJ36` `HJ37` `J32B` `J329` `J327`\* `J32D`\* `J32E`\* `HC31` | Standard, Enhanced, Local† | 310 + 69 binary | 67 switches · 69 numbers on `HJ31`, 68 otherwise · 3 selects (all Enhanced only) | 6 | ~30 s / ~3 s / ~2 s (Local) |
+| **PowerOcean Plus** | `R371` `R372` `R373` `R374` `HJ3C` | Enhanced only (no Local yet) | 310 + 69 binary | 67 switches · 68 numbers · 3 selects | 6 | ~3 s |
 | **Delta 2 Max** | `R351` `R331` | Standard, MQTT push | 94 + 4 binary | 7 switches · 8 numbers | 4 | ~30 s |
 | **Delta 3** | `D3M1` `D3N1` `P321` `P231` `P322` `P351` | Standard, Enhanced | 47 (`D3M`: + 1 binary) | 7 switches · 4 numbers · 5 selects (`D3M`: 10 · 7 · 5) | 4 | ~30 s / ~2 s |
 | **Smart Plug** | `HW52` | Standard, Enhanced | 11 + 1 binary | 1 switch · 2 numbers | 1 | ~30 s / ~3 s |
@@ -113,6 +113,7 @@
 - **PowerPulse 2 wallbox** (`C376`, `C374`) - its own device, no PowerOcean required: charging power, voltage and current per phase, the configured maximum current and charging current, the phase mode in effect, the start, duration, energy and start meter reading of the running session, the lifetime energy counter, the charging state, the charging mode and whether the cable lock is on. Two buttons start and stop the charging session, with no PowerOcean in the integration entry or with exactly one (none with two or more). With exactly one PowerOcean, a number sets the wallbox's maximum current (Wallbox Maximum Current, 6 to 16 A) through that PowerOcean, and a select sets the charging mode (Fast, Solar or Custom, while Smart is shown but set in the app). Also with exactly one PowerOcean, two more numbers set the Solar Minimum Current and the Custom Charging Current (6 to 16 A each), a second select sets the phase (Auto, One phase, Three phases), and five switches turn Continuous Charging, Block Battery Discharge, Plug-and-Play, the Wallbox Screen and the Wallbox LED Indicator on or off. Two more numbers, again only with exactly one PowerOcean, set the Wallbox Screen Brightness and the Wallbox LED Indicator Brightness (25, 50, 75 or 100 %). With none, a number sets the charging current directly on the wallbox's own channel (Wallbox Charging Current, 6 to 16 A). Each write is confirmed by the wallbox's own report. Enhanced Mode only: the wallbox reports on its own channel of the account connection, and the Developer API refuses it with error 1006. See [PowerPulse 2](documentation/entities/powerpulse-2.md).
 - **PowerPulse wallbox (earlier model, `AC31`)** - charging power, the energy and the duration of the running session, the charging state, which vehicle the charger recognized and the charging schedule, as six sensors of the PowerOcean it is coupled to. A select sets the charging mode (Fast charging or Solar Mode), and three switches turn Continuous Charging, Block Battery Discharge and Plug-and-Play on or off. Each write is confirmed by the PowerOcean's report of the wallbox settings. Two buttons (Wallbox Start Charging, Wallbox Stop Charging) start and stop the charging session, each confirmed by the wallbox charging status the PowerOcean reports. Enhanced Mode only: the readings and the settings travel on the PowerOcean's real-time stream.
 - **PowerGlow heating rod** - water temperature, heating power and the two settings the rod is working towards. Available in Standard and Enhanced Mode, not in Local: Standard Mode reads them from the polled data, and in Enhanced Mode they travel on the PowerOcean's real-time stream. Enhanced Mode also shows the heating power split by PV, battery and grid, and the tank volume. With account sign-in, controls set the target power, the target temperature and the mode (Off, Solar, Manual). Each write is confirmed by the rod's own report.
+- **PowerHeat heat pump** - outdoor, flow, return, zone A, zone B and hot water temperatures, the hot water target and the heat pump's power. PowerOcean Plus in Enhanced Mode, read only. The readings turn unknown when the heat pump stops reporting for two minutes.
 
 **Enhanced Mode controls** (verified against the official EcoFlow app, byte-for-byte wire compatible):
 

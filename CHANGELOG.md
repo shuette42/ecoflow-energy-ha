@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - OCEAN Pro: Solar Energy and Home Energy counters for the Energy Dashboard, calculated from Solar Power and Home Power. Grid energy counters follow once Grid Power has been checked against the EcoFlow app. (Ref #427)
 - Stream, Standard Mode: Battery Cycles, read from the unit's own report for its first battery pack. (Ref #702)
+- PowerOcean Plus, Enhanced Mode: eight read-only sensors for a coupled PowerHeat heat pump (outdoor, flow, return, zone A, zone B and hot water temperatures, hot water target temperature, and power). They turn unknown when the heat pump stops reporting for two minutes. Confirmed on one unit. Thanks to @GeriundBobby for the recordings. (Ref #707)
 
 ### Fixed
 

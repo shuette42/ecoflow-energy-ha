@@ -19,6 +19,7 @@ from ..const import (
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_WAVE3,
     DOMAIN,
+    HEATPUMP_STALE_THRESHOLD_S,
     POWEROCEAN_SCHEDULE_ARMED_LATCH_S,
     POWERPULSE2_CHARGE_ACTION_CONFIRMED,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
@@ -30,6 +31,9 @@ from ..ecoflow.parsers.powerocean_proto import (
     EMS_CHANGE_DEV_SOC_KEY,
     HEATING_ROD_BARE_SHARE_REPORT_KEY,
     HEATING_ROD_POWER_SOURCE_TO_SENSOR,
+    HEATPUMP_KEYS,
+    HEATPUMP_POWER_KEY,
+    HEATPUMP_REPORT_KEY,
 )
 from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_POWER_KEY,
@@ -98,6 +102,37 @@ else:
 
 class StateApplyMixin(_Base):
     """Mixin applying parsed data to coordinator state."""
+
+    # Set in the coordinator's __init__ (#707).
+    _heatpump_report_ts: float | None
+
+    def _resolve_heatpump_clock(self, parsed: dict[str, Any], now: float) -> bool:
+        """Keep a PowerHeat's readings tied to its own report (#707).
+
+        A 211/1 report restarts the clock. Its power travels on 96/41, which
+        is kept only while that clock runs: a PowerOcean without a heat pump
+        may still send 96/41, and a power reading must not outlive the pump.
+        Once no report arrived for `HEATPUMP_STALE_THRESHOLD_S`, every heat
+        pump reading in the store is written as `None` so it reads unknown.
+        Removing the key would not do that: a sensor with no key falls back
+        to its restored value. Returns True when it dropped a power reading.
+        """
+        if parsed.pop(HEATPUMP_REPORT_KEY, None) is not None:
+            self._heatpump_report_ts = now
+        expired = (
+            self._heatpump_report_ts is not None
+            and now - self._heatpump_report_ts > HEATPUMP_STALE_THRESHOLD_S
+        )
+        if expired:
+            self._heatpump_report_ts = None
+        dropped = False
+        if self._heatpump_report_ts is None:
+            dropped = parsed.pop(HEATPUMP_POWER_KEY, None) is not None
+        if expired:
+            for key in HEATPUMP_KEYS:
+                if key in self._device_data:
+                    parsed[key] = None
+        return dropped
 
     def _resolve_bare_share_report(self, parsed: dict[str, Any]) -> bool:
         """Turn a bare heating rod share report into 0 W shares, or into nothing.
@@ -822,6 +857,10 @@ class StateApplyMixin(_Base):
         # Without this, the parser overwrites the derived state on every EMS
         # report, causing ~250 false transitions/day (#50).
         parsed.pop("batt_charge_discharge_state", None)
+        if self._resolve_heatpump_clock(parsed, now) and not parsed:
+            # A heat pump power report with no heat pump report behind it
+            # carries nothing to apply (#707).
+            return
         if self._resolve_bare_share_report(parsed) and not parsed:
             # A bare heating rod share report while the rod's power is unknown
             # or above 0 W carries nothing to apply: no listener call, no

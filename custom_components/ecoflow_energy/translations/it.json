@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Temperatura acqua resistenza di riscaldamento"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "Temperatura esterna PowerHeat"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "Temperatura di mandata PowerHeat"
+      },
+      "heatpump_return_temp_c": {
+        "name": "Temperatura di ritorno PowerHeat"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "Temperatura zona A PowerHeat"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "Temperatura zona B PowerHeat"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "Temperatura acqua calda PowerHeat"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "Temperatura obiettivo acqua calda PowerHeat"
+      },
+      "heatpump_power_w": {
+        "name": "Potenza PowerHeat"
+      },
       "heating_rod_target_power_w": {
         "name": "Potenza obiettivo resistenza di riscaldamento"
       },

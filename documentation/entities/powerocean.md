@@ -221,6 +221,21 @@ These sensors are pre-configured for the HA Energy Dashboard (`total_increasing`
 
 ---
 
+## Sensors - PowerHeat Heat Pump (accessory, Enhanced Mode)
+
+Created once a PowerOcean Plus reports a PowerHeat heat pump, in Enhanced Mode only. The readings travel on the PowerOcean's real-time stream, about once a second, and were confirmed on one PowerOcean Plus against the EcoFlow app. They are diagnostic entities on the PowerOcean device and enabled by default. When no heat pump report arrives for two minutes, every reading turns unknown until the next report. There are no controls and no energy counter: for the heat pump's consumption, add Home Assistant's Integral helper on PowerHeat Power.
+
+| Entity | Description | Default |
+|---|---|---|
+| PowerHeat Outdoor Temperature | Outdoor temperature measured by the heat pump, in °C. | enabled |
+| PowerHeat Flow Temperature | Water temperature leaving the heat pump, in °C. | enabled |
+| PowerHeat Return Temperature | Water temperature coming back to the heat pump, in °C. | enabled |
+| PowerHeat Zone A Temperature | Current temperature of heating zone A, in °C. | enabled |
+| PowerHeat Zone B Temperature | Current temperature of heating zone B, in °C. | enabled |
+| PowerHeat Hot Water Temperature | Current hot water temperature, in °C. | enabled |
+| PowerHeat Hot Water Target Temperature | The hot water temperature the heat pump is set to reach, in °C. | enabled |
+| PowerHeat Power | Power of the heat pump, in watts. | enabled |
+
 ## Scheduled Charge Tasks (accessory, Enhanced Mode)
 
 Created only for the schedules your system actually reports. The number in a schedule's name comes from the PowerOcean, so a name can run up to 32. See the note at the top.

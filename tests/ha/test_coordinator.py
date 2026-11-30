@@ -8703,7 +8703,7 @@ class TestStreamQuotaRouting:
 
         assert coordinator._device_data["solar_w"] == 819.0
         assert "cycles" not in coordinator._device_data
-        assert coordinator.stream_push_unmapped_keys == ["amp", "cycles"]
+        assert coordinator.stream_push_unmapped_keys == ["amp"]
 
     async def test_partial_quota_push_preserves_existing_readings(
         self,

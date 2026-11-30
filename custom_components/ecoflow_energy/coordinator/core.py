@@ -357,6 +357,9 @@ class EcoFlowDeviceCoordinator(
         # Counts and seconds only, no serial.
         self._relayed_settings_stats: dict[str, float] = {}
         self._relayed_settings_last_ts: float | None = None
+        # When the last PowerHeat report (211/1) was applied, on the loop's
+        # monotonic clock; None before the first one and after expiry (#707).
+        self._heatpump_report_ts: float | None = None
         # Running totals of relayed wallbox charging power (#691): on a
         # PowerOcean the readings it handed on or could not route, on a
         # wallbox the readings it applied or dropped because it was not

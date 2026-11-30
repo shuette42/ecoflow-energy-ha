@@ -177,6 +177,13 @@ STALE_THRESHOLD_S = (
 SMARTPLUG_STALE_THRESHOLD_S = (
     180.0  # Smart Plug app-auth: tolerate sparse telemetry bursts
 )
+# A PowerHeat heat pump on a PowerOcean Plus reports about once a second
+# (#707). Two minutes without one and its readings turn unknown: about a
+# hundred missed reports, and above the device-wide threshold so a PowerOcean
+# outage is handled by device availability first. The spacing of the reports
+# is not shown to be even, and the app changes their rate when it is open,
+# so the margin is wide on purpose.
+HEATPUMP_STALE_THRESHOLD_S = 120.0
 # WAVE 3 in standby pushes its full status every 120 s and nothing in between.
 # Under the 35 s default the coordinator re-sent its initial requests every
 # stale interval, so the unit answered a full state every ~40 s instead of
@@ -1247,6 +1254,107 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
         accessory=True,
+    ),
+    # PowerHeat heat pump on a PowerOcean Plus (211/1 and 96/41, #707): an
+    # optional accessory, created on its first report and enabled by default,
+    # since only a PowerOcean that relays a heat pump gets them. Each reading
+    # reads unknown once no heat pump report arrived for
+    # `HEATPUMP_STALE_THRESHOLD_S`.
+    EcoFlowSensorDef(
+        "heatpump_outdoor_temp_c",
+        "PowerHeat Outdoor Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_flow_temp_c",
+        "PowerHeat Flow Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-chevron-up",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_return_temp_c",
+        "PowerHeat Return Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-chevron-down",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_zone_a_temp_c",
+        "PowerHeat Zone A Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:home-thermometer",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_zone_b_temp_c",
+        "PowerHeat Zone B Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:home-thermometer",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_hot_water_temp_c",
+        "PowerHeat Hot Water Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-water",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_hot_water_target_temp_c",
+        "PowerHeat Hot Water Target Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-water",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_power_w",
+        "PowerHeat Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:heat-pump",
+        "diagnostic",
+        suggested_display_precision=0,
+        accessory=True,
+        enhanced_only=True,
     ),
     EcoFlowSensorDef(
         "bp_online_sum",
