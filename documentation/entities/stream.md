@@ -145,7 +145,9 @@ Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Ultra X (`BK61`) and Strea
 | LED Brightness | % | 0 - 100 | 5 | Stream AC Pro (`BK31`) | LED brightness. **Enhanced Mode only.** |
 | Backup Reserve | % | 3 - 95 | 1 | Stream AC Pro (`BK31`) | Minimum SoC the system keeps in reserve. **Enhanced Mode only.** |
 
-The AC Pro holds both limits and Backup Reserve as one grouped setting, so every write carries all three. The two values you did not change are sent back exactly as the device last reported them, never as a default, and a write is refused until all three have arrived. A combination where the limits cross is rejected instead of silently changing another setting.
+**Linked Stream units:** Max Charge SoC, Min Discharge SoC and Backup Reserve are settings of the whole linked system. In recordings of one linked system the app sent them to the main unit. Home Assistant sends them to the unit the control belongs to, and no test of these controls on a linked Stream AC Pro is on record. After a change, check the value in the EcoFlow app, and please report it if it goes back or differs.
+
+The AC Pro holds both limits and Backup Reserve as one grouped setting, so every write of a limit carries all three. The values you did not change are sent back exactly as the device last reported them, never as a default, and a limit write is refused until all three have arrived. A Backup Reserve write sends the reserve alone. A combination where the limits cross is rejected instead of silently changing another setting.
 
 The capture baseline showed Max Charge SoC 95%, Min Discharge SoC 20% and Backup Reserve 23% in the app, matching raw ConfigWrite fields `33=95`, `34=20` and `102=23`. Both Home Assistant controls were then exercised on the live AC Pro and confirmed in the EcoFlow app and in the telemetry the device sent afterwards. The device's immediate reply can name field `33` even when field `34` was the value that changed, so it is the telemetry that follows, not the reply, that confirms a write.
 

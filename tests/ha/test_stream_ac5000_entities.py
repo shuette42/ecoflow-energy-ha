@@ -499,11 +499,15 @@ class TestStreamAC5000Definitions:
         assert solar.accessory is True
         assert solar.accessory_needs_nonzero is True
 
-    def test_only_the_zero_filled_readings_wait_for_a_non_zero_value(self) -> None:
+    def test_only_zero_filled_readings_and_the_clamp_counter_wait(self) -> None:
         """A meter phase may legitimately sit at zero and must not wait.
 
         The solar, PV and AC output keys are the ones the parser zero-fills,
         so their presence says nothing about whether the hardware is there.
+        The one key with the flag that is not zero-filled is the Third-Party
+        Solar Energy counter: the flag recreates it from its registry entry,
+        so a restart without the integrator state file can seed it from the
+        restored total.
         Every other accessory key is created as soon as it is reported.
         """
         zero_filled = {
@@ -516,8 +520,9 @@ class TestStreamAC5000Definitions:
             "ac_output_power_w",
             "home_from_solar_w",
         }
+        waiting = zero_filled | {"third_party_solar_energy_kwh"}
         for definition in STREAMAC5000_SENSORS:
-            if definition.key in zero_filled:
+            if definition.key in waiting:
                 assert definition.accessory and definition.accessory_needs_nonzero, (
                     definition.key
                 )
