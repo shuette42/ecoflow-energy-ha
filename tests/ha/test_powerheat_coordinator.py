@@ -266,6 +266,27 @@ async def test_a_metadata_only_report_does_not_renew_the_clock(
     assert ocean._device_data["heatpump_flow_temp_c"] is None
 
 
+async def test_a_status_only_report_does_not_renew_the_clock(
+    hass: HomeAssistant,
+) -> None:
+    """Rereview 2: sub-messages with a switch state and no temperature on the
+    wire publish no 0 degC, keep the valid readings and renew no clock."""
+    ocean = _ocean(hass)
+    _feed(ocean, "report_app_matched", 1000.0)
+    _feed(ocean, "power_1010w", 1001.0)
+
+    status_only = pb2.HPUIReport(hp_sn="X")
+    status_only.hp_master.switch_stat = 1
+    status_only.sector_a.switch_stat = 1
+    _apply_frame(ocean, _report_frame(status_only), 1000.0 + 100)
+    assert round(ocean._device_data["heatpump_flow_temp_c"], 1) == 37.3
+    assert round(ocean._device_data["heatpump_zone_a_temp_c"], 1) == 37.3
+
+    _other_frame(ocean, 1000.0 + HEATPUMP_STALE_THRESHOLD_S + 1)
+    assert ocean._device_data[HEATPUMP_POWER_KEY] is None
+    assert ocean._device_data["heatpump_flow_temp_c"] is None
+
+
 async def test_the_first_report_creates_the_sensors_without_the_unused_zone(
     hass: HomeAssistant,
 ) -> None:

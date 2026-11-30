@@ -154,6 +154,39 @@ def test_an_implausible_zone_temperature_reads_none_for_that_zone_only() -> None
     assert all(result[key] is not None for key in HEATPUMP_TEMP_KEYS if key != ZONE_B)
 
 
+def _wire(message: pb2.HPUIReport) -> dict[str, Any]:
+    """`message` through its wire bytes, decoded as the runtime does."""
+    parsed = pb2.HPUIReport.FromString(message.SerializeToString())
+    return MessageToDict(parsed, preserving_proto_field_name=True)
+
+
+def test_a_status_only_report_publishes_no_temperature() -> None:
+    """Rereview 2: a switch state without any temperature is not 0 degC."""
+    message = pb2.HPUIReport(hp_sn="X")
+    message.hp_master.switch_stat = 1
+    message.sector_a.switch_stat = 1
+    message.sector_dhw.switch_stat = 0
+
+    assert remap_heatpump_keys(_wire(message)) == {}
+
+
+def test_a_status_only_zone_in_a_valid_report_publishes_nothing_for_it() -> None:
+    """The omitted-zero rule holds inside a sub-message that carries a
+    temperature; a zone with only its switch state keeps its last value."""
+    message = pb2.HPUIReport()
+    message.hp_master.temp_inlet = 34.6
+    message.hp_master.temp_outlet = 37.3
+    message.sector_a.switch_stat = 1
+    message.sector_b.temp_curr = 32.3
+
+    result = remap_heatpump_keys(_wire(message))
+
+    assert ZONE_A not in result
+    assert result[OUTDOOR] == 0.0
+    assert round(result[ZONE_B], 1) == 32.3
+    assert result[DHW] is None
+
+
 def test_a_power_report_without_the_power_field_reads_zero() -> None:
     assert remap_heatpump_power({"hp_energy": {}}) == {HEATPUMP_POWER_KEY: 0.0}
     assert remap_heatpump_power({}) == {}

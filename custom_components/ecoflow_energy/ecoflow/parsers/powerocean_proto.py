@@ -878,12 +878,27 @@ def remap_heatpump_keys(raw: dict[str, Any]) -> dict[str, float | None]:
     zone reported before and gone now reads unknown instead of keeping its
     last value. A value outside -50 to 120 degC is published as `None` too.
     The coordinator drops a `None` for a key that never held a value.
+
+    The omitted-zero rule holds only inside a sub-message that carries at
+    least one of its temperatures on the wire: one with a switch state alone
+    publishes nothing for its keys, and a report without any temperature on
+    the wire publishes nothing at all, so it neither reads 0.0 nor restarts
+    the heat pump clock.
     """
+    sent = {
+        sub_name: {f for s, f, _ in HEATPUMP_TEMP_FIELDS if s == sub_name} & sub.keys()
+        for sub_name in {s for s, _, _ in HEATPUMP_TEMP_FIELDS}
+        if isinstance(sub := raw.get(sub_name), dict)
+    }
+    if not any(sent.values()):
+        return {}
     result: dict[str, float | None] = {}
     for sub_name, field_name, key in HEATPUMP_TEMP_FIELDS:
         sub = raw.get(sub_name)
         if not isinstance(sub, dict):
             result[key] = None
+            continue
+        if not sent[sub_name]:
             continue
         value = sub.get(field_name, 0.0)
         if not isinstance(value, (int, float)) or isinstance(value, bool):
