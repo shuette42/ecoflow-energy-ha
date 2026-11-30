@@ -476,6 +476,12 @@ _START_FAILURE_TEXT = {
 
 def _probe_start_hint(state: Any) -> str:
     """Word the hint for a capture whose start is being retried."""
+    if state.last_failure == "no_account":
+        return (
+            "the raw capture is switched on, but this integration entry holds "
+            "no EcoFlow account sign-in, so the capture cannot start. Set up "
+            "the entry in Enhanced Mode with the account, then reload it."
+        )
     if state.gave_up:
         return (
             "the raw capture is switched on, but the EcoFlow sign-in refused "
@@ -490,9 +496,10 @@ def _probe_start_hint(state: Any) -> str:
         retry = "Reloading the integration entry tries again right away."
     else:
         minutes = max(1, round((state.next_attempt_at - time.time()) / 60))
+        unit = "minute" if minutes == 1 else "minutes"
         retry = (
-            f"The integration tries again on its own in about {minutes} "
-            "minutes; reloading the integration entry tries again right away."
+            f"The integration tries again on its own in about {minutes} {unit}; "
+            "reloading the integration entry tries again right away."
         )
     return (
         "the raw capture is switched on, but no session has started for this "

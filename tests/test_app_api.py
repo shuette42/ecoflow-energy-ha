@@ -315,7 +315,11 @@ class TestGetMqttCredentials:
 
         assert result == expected_creds
         mock_get.assert_called_once_with(
-            session, "valid_token", base_url=client._base_url, raise_if_unreachable=True
+            session,
+            "valid_token",
+            base_url=client._base_url,
+            raise_if_unreachable=True,
+            log_failures=True,
         )
 
     @pytest.mark.asyncio
@@ -414,6 +418,7 @@ class TestRegionRouting:
             "test_jwt_token_123",
             base_url="https://api.ecoflow.com",
             raise_if_unreachable=True,
+            log_failures=True,
         )
 
     @pytest.mark.asyncio

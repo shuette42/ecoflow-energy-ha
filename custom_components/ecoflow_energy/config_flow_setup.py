@@ -44,12 +44,12 @@ from .const import (
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
-    ENHANCED_ONLY_DEVICE_TYPES,
     MODE_ENHANCED,
     MODE_LOCAL,
     MODE_STANDARD,
     get_device_name,
     get_device_type,
+    requires_enhanced_mode,
 )
 from .coordinator.modbus_link import read_setup_blocks
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
@@ -181,7 +181,7 @@ def _device_label(device: dict[str, Any]) -> str:
     status += unsupported_suffix(device.get("device_type"))
     if device.get("device_type") == DEVICE_TYPE_POWERSTREAM:
         status += " - requires Standard Mode"
-    elif device.get("device_type") in ENHANCED_ONLY_DEVICE_TYPES:
+    elif requires_enhanced_mode(device.get("device_type"), sn):
         status += " - requires Enhanced Mode"
     return f"{name} ({sn_short}){status}" if name else f"{sn_short}{status}"
 
@@ -511,8 +511,8 @@ class SetupFlowMixin(_Base):
         device = next((d for d in self._devices if d["sn"] == serial), None)
         if device is None:
             return "device_not_on_account"
-        if mode == MODE_STANDARD and device.get("device_type") in (
-            ENHANCED_ONLY_DEVICE_TYPES
+        if mode == MODE_STANDARD and requires_enhanced_mode(
+            device.get("device_type"), serial
         ):
             return "device_requires_enhanced"
         return None
@@ -563,7 +563,7 @@ class SetupFlowMixin(_Base):
                 errors["base"] = "powerstream_requires_standard"
             elif self._auth_type != AUTH_METHOD_APP and any(
                 d["sn"] in selected_sns
-                and d.get("device_type") in ENHANCED_ONLY_DEVICE_TYPES
+                and requires_enhanced_mode(d.get("device_type"), d["sn"])
                 for d in self._devices
             ):
                 # The mirror of the PowerStream case. These devices report
@@ -610,13 +610,18 @@ class SetupFlowMixin(_Base):
                         default=[
                             sn
                             for sn in device_options
-                            if next(d for d in self._devices if d["sn"] == sn).get(
-                                "device_type"
-                            )
-                            not in (
-                                (DEVICE_TYPE_POWERSTREAM,)
+                            if not (
+                                next(d for d in self._devices if d["sn"] == sn).get(
+                                    "device_type"
+                                )
+                                == DEVICE_TYPE_POWERSTREAM
                                 if self._auth_type == AUTH_METHOD_APP
-                                else ENHANCED_ONLY_DEVICE_TYPES
+                                else requires_enhanced_mode(
+                                    next(d for d in self._devices if d["sn"] == sn).get(
+                                        "device_type"
+                                    ),
+                                    sn,
+                                )
                             )
                         ],
                     ): SelectSelector(

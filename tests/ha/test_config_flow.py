@@ -2873,6 +2873,25 @@ class TestDeviceLabel:
         label = _device_label({"sn": "HW52FAKE00000001", "online": 0})
         assert label == "HW52...0001 (offline)"
 
+    @pytest.mark.parametrize(
+        ("sn", "flagged"),
+        [
+            ("D511TEST00000001", True),
+            ("D361TEST00000001", False),
+            ("P231TEST00000001", False),
+            ("P351TEST00000001", False),
+            ("R655TEST00000001", False),
+        ],
+    )
+    def test_delta3_ultra_requires_enhanced_mode(self, sn: str, flagged: bool) -> None:
+        """Only the DELTA 3 Ultra of the Delta 3 family is Enhanced-only (#791)."""
+        from custom_components.ecoflow_energy.config_flow_setup import _device_label
+        from custom_components.ecoflow_energy.const import requires_enhanced_mode
+
+        label = _device_label({"sn": sn, "online": 1, "device_type": "delta3"})
+        assert ("requires Enhanced Mode" in label) is flagged
+        assert requires_enhanced_mode("delta3", sn) is flagged
+
     def test_short_sn_not_truncated(self) -> None:
         """SNs of 8 characters or fewer are used verbatim."""
         from custom_components.ecoflow_energy.config_flow_setup import _device_label

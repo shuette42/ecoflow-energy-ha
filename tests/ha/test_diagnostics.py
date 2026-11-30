@@ -44,6 +44,7 @@ from custom_components.ecoflow_energy.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 from custom_components.ecoflow_energy.ecoflow.const import device_log_tag
+from custom_components.ecoflow_energy.ecoflow.enhanced_auth import SignInBudget
 from custom_components.ecoflow_energy.ecoflow.frame_capture import (
     WRITE_CLASS_RESERVE,
     build_frame_entry,
@@ -2224,7 +2225,7 @@ class TestUnroutedDeviceCapture:
         now = 1_800_000_000.0
         state = ProbeStartState(
             attempts=3,
-            refusals_in_row=3,
+            sign_in=SignInBudget(3, refusals=3),
             last_failure="sign_in_refused",
             gave_up=True,
         )
@@ -2234,6 +2235,33 @@ class TestUnroutedDeviceCapture:
         assert "next_start_attempt_in_s" not in capture
         assert "refused the account 3 times" in capture["hint"]
         assert "reload the integration entry" in capture["hint"]
+
+    async def test_an_entry_without_account_says_so(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        now = 1_800_000_000.0
+        state = ProbeStartState(attempts=1, last_failure="no_account", gave_up=True)
+
+        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
+
+        assert "holds no EcoFlow account sign-in" in capture["hint"]
+        assert "refused" not in capture["hint"]
+
+    async def test_one_minute_is_singular(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        now = 1_800_000_000.0
+        state = ProbeStartState(
+            attempts=1, last_failure="sign_in_no_answer", next_attempt_at=now + 60
+        )
+
+        capture = await self._retrying_capture(hass, enhanced_config_entry, state, now)
+
+        assert "in about 1 minute;" in capture["hint"]
 
     async def test_expired_window_reads_as_off_not_as_a_failure(
         self,

@@ -19,6 +19,7 @@ from .charging_history import identity, is_identity
 from .const import IOT_API_BASE, get_device_type
 from .enhanced_auth import (
     EnhancedAuthUnreachable,
+    SignInBudget,
     enhanced_login,
     get_enhanced_credentials,
 )
@@ -96,11 +97,14 @@ class AppApiClient:
         """Return the current user ID, or None if not logged in."""
         return self._user_id
 
-    async def login(self) -> bool:
+    async def login(
+        self, *, budget: SignInBudget | None = None, log_failures: bool = True
+    ) -> bool:
         """Login via email/password and store JWT token + user ID.
 
         Delegates to enhanced_auth.enhanced_login which handles
-        multi-region fallback (EU + global).
+        multi-region fallback (EU + global). ``budget`` caps the refused
+        answers across calls; ``log_failures=False`` keeps failures at debug.
 
         Returns True on success, False on failure. After a failure,
         ``unreachable`` tells a network problem from a refused login.
@@ -112,6 +116,8 @@ class AppApiClient:
                 self._email,
                 self._password,
                 raise_if_unreachable=True,
+                budget=budget,
+                log_failures=log_failures,
             )
         except EnhancedAuthUnreachable as exc:
             _LOGGER.debug("App login got no answer: %s", exc)
@@ -127,9 +133,7 @@ class AppApiClient:
         # Remember the host that accepted the login so subsequent calls
         # (device list, MQTT credentials) hit the same region.
         self._base_url = result.get("base_url", IOT_API_BASE)
-        _LOGGER.debug(
-            "App login OK (user_id=%s, base_url=%s)", self._user_id, self._base_url
-        )
+        _LOGGER.debug("App login OK (base_url=%s)", self._base_url)
         return True
 
     async def get_device_list(
@@ -329,11 +333,14 @@ class AppApiClient:
                 return rows
         raise ValueError("Charging history exceeds pagination limit")
 
-    async def get_mqtt_credentials(self) -> dict[str, Any] | None:
+    async def get_mqtt_credentials(
+        self, *, log_failures: bool = True
+    ) -> dict[str, Any] | None:
         """Fetch Enhanced Mode MQTT credentials using the stored token.
 
         Delegates to enhanced_auth.get_enhanced_credentials for
         AES-CFB decryption of the Portal certification endpoint.
+        ``log_failures=False`` keeps failures at debug level.
 
         Returns the MQTT credentials dict or None on failure.
         """
@@ -348,6 +355,7 @@ class AppApiClient:
                 self._token,
                 base_url=self._base_url,
                 raise_if_unreachable=True,
+                log_failures=log_failures,
             )
         except EnhancedAuthUnreachable as exc:
             _LOGGER.debug("MQTT credential fetch got no answer: %s", exc)
@@ -405,11 +413,13 @@ def _add_device(
     seen_sns.add(sn)
     product_name = dev.get("productName", dev.get("name", ""))
 
-    devices.append(
-        {
-            "sn": sn,
-            "product_name": product_name,
-            "online": dev.get("online", 0),
-            "device_type": get_device_type(product_name, sn),
-        }
-    )
+    device: dict[str, Any] = {
+        "sn": sn,
+        "product_name": product_name,
+        "device_type": get_device_type(product_name, sn),
+    }
+    # Only what the list said: an absent flag stays absent, so a reader can
+    # tell "not reported" from "offline". Every reader defaults it itself.
+    if "online" in dev:
+        device["online"] = dev["online"]
+    devices.append(device)

@@ -248,6 +248,6 @@ class TestReadOnlyEntitySet:
             encoding="utf-8"
         )
 
-        assert f"| `D511` | Enhanced (Standard untested) | {count} |" in row
-        assert f"(`D511`) read-only with {count} sensors" in reference
+        assert f"| `D511` | Enhanced only | {count} |" in row
+        assert f"{count} sensors, read-only, Enhanced Mode (`D511`)" in reference
         assert f"DELTA 3 Ultra (`D511`) is read-only with {count} sensors" in page

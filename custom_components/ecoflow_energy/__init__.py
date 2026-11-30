@@ -37,13 +37,13 @@ from .const import (
     DEVICE_TYPE_STREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
-    ENHANCED_ONLY_DEVICE_TYPES,
     MODE_ENHANCED,
     MODE_LOCAL,
     POWERPULSE1_SN_PREFIX,
     STREAM_MICRO_EXCLUDED_KEYS,
     get_device_type,
     raw_capture_window_open,
+    requires_enhanced_mode,
     stream_reserve_floor_offset,
 )
 from .coordinator import EcoFlowDeviceCoordinator
@@ -127,6 +127,10 @@ def _async_schedule_raw_capture_expiry(hass: HomeAssistant, entry: ConfigEntry) 
     """
     remaining = entry.data.get(CONF_RAW_CAPTURE_UNTIL, 0) - time.time()
     if remaining <= 0:
+        # Closed during setup (a slow probe start): switch it off now
+        # rather than leave a capture running that no timer would stop.
+        _LOGGER.info("The raw data capture window has ended - switching it off.")
+        _async_disable_raw_capture(hass, entry)
         return
 
     # `@callback` is load-bearing, not decoration. Without it Home Assistant
@@ -607,10 +611,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
                 }
             )
             continue
-        if (
-            entry.data.get(CONF_AUTH_METHOD) != AUTH_METHOD_APP
-            and device_type in ENHANCED_ONLY_DEVICE_TYPES
-        ):
+        if entry.data.get(
+            CONF_AUTH_METHOD
+        ) != AUTH_METHOD_APP and requires_enhanced_mode(device_type, sn):
             # The developer API answers for these devices with an empty quota,
             # so a Standard Mode entry would create entities that can never
             # fill. They report on the app channel and nowhere else.
@@ -709,6 +712,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
     # the entry was unloaded first, the shutdown already happened and popped
     # them, and this finds nothing left to do.
     async def _async_stop_connections(_event: Event) -> None:
+        # The start retry first: one finishing after the probe list below was
+        # walked would append a live session nothing stops any more.
+        start_state = hass.data.get(DATA_PROBE_START_STATE, {}).pop(
+            entry.entry_id, None
+        )
+        if start_state is not None:
+            await start_state.async_stop()
         for coordinator in hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).values():
             await coordinator.async_shutdown()
         for probe in hass.data.get(DATA_DEVICE_PROBES, {}).get(entry.entry_id, []):
@@ -753,8 +763,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
         probe_password = entry.data.get(CONF_PASSWORD, "")
         start_state = ProbeStartState()
         probes = await async_start_probes(
-            hass, probe_devices, probe_email, probe_password, state=start_state
+            hass,
+            probe_devices,
+            probe_email,
+            probe_password,
+            state=start_state,
+            capture_until=entry.data.get(CONF_RAW_CAPTURE_UNTIL, 0),
         )
+        if not raw_capture_window_open(entry.data):
+            # The window closed while the start ran. The expiry below then
+            # switches the capture off at once; no session outlives it.
+            for probe in probes:
+                await probe.async_stop()
+            probes = []
         hass.data.setdefault(DATA_DEVICE_PROBES, {})[entry.entry_id] = probes
 
         # The capture runs for up to 24 hours and every session in that
@@ -770,31 +791,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
         # every HA retry would leave another set of connections behind.
         # Popping here means the regular unload path wins when it ran, and
         # this callback only has work to do when it did not.
+        # The start retry is stopped and drained first, so it cannot append
+        # to the list after it was walked.
         async def _stop_orphaned_probes() -> None:
+            state = hass.data.get(DATA_PROBE_START_STATE, {}).pop(entry.entry_id, None)
+            if state is not None:
+                await state.async_stop()
             for probe in hass.data.get(DATA_DEVICE_PROBES, {}).pop(entry.entry_id, []):
                 await probe.async_stop()
 
         entry.async_on_unload(_stop_orphaned_probes)
 
-        # A start that failed (sign-in refused or unanswered, no
-        # credentials) is retried inside the window instead of waiting for a
-        # reload. Registered after _stop_orphaned_probes on purpose: Home
-        # Assistant runs on_unload callbacks last-registered first, so the
-        # retry is stopped before the orphan cleanup pops the probe list.
+        # A start that failed (sign-in refused or unanswered) is retried
+        # inside the window instead of waiting for a reload. Its stop runs
+        # in _stop_orphaned_probes, async_unload_entry and the shutdown
+        # listener, whichever comes first.
         if not probes:
             hass.data.setdefault(DATA_PROBE_START_STATE, {})[entry.entry_id] = (
                 start_state
             )
-            entry.async_on_unload(
-                async_retry_probe_start(
-                    hass,
-                    entry,
-                    probes,
-                    probe_devices,
-                    probe_email,
-                    probe_password,
-                    start_state,
-                )
+            async_retry_probe_start(
+                hass,
+                entry,
+                probes,
+                probe_devices,
+                probe_email,
+                probe_password,
+                start_state,
             )
 
     # Bound to the window, not to the probes. The deeper frame buffers run on
@@ -879,7 +902,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> 
         entry.entry_id, None
     )
     if start_state is not None:
-        start_state.stopped = True
+        await start_state.async_stop()
     probes: list[UnroutedDeviceProbe] = hass.data.get(DATA_DEVICE_PROBES, {}).pop(
         entry.entry_id, []
     )

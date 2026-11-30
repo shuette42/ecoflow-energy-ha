@@ -1483,11 +1483,11 @@ class TestUnroutedDeviceProbeWiring:
         assert mock_watchdog.call_args.args[1] is probes
         mock_retry.assert_called_once()
         assert mock_retry.call_args.args[2] is probes
-        assert entry.entry_id in hass.data[DATA_PROBE_START_STATE]
+        start_state = hass.data[DATA_PROBE_START_STATE][entry.entry_id]
 
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
-        mock_retry.return_value.assert_called_once()
+        assert start_state.stopped
         assert entry.entry_id not in hass.data[DATA_PROBE_START_STATE]
 
     async def test_a_late_start_lands_where_the_watchdog_looks(
@@ -1575,17 +1575,93 @@ class TestUnroutedDeviceProbeWiring:
             )
             await asyncio.sleep(0)
             assert mock_retry_start.call_count == 1
+            probes = hass.data[DATA_DEVICE_PROBES][entry.entry_id]
+            start_state = hass.data[DATA_PROBE_START_STATE][entry.entry_id]
 
-            await hass.config_entries.async_unload(entry.entry_id)
+            # The unload waits for the attempt in flight, so it runs as a
+            # task and the attempt is released once the flag is up.
+            unloading = hass.async_create_task(
+                hass.config_entries.async_unload(entry.entry_id)
+            )
+            for _ in range(100):
+                if start_state.stopped:
+                    break
+                await asyncio.sleep(0)
             gate.set()
+            await unloading
             await hass.async_block_till_done()
 
             async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=86_400))
             await hass.async_block_till_done()
 
+        # Stopped by the attempt itself, never published to the probe list.
         probe.async_stop.assert_awaited_once()
+        assert probes == []
         assert entry.entry_id not in hass.data.get(DATA_DEVICE_PROBES, {})
         assert mock_retry_start.call_count == 1
+
+    async def test_a_failed_setup_stops_the_retry(
+        self,
+        hass: HomeAssistant,
+        mock_mqtt_client,
+    ) -> None:
+        """Setup failing after the retry was armed must not leave it running."""
+        entry = self._entry(hass, AUTH_METHOD_APP)
+
+        with (
+            patch(
+                "custom_components.ecoflow_energy.async_start_probes",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "custom_components.ecoflow_energy.device_probe.async_start_probes",
+                new_callable=AsyncMock,
+                return_value=[],
+            ) as mock_retry_start,
+            patch.object(
+                hass.config_entries,
+                "async_forward_entry_setups",
+                side_effect=RuntimeError("platform setup failed"),
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id) is False
+            await hass.async_block_till_done()
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=86_400))
+            await hass.async_block_till_done()
+
+        mock_retry_start.assert_not_called()
+        assert entry.entry_id not in hass.data.get(DATA_PROBE_START_STATE, {})
+
+    async def test_a_window_closing_during_the_start_ends_the_capture(
+        self,
+        hass: HomeAssistant,
+        mock_mqtt_client,
+    ) -> None:
+        """A slow start past the deadline stops its probes and the capture."""
+        entry = self._entry(hass, AUTH_METHOD_APP)
+        until = entry.data[CONF_RAW_CAPTURE_UNTIL]
+        clock = [until - 60]
+        probe = MagicMock()
+        probe.async_stop = AsyncMock()
+
+        async def _slow_start(*_args: Any, **_kwargs: Any) -> list[Any]:
+            clock[0] = until + 1
+            return [probe]
+
+        with (
+            patch("time.time", side_effect=lambda: clock[0]),
+            patch(
+                "custom_components.ecoflow_energy.async_start_probes",
+                side_effect=_slow_start,
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id) is True
+            await hass.async_block_till_done()
+
+        probe.async_stop.assert_awaited_once()
+        assert hass.data[DATA_DEVICE_PROBES][entry.entry_id] == []
+        assert entry.data[CONF_RAW_CAPTURE] is False
 
     async def test_probes_from_a_previous_run_are_stopped_on_reload(
         self,

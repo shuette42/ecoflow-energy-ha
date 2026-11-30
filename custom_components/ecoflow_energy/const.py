@@ -622,6 +622,20 @@ ENHANCED_ONLY_DEVICE_TYPES: frozenset[str] = frozenset(
     }
 )
 
+# Models that share a device type with Standard Mode models but are proven
+# only on the account channel. The DELTA 3 Ultra readings come from app
+# frames alone (#791); the Delta 3 HTTP parser was never checked against it.
+ENHANCED_ONLY_SN_PREFIXES: frozenset[str] = frozenset({"D511"})
+
+
+def requires_enhanced_mode(device_type: str | None, sn: str | None) -> bool:
+    """True when a Developer Key entry must not set this device up."""
+    return (
+        device_type in ENHANCED_ONLY_DEVICE_TYPES
+        or (sn or "")[:4] in ENHANCED_ONLY_SN_PREFIXES
+    )
+
+
 # Delta write/profile variants.
 # R351: newer Delta 2 Max-style operateType naming.
 # R331: legacy Delta/Delta Max-style operateType naming.
