@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="644" viewBox="0 0 520 644" role="img" aria-labelledby="id-title id-desc">
+  <title id="id-title">Issue or Discussion?</title>
+  <desc id="id-desc">An Issue is open work: a bug with a diagnostics download, or scheduled work. A Discussion is for questions, ideas, feature wishes, new devices and new controls. An item moves from Discussion to Issue once there is data, a hardware tester and a schedule. An issue ends when you confirm the fix or feature, on the date named in the release comment, 14 days ahead, unless a problem is reported, or 14 days after a data request with no reply.</desc>
+  <defs>
+    <linearGradient id="id-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090F1C"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Opaque card base for light and dark pages -->
+  <rect width="520" height="644" rx="20" fill="#0B1220"/>
+  <rect x="1" y="1" width="518" height="642" rx="19" fill="url(#id-bg)" stroke="#24344D" stroke-width="1.5"/>
+
+  <g font-family="-apple-system, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif">
+    <!-- Header -->
+    <text x="24" y="46" fill="#F8FAFC" font-size="24" font-weight="600">Issue or Discussion?</text>
+    <text x="24" y="68" fill="#94A3B8" font-size="15.2">Choose the right place so nothing gets lost.</text>
+
+    <!-- Card 1: Issue -->
+    <rect x="20" y="84" width="480" height="100" rx="14" fill="#131F33" stroke="#1E5578" stroke-width="1.4"/>
+    <rect x="20" y="96" width="4" height="76" rx="2" fill="#38BDF8"/>
+    <circle cx="50" cy="114" r="15" fill="#0D2538" stroke="#38BDF8" stroke-width="1.4"/>
+    <path d="M45 107 h7 l4 4 v10 H45 Z M52 107 v4 h4 M48 114 h5 M48 117.5 h5" fill="none" stroke="#38BDF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="78" y="120" fill="#38BDF8" font-size="19" font-weight="600">Issue</text>
+    <rect x="374" y="95" width="112" height="32" rx="16" fill="#0D2538" stroke="#1E5578"/>
+    <text x="430" y="116" fill="#E0F2FE" font-size="15.2" font-weight="500" text-anchor="middle">Open work</text>
+    <circle cx="82" cy="142" r="3" fill="#38BDF8"/>
+    <text id="issue-1" x="94" y="147" fill="#F8FAFC" font-size="15.2">A bug with a diagnostics download</text>
+    <circle cx="82" cy="165" r="3" fill="#38BDF8"/>
+    <text id="issue-2" x="94" y="170" fill="#F8FAFC" font-size="15.2">Scheduled work</text>
+
+    <!-- Card 2: Discussion -->
+    <rect x="20" y="196" width="480" height="100" rx="14" fill="#131F33" stroke="#493D7A" stroke-width="1.4"/>
+    <rect x="20" y="208" width="4" height="76" rx="2" fill="#A78BFA"/>
+    <circle cx="50" cy="226" r="15" fill="#1E1B36" stroke="#A78BFA" stroke-width="1.4"/>
+    <path d="M43 221 h14 v9 h-7 l-4 3 v-3 h-3 Z M46 225 h8" fill="none" stroke="#A78BFA" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="78" y="232" fill="#A78BFA" font-size="19" font-weight="600">Discussion</text>
+    <rect x="318" y="207" width="168" height="32" rx="16" fill="#1E1B36" stroke="#493D7A"/>
+    <text x="402" y="228" fill="#EDE9FE" font-size="15.2" font-weight="500" text-anchor="middle">Questions &amp; ideas</text>
+    <circle cx="82" cy="254" r="3" fill="#A78BFA"/>
+    <text id="disc-1" x="94" y="259" fill="#F8FAFC" font-size="15.2">Questions, ideas and feature wishes</text>
+    <circle cx="82" cy="277" r="3" fill="#A78BFA"/>
+    <text id="disc-2" x="94" y="282" fill="#F8FAFC" font-size="15.2">New devices and new controls</text>
+
+    <!-- Promotion bridge: Discussion to Issue -->
+    <rect x="20" y="308" width="480" height="56" rx="12" fill="#0E1726" stroke="#26354D" stroke-width="1.2"/>
+    <text id="bridge-1" x="34" y="330" fill="#CBD5E1" font-size="15.2" font-weight="600">From Discussion to Issue</text>
+    <text id="bridge-2" x="34" y="350" fill="#94A3B8" font-size="15.2">Needs data, a hardware tester and a schedule.</text>
+
+    <!-- Card 3: How an issue ends -->
+    <rect x="20" y="376" width="480" height="160" rx="14" fill="#131F33" stroke="#6B5322" stroke-width="1.4"/>
+    <rect x="20" y="388" width="4" height="136" rx="2" fill="#FBBF24"/>
+    <circle cx="46" cy="402" r="12" fill="#241E14" stroke="#FBBF24" stroke-width="1.4"/>
+    <path d="M40.5 402 l3.5 3.5 l7 -7" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="68" y="408" fill="#FBBF24" font-size="18" font-weight="600">How an issue ends</text>
+
+    <g fill="#FBBF24">
+      <circle cx="40" cy="432" r="3"/>
+      <circle cx="40" cy="456" r="3"/>
+      <circle cx="40" cy="498" r="3"/>
+    </g>
+    <g font-size="15.2" fill="#CBD5E1">
+      <text id="ends-1" x="52" y="437"><tspan fill="#F8FAFC" font-weight="600">Confirmed:</tspan> you confirm the fix or feature.</text>
+      <text id="ends-2" x="52" y="461"><tspan fill="#F8FAFC" font-weight="600">Release:</tspan> on the named date, 14 days ahead,</text>
+      <text id="ends-3" x="52" y="479">unless a problem is reported.</text>
+      <text id="ends-4" x="52" y="503"><tspan fill="#F8FAFC" font-weight="600">No reply:</tspan> 14 days after a data request.</text>
+      <text id="ends-5" x="52" y="521">A comment brings it back to review.</text>
+    </g>
+
+    <!-- Diagnostics footer -->
+    <rect x="20" y="548" width="480" height="76" rx="12" fill="#0E1726" stroke="#1E2D45" stroke-width="1.2"/>
+    <g font-size="15.2" fill="#94A3B8">
+      <text x="34" y="570"><tspan fill="#CBD5E1" font-weight="600">Diagnostics:</tspan> Settings &gt; Devices &amp; Services &gt;</text>
+      <text x="34" y="590">EcoFlow Energy &gt; 3-dot menu &gt; Download Diagnostics</text>
+      <text x="34" y="610" fill="#CBD5E1">Review the file before posting it in public.</text>
+    </g>
+  </g>
+</svg>
