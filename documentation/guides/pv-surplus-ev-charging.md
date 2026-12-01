@@ -260,4 +260,4 @@ The same structure carries a heat pump, a heating rod or a pool pump. Replace th
 - Charging by tariff, or a departure-time top-up from the grid. Both are conditions on the same switch. They coexist with the surplus loop as long as only one of them may turn the wallbox on at a time.
 - The PowerPulse buttons in the surplus loop. See "The PowerPulse case first": the device already does this.
 
-If you run this on your own hardware and find a threshold that works better, or a wallbox integration that needs a different shape, open an issue with the entity list and the values. A second setup is what turns this template into a measured guide.
+If you run this on your own hardware and find a threshold that works better, or a wallbox integration that needs a different shape, start a [Discussion](https://github.com/shuette42/ecoflow-energy-ha/discussions) with the entity list and the values. A second setup is what turns this template into a measured guide.

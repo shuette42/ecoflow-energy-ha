@@ -7,6 +7,10 @@ body:
       value: |
         Thank you for reporting a bug. Please fill in the details below so we can investigate and fix it.
 
+        This form is for bugs. Questions, feature wishes, new devices and new controls start as a [Discussion](https://github.com/shuette42/ecoflow-energy-ha/discussions).
+
+        If we ask for data and hear nothing for 14 days, the issue closes. A comment on it brings it back to review.
+
         **Was your issue closed but the problem persists?** Due to GitHub permissions, only maintainers can reopen issues. Please comment on the closed issue describing what still doesn't work, and we will reopen it for you.
 
   - type: input
@@ -29,14 +33,21 @@ body:
     id: device_type
     attributes:
       label: Device Type
+      description: The model families are listed under Supported Devices in the README.
       options:
-        - PowerOcean
-        - PowerOcean Plus
+        - PowerOcean / PowerOcean Plus
+        - Ocean 2 / OCEAN Pro / Smart Electrical Panel
+        - PowerPulse wallbox
+        - Stream / Stream Pro / Stream Micro
+        - STREAM 5000 / STREAM AC 5000
         - Delta 2 Max
-        - Delta 3 Max Plus
+        - Delta 3 family / DELTA Pro Ultra
+        - River family
+        - PowerStream
         - Smart Plug
-        - Stream
-        - Stream Micro
+        - Smart Meter / Solar Tracker
+        - WAVE 3
+        - Smart Home Panel 2
         - Other / Multiple
     validations:
       required: true
@@ -103,7 +114,7 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Required, we cannot look into a bug without it. Download the integration diagnostics (Settings > Integrations > EcoFlow Energy > 3 dots > Download Diagnostics) and paste or attach the JSON. If the bug is about a setting, a schedule or a switch that does not behave, switch on "Record extra diagnostic data for 24 hours" (Configure) BEFORE you reproduce it, then download the diagnostics afterwards. It carries at most the first four characters of a serial, plus the same short tag the log uses, so a log and a download can be matched up. Have a quick look through the file before you post it; the redaction covers everything it knows, and a field EcoFlow adds later is unknown until someone sees it.
+      description: Required, we cannot look into a bug without it. Download the integration diagnostics (Settings > Devices & services > EcoFlow Energy > three-dot menu on the entry > Download diagnostics) and paste or attach the JSON. If the bug is about a setting, a schedule or a switch that does not behave, switch on "Record extra diagnostic data for 24 hours" (Configure) BEFORE you reproduce it, then download the diagnostics afterwards. It carries at most the first four characters of a serial, plus the same short tag the log uses, so a log and a download can be matched up. Have a quick look through the file before you post it; the redaction covers everything it knows, and a field EcoFlow adds later is unknown until someone sees it.
       render: json
     validations:
       required: true

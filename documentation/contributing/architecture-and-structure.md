@@ -54,7 +54,7 @@ flowchart LR
 ## Decide the mode before you write code
 
 - Pick exactly one of the three modes for your change: Standard (developer keys, HTTP polling), Enhanced (account sign-in, MQTT push) or Local (Modbus/TCP). The [design principles](design-principles.md) explain why they never mix.
-- Open an issue first when you are unsure which path carries your data. Reason: choosing the wrong path is the most common reason a device pull request has to be rebuilt.
+- Ask in a [Discussion](https://github.com/shuette42/ecoflow-energy-ha/discussions) first when you are unsure which path carries your data. Reason: choosing the wrong path is the most common reason a device pull request has to be rebuilt.
 
 ## Do not reuse a core name
 
