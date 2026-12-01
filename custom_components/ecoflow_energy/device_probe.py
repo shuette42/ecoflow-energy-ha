@@ -40,6 +40,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
+    PROBE_SILENCE_RECONNECT_S,
     PROBE_WATCHDOG_INTERVAL_S,
     RAW_FRAME_BUNDLE_HARD_CAP,
     RAW_FRAME_BUNDLE_MAX_BYTES,
@@ -83,7 +84,8 @@ class UnroutedDeviceProbe:
     one, and the coordinator is what normally drives it - a skipped device
     has no coordinator. Without the watchdog the first disconnect in a
     24 hour window is final, which is how a capture that ran all day
-    arrives holding nothing.
+    arrives holding nothing. A session that stays up but falls silent after
+    the device was heard gets the same fresh client, still without a request.
 
     Every outcome is recorded rather than only logged at debug: the whole
     point of the capture is to be read by someone who does not have the
@@ -149,6 +151,11 @@ class UnroutedDeviceProbe:
         self._last_refusal_reason = ""
         self._last_connect_at: float | None = None
         self._last_disconnect_at: float | None = None
+        # Monotonic, unlike the report's wall clock ages above: these two
+        # decide when to act, and a clock step must not trigger a reconnect.
+        self._last_frame_at: float | None = None
+        self._last_silence_reconnect_at = float("-inf")
+        self._silence_reconnects = 0
         self._client = EcoFlowMQTTClient(
             certificate_account=cert_account,
             certificate_password=cert_password,
@@ -218,6 +225,7 @@ class UnroutedDeviceProbe:
             last_connect_at = self._last_connect_at
             last_disconnect_at = self._last_disconnect_at
             frames_seen = self._frames.stats().get("frames_seen", 0)
+            last_frame_at = self._last_frame_at
             out: dict[str, Any] = {
                 "broker": self._client.broker,
                 "connected": self._client.is_connected(),
@@ -227,8 +235,11 @@ class UnroutedDeviceProbe:
                 "disconnects": self._disconnects,
                 "capture_age_s": round(now - self._started_at),
                 "cloud_online_at_start": self._cloud_online,
+                "silence_reconnects": self._silence_reconnects,
             }
 
+        if last_frame_at is not None:
+            out["last_frame_age_s"] = round(time.monotonic() - last_frame_at)
         if refusals:
             out["refusals"] = refusals
             out["last_refusal_rc"] = refusal_rc
@@ -259,6 +270,13 @@ class UnroutedDeviceProbe:
                     "listening, but nothing received yet - the EcoFlow cloud "
                     "listed this device as offline when the capture started; "
                     "it sends nothing until it is online again in the EcoFlow app"
+                )
+            silent_s = state.get("last_frame_age_s", 0)
+            if silent_s >= PROBE_SILENCE_RECONNECT_S:
+                return (
+                    f"connected, nothing received for {silent_s // 60} min; a "
+                    "fresh session is opened every "
+                    f"{PROBE_SILENCE_RECONNECT_S // 60} minutes"
                 )
             return "listening"
         broker = state["broker"]
@@ -314,19 +332,26 @@ class UnroutedDeviceProbe:
                 self._last_reason = message
 
     def async_check_connection(self) -> None:
-        """Reconnect if the session has dropped (event loop).
+        """Reconnect if the session has dropped or gone silent (event loop).
 
         The client's own retry keeps the client id it was created with and
         this broker rejects a used one, so a drop is permanent without
         this. ``try_reconnect`` builds a fresh client id, backs off on its
         own and never gives up for good, which is exactly the behaviour a
-        24 hour capture needs.
+        24 hour capture needs. It does nothing on a session that is still
+        up, so a silent one goes through ``force_reconnect`` instead.
         """
-        if self._stopped or self._client.is_connected():
+        if self._stopped:
+            return
+        if not self._client.is_connected():
+            attempt = self._reconnect
+        elif self._claim_silence_reconnect():
+            attempt = self._reconnect_silent
+        else:
             return
 
         async def _run() -> None:
-            await self.hass.async_add_executor_job(self._reconnect)
+            await self.hass.async_add_executor_job(attempt)
 
         # A tracked task rather than a loose executor job. An executor job
         # started from a callback belongs to nobody: shutdown does not wait
@@ -361,6 +386,45 @@ class UnroutedDeviceProbe:
                 device_log_tag(self.device_sn),
                 exc_info=True,
             )
+        self._disconnect_if_stopped()
+
+    def _claim_silence_reconnect(self) -> bool:
+        """Return True, and count it, when a silent session is due a new one.
+
+        A device never heard by this probe is left alone: nothing shows that
+        a new session would hear more than this one.
+        """
+        now = time.monotonic()
+        with self._capture_lock:
+            if self._last_frame_at is None:
+                return False
+            quiet_since = max(self._last_frame_at, self._last_silence_reconnect_at)
+            if now - quiet_since < PROBE_SILENCE_RECONNECT_S:
+                return False
+            self._last_silence_reconnect_at = now
+            self._silence_reconnects += 1
+        return True
+
+    def _reconnect_silent(self) -> None:
+        """Replace a connected but silent session (executor thread)."""
+        if self._stopped:
+            return
+        _LOGGER.debug(
+            "Probe session silent for %s, opening a fresh one",
+            device_log_tag(self.device_sn),
+        )
+        try:
+            self._client.force_reconnect()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug(
+                "Probe silence reconnect failed for %s",
+                device_log_tag(self.device_sn),
+                exc_info=True,
+            )
+        self._disconnect_if_stopped()
+
+    def _disconnect_if_stopped(self) -> None:
+        """Tear down what a reconnect built if a stop landed meanwhile."""
         if self._stopped:
             # A stop landed while the attempt ran. The flag is set before the
             # stop's disconnect starts, so reaching this line means whatever
@@ -434,6 +498,8 @@ class UnroutedDeviceProbe:
         for a device, and it must never destabilise an installation that
         works fine otherwise.
         """
+        with self._capture_lock:
+            self._last_frame_at = time.monotonic()
         try:
             if not is_proto_frame(payload):
                 # JSON pushes are captured too: an unsupported device may

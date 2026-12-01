@@ -685,6 +685,16 @@
       "min_discharge_soc_pct": {
         "name": "Minimale ontlaad-SoC"
       },
+      "ac_charge_speed_switch": {
+        "name": "Schakelaar AC-laadsnelheid",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "AC-laadvermogen (instelling Adjust)"
+      },
       "ac_charge_power_limit_w": {
         "name": "Limiet AC-laadvermogen"
       },

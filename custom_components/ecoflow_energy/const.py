@@ -520,6 +520,9 @@ RAW_FRAME_PER_KEY_MAX = 10
 # backs off to on repeated failure, so the check costs nothing when the link is
 # healthy and does not add a second retry schedule of its own.
 PROBE_WATCHDOG_INTERVAL_S = 60
+# A session that heard the device and then nothing for this long gets a fresh
+# client id and subscription, at most once per period.
+PROBE_SILENCE_RECONNECT_S = 900
 HTTP_SUPPLEMENT_INTERVAL_S = (
     60  # Enhanced Mode: HTTP supplement poll for detail sensors
 )
@@ -567,6 +570,13 @@ STREAM_AC5000_UNSIGNED_GET_ALL_S = 60.0
 # deltas. Power pushes keep the stale re-send from firing, so the battery
 # values froze until the app was opened. Ask for a full state this often.
 SHP2_BATTERY_REFRESH_S = 300.0
+# DELTA 3 Ultra Plus (#791). The AC charging speed switch, its slider value,
+# the charge limits and the port priority settings arrive in a full-read answer
+# and were in none of the kept regular reports. Without a request of our own
+# the next answer comes at a reconnect or when somebody opens the EcoFlow app,
+# so a switch moved on the unit would stay wrong until then.
+DELTA3_FULL_READ_REFRESH_S = 300.0
+DELTA3_FULL_READ_REFRESH_PREFIXES: frozenset[str] = frozenset({"D511"})
 CREDENTIAL_REFRESH_CHECK_S = (
     43200.0  # Check every 12h whether credentials need proactive refresh
 )
@@ -6367,6 +6377,15 @@ DELTA3_PORT_PRIORITY_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# Readings only the DELTA 3 Ultra Plus (`D511`, #791) has an entity for: its AC
+# charging speed switch and the slider value that binds in the Adjust position.
+# Every other Delta 3 prefix excludes them. The slider value is the same wire
+# field as `ac_charge_power_limit_w`; no prefix gets both entities, which is
+# the one exception to one value having one source.
+DELTA3_ULTRA_ONLY_KEYS: frozenset[str] = frozenset(
+    {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
+)
+
 # Serial prefix -> entity keys that variant never produces. A prefix absent
 # from this table gets the full entity list of its device type. The `R655`
 # entry is added further down, next to the Delta 3 definition lists it is
@@ -6379,14 +6398,15 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     # counter is integrated from pv2_w, so it would sit at zero for good.
     "N011": STREAM_MICRO_EXCLUDED_KEYS
     | frozenset({"pv2_w", "pv2_current_a", "pv2_voltage_v", "pv2_energy_kwh"}),
-    "P321": DELTA3_PORT_PRIORITY_KEYS,
-    "P231": DELTA3_PORT_PRIORITY_KEYS,
-    "P322": DELTA3_PORT_PRIORITY_KEYS,
-    "D3N1": DELTA3_PORT_PRIORITY_KEYS,
+    "P321": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
+    "P231": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
+    "P322": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
+    "D3N1": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
     # A DELTA 3 Plus serial is neither D3M nor D51, so the app hides the menu
     # and the entities could never fill. Its capture carries no port priority
     # field either (#304).
-    "P351": DELTA3_PORT_PRIORITY_KEYS,
+    "P351": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
+    "D3M1": DELTA3_ULTRA_ONLY_KEYS,
     # The Dual CT read a power factor of 0.0 in every full report recorded so far.
     "ES81": frozenset({"grid_power_factor"}),
     # The single-clamp meter sends no second clamp reading.
@@ -7058,6 +7078,31 @@ DELTA3_SENSORS: list[EcoFlowSensorDef] = [
         "W",
         "power",
         "measurement",
+        "mdi:lightning-bolt",
+        "diagnostic",
+        enhanced_only=True,
+        suggested_display_precision=0,
+    ),
+    # --- AC charging speed switch (Enhanced Mode only, #791) ---
+    # DELTA 3 Ultra Plus: the position of the switch on the unit, and the slider
+    # value that binds while it stands on Adjust. Read-only; both come with a
+    # full-read answer. The states are the labels printed on the switch.
+    EcoFlowSensorDef(
+        "ac_charge_speed_switch",
+        "AC Charging Speed Switch",
+        None,
+        "enum",
+        None,
+        "mdi:speedometer",
+        enhanced_only=True,
+        options=["fast", "adjust"],
+    ),
+    EcoFlowSensorDef(
+        "ac_charge_adjust_power_w",
+        "AC Charging Power (Adjust Setting)",
+        "W",
+        "power",
+        None,
         "mdi:lightning-bolt",
         "diagnostic",
         enhanced_only=True,
@@ -7749,10 +7794,13 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # - SoC: 90 %, matching 53945 of 59960 mAh.
 # - Power: input equals output while AC passes through, one frame at 1934 W AC
 #   input. The two energy sensors integrate `ac_in_w` and `pow_out_sum_w`.
-# - Discharge runtime: 774 min at about 210 W from about 2700 Wh, but only in
-#   a full-read answer, and nothing requests one again while the reports keep
-#   coming. The entity would have kept 774 after 1934 W of charging began, so
-#   it stays off.
+# - Charge runtime: matched to the app in two states (13 min and 153 min).
+# - AC charging speed: the switch on the unit reads 0 on Fast and 1 on Adjust.
+#   The slider value binds only on Adjust, where input minus output was 500 W
+#   within 4 W at a 500 W setting; on Fast the unit charged at about 1.9 kW
+#   while the slider read 200 W.
+# A full-read answer is requested about every five minutes
+# (`DELTA3_FULL_READ_REFRESH_S`), which renews the values only it carries.
 # - Limits: the minimum discharge level moved 0 to 10 with the change in the
 #   app, and the battery holds at the 90 % maximum.
 # - Pack: -4.1 A at 53.2 V against a load of about 200 W, 16 cells, 60000 mAh
@@ -7770,14 +7818,16 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # - USB power: 3 W in the app, no kept frame at that moment.
 # - Solar: recorded after dark, only zero.
 # - 12 V and Anderson power: only zero, the port count is not shown.
-# - Charge state and charge time: charging never showed in either of them.
-# - AC charging power limit: reads 200 W while the AC input reads 1934 W.
-# - Discharge time remaining (see above).
+# - Charge state: charging never showed in it.
+# - AC charge power limit: not as a limit of its own. The value shows as the
+#   Adjust setting, next to the switch position.
+# - Discharge time remaining: no app screenshot on battery yet.
 # - Every control: nothing recorded a write.
 # A withheld key joins the set only with a frame that carries a changing,
 # non-zero value matched to a reading in the app.
-DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = frozenset(
+DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = DELTA3_ULTRA_ONLY_KEYS | frozenset(
     {
+        "chg_remain_time_min",
         "ac2_out_w",
         "cms_batt_soc",
         "pow_in_sum_w",

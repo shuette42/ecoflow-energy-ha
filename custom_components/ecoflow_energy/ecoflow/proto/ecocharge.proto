@@ -730,6 +730,12 @@ message Delta3DisplayProperty {
   // put. App slider range is 200 W to 2400 W.
   oneof _ac_in_chg_pow_max { uint32 ac_in_chg_pow_max = 209; }
 
+  // Position of the AC charging speed switch on the DELTA 3 Ultra Plus
+  // (#791): 0 = Fast, 1 = Adjust. Only in Adjust does the value above bind.
+  // Traced to Pd335Sys.proto DisplayPropertyUpload field 182; seen with both
+  // values in the full-read answers of one unit.
+  oneof _fast_charge_switch { uint32 fast_charge_switch = 182; }
+
   // AC charge mode: 0 = custom power, 1 = battery-optimised, 2 = silent.
   // The read-back for the charge speed slider above: the slider only takes
   // effect in custom mode, so the two belong together. Observed at 0 on a

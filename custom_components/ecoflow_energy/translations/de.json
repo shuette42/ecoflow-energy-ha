@@ -685,6 +685,16 @@
       "min_discharge_soc_pct": {
         "name": "Min. Entlade-SoC"
       },
+      "ac_charge_speed_switch": {
+        "name": "Schalter AC-Ladegeschwindigkeit",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "AC-Ladeleistung (Einstellung Adjust)"
+      },
       "ac_charge_power_limit_w": {
         "name": "AC-Ladeleistungsgrenze"
       },

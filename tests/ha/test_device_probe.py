@@ -6,8 +6,11 @@
 import asyncio
 import itertools
 import logging
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -827,6 +830,192 @@ class TestConnectionReport:
         client._on_connect(paho, None, {}, 5)
 
         assert seen == [("connect_failed", 5, "Auth failed (credentials expired?)")]
+
+
+@contextmanager
+def _probe_clock() -> Iterator[list[float]]:
+    """Drive the probe's monotonic clock without touching the event loop's."""
+    now = [1_000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    with patch.object(device_probe, "time", clock):
+        yield now
+
+
+def _hear_a_frame(probe: UnroutedDeviceProbe) -> None:
+    probe._on_message(f"/app/device/property/{SKIPPED_SN}", b'{"a": 1}')
+
+
+async def _tick(
+    hass: HomeAssistant,
+    probe: UnroutedDeviceProbe,
+    clock: list[float],
+    after_s: float,
+) -> None:
+    clock[0] += after_s
+    probe.async_check_connection()
+    await hass.async_block_till_done()
+
+
+class TestSilentSession:
+    """Connected and receiving nothing needs a way out too.
+
+    A session can stay up while nothing arrives on it any more, and the
+    drop watchdog never touches such a session. The way out is a fresh
+    client id and subscription, without asking the device for anything.
+    """
+
+    async def test_a_silent_session_is_reopened_once_per_period(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+            assert probe._client.force_reconnect.call_count == 1
+
+            await _tick(hass, probe, clock, 899)
+            assert probe._client.force_reconnect.call_count == 1
+
+            await _tick(hass, probe, clock, 1)
+            assert probe._client.force_reconnect.call_count == 2
+
+        probe._client.try_reconnect.assert_not_called()
+        # The recording keeps what it had heard before the silence.
+        assert len(probe.frames) == 1
+
+    async def test_a_unit_never_heard_is_not_reopened(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            await _tick(hass, probe, clock, 86_400)
+
+        probe._client.force_reconnect.assert_not_called()
+
+    async def test_a_recent_frame_leaves_the_session_alone(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 3600
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 30)
+
+        probe._client.force_reconnect.assert_not_called()
+
+    async def test_a_stopped_probe_is_not_reopened(self, hass: HomeAssistant) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await probe.async_stop()
+            await _tick(hass, probe, clock, 901)
+
+        probe._client.force_reconnect.assert_not_called()
+
+    async def test_a_stop_landing_mid_reopen_still_ends_disconnected(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        def stop_lands_mid_attempt() -> bool:
+            probe._stopped = True
+            return True
+
+        probe._client.force_reconnect.side_effect = stop_lands_mid_attempt
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+
+        probe._client.disconnect.assert_called_once()
+
+    async def test_a_dropped_session_keeps_the_backoff_path(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = False
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+
+        probe._client.try_reconnect.assert_called_once()
+        probe._client.force_reconnect.assert_not_called()
+        assert probe.connection["silence_reconnects"] == 0
+
+    async def test_reopening_sends_nothing_to_the_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Through the real client: its connect callback is what would publish."""
+        probe = UnroutedDeviceProbe(
+            hass, SKIPPED_SN, "Ocean 2", "cert_account", "cert_password", "user123"
+        )
+        client = probe._client
+        old, new = MagicMock(), MagicMock()
+        client.client = old
+        client.connected = True
+
+        def create_new_client() -> bool:
+            client.client = new
+            return True
+
+        with (
+            patch.object(client, "_create_client_unlocked", create_new_client),
+            patch.object(client, "send_get_all") as get_all,
+            patch.object(client, "send_latest_quotas") as latest_quotas,
+            _probe_clock() as clock,
+        ):
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+            client._on_connect(new, None, {}, 0)
+
+        new.connect.assert_called_once()
+        new.subscribe.assert_called()
+        get_all.assert_not_called()
+        latest_quotas.assert_not_called()
+        old.publish.assert_not_called()
+        new.publish.assert_not_called()
+
+    async def test_the_report_tells_a_silent_link_from_a_live_one(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+        assert "last_frame_age_s" not in probe.connection
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 899
+            live = probe.connection
+            clock[0] += 361
+            silent = probe.connection
+            await _tick(hass, probe, clock, 0)
+            reopened = probe.connection
+
+        assert live["last_frame_age_s"] == 899
+        assert live["silence_reconnects"] == 0
+        assert live["verdict"] == "listening"
+        assert silent["last_frame_age_s"] == 1260
+        assert silent["verdict"] == (
+            "connected, nothing received for 21 min; a fresh session is "
+            "opened every 15 minutes"
+        )
+        assert reopened["silence_reconnects"] == 1
+        assert not [
+            r
+            for r in caplog.records
+            if r.levelno >= logging.INFO and r.name.startswith("custom_components")
+        ]
 
 
 class TestStartProbes:

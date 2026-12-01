@@ -9,21 +9,33 @@ integration.
 
 from __future__ import annotations
 
+import json
 import logging
-from unittest.mock import AsyncMock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
+    AUTH_METHOD_APP,
     CONF_ACCESS_KEY,
     CONF_AUTH_METHOD,
     CONF_DEVICES,
+    CONF_EMAIL,
     CONF_MODE,
+    CONF_PASSWORD,
     CONF_SECRET_KEY,
+    CONF_USER_ID,
     DOMAIN,
+    MODE_ENHANCED,
     MODE_STANDARD,
+)
+from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
+from custom_components.ecoflow_energy.sensor import (
+    async_setup_entry as sensor_setup,
 )
 
 from .conftest import MOCK_DELTA3_DEVICE, MOCK_MQTT_CREDENTIALS
@@ -238,6 +250,121 @@ class TestRiver3ReadOnlyEntities:
         assert typec_state.state == "20"
 
 
+class TestDelta3UltraChargingSpeed:
+    """The AC charging speed pair and its full-read clock on a D511 (#791)."""
+
+    @staticmethod
+    def _coordinator(hass: HomeAssistant, sn: str):
+        device = {**MOCK_DELTA3_DEVICE, "sn": sn}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "test_password",
+                CONF_USER_ID: "user123",
+                CONF_DEVICES: [device],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        return EcoFlowDeviceCoordinator(hass, entry, device), entry
+
+    async def test_entities_show_the_recorded_full_read(
+        self, hass: HomeAssistant
+    ) -> None:
+        sn = "D511TEST00000001"
+        coordinator, entry = self._coordinator(hass, sn)
+        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {sn: coordinator}
+        created: list = []
+        await sensor_setup(
+            hass, entry, lambda new, update_before_add=False: created.extend(new)
+        )
+        by_key = {e._definition.key: e for e in created if hasattr(e, "_definition")}
+        switch = by_key["ac_charge_speed_switch"]
+        power = by_key["ac_charge_adjust_power_w"]
+        assert switch.options == ["fast", "adjust"]
+        assert "ac_charge_power_limit_w" not in by_key
+        # Nothing is restored: both are unknown until a full read arrives.
+        coordinator.data = {}
+        assert (switch.native_value, power.native_value) == (None, None)
+
+        fixture = (
+            Path(__file__).resolve().parents[1]
+            / "fixtures"
+            / "delta3"
+            / "d511_frames_issue791_speed.json"
+        )
+        topic = f"/app/user123/{sn}/thing/property/get_reply"
+        seen = []
+        for frame in json.loads(fixture.read_text())["frames"]:
+            if frame["topic"] != "get_reply":
+                continue
+            coordinator.data = coordinator._parse_message(
+                topic, bytes.fromhex(frame["hex"])
+            )
+            seen.append(
+                (
+                    switch.native_value,
+                    power.native_value,
+                    by_key["chg_remain_time_min"].native_value,
+                )
+            )
+
+        assert seen == [
+            ("fast", 200, 13),
+            ("adjust", 200, None),
+            ("adjust", 500, 153),
+        ]
+
+    def _poll_at(self, hass: HomeAssistant, sn: str, clock: list[float]) -> list[bool]:
+        """Run the quotas poll at each time; True where a full read went out."""
+        coordinator, _ = self._coordinator(hass, sn)
+        mqtt = MagicMock()
+        mqtt.is_connected.return_value = True
+        coordinator._mqtt_client = mqtt
+        asked = []
+        for now in clock:
+            with (
+                patch(
+                    "custom_components.ecoflow_energy.coordinator.time.monotonic",
+                    return_value=now,
+                ),
+                patch.object(hass, "async_add_executor_job") as mock_exec,
+            ):
+                coordinator._send_quotas_poll()
+            assert call(mqtt.send_latest_quotas) in mock_exec.call_args_list
+            asked.append(call(mqtt.send_get_all) in mock_exec.call_args_list)
+            coordinator._quotas_unsub.cancel()
+            coordinator._quotas_unsub = None
+        return asked
+
+    _CLOCK = [1000.0, 1030.0, 1299.0, 1300.0, 1330.0, 1599.0, 1600.0]
+
+    @pytest.mark.parametrize("sn", ["D511TEST00000001", "d511test00000001"])
+    async def test_ultra_plus_renews_the_full_read(
+        self, hass: HomeAssistant, sn: str
+    ) -> None:
+        """The connect request covers the first poll, then one per 300 s."""
+        assert self._poll_at(hass, sn, self._CLOCK) == [
+            False,
+            False,
+            False,
+            True,
+            False,
+            False,
+            True,
+        ]
+
+    @pytest.mark.parametrize("sn", ["D3M1TEST00000001", "P351TEST00000001"])
+    async def test_other_delta3_units_never_ask_from_the_poll(
+        self, hass: HomeAssistant, sn: str
+    ) -> None:
+        assert not any(self._poll_at(hass, sn, self._CLOCK))
+
+
 class TestDelta3EnhancedModeRouting:
     """The coordinator must route Delta 3 protobuf frames to the parser.
 
@@ -329,13 +456,15 @@ class TestDelta3EnhancedModeRouting:
             DELTA3_ULTRA_SENSOR_KEYS,
         )
 
-        fixture = (
-            Path(__file__).resolve().parents[1]
-            / "fixtures"
-            / "delta3"
-            / "d511_frames_issue791.json"
-        )
-        frames = json.loads(fixture.read_text())["frames"]
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "delta3"
+        frames = [
+            frame
+            for name in (
+                "d511_frames_issue791.json",
+                "d511_frames_issue791_speed.json",
+            )
+            for frame in json.loads((fixtures / name).read_text())["frames"]
+        ]
         coordinator = self._coordinator(hass)
         sn = MOCK_DELTA3_DEVICE["sn"]
         topics = {

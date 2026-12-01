@@ -101,6 +101,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _unit_batt_unsigned: bool
     _last_unit_batt_get_all_ts: float
     _last_shp2_battery_refresh_ts: float
+    _last_delta3_full_read_ts: float
     _last_mqtt_event_ts: float
     _last_flush_ts: float
     _last_applied_keys: frozenset[str]

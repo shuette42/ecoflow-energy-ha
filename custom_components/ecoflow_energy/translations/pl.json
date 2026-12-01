@@ -685,6 +685,16 @@
       "min_discharge_soc_pct": {
         "name": "Min. SoC rozładowania"
       },
+      "ac_charge_speed_switch": {
+        "name": "Przełącznik szybkości ładowania AC",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "Moc ładowania AC (ustawienie Adjust)"
+      },
       "ac_charge_power_limit_w": {
         "name": "Limit mocy ładowania AC"
       },

@@ -685,6 +685,16 @@
       "min_discharge_soc_pct": {
         "name": "SoC minimo di scarica"
       },
+      "ac_charge_speed_switch": {
+        "name": "Selettore velocità di ricarica AC",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "Potenza di ricarica AC (impostazione Adjust)"
+      },
       "ac_charge_power_limit_w": {
         "name": "Limite potenza di carica AC"
       },

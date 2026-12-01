@@ -5,6 +5,9 @@ discharge under about 190 W, the minimum discharge level changed from 0 to 10 %
 in the app and a 1934 W AC input reading. The second fixture holds frames of
 the same unit recorded next to two app screenshots: AC 2 output and the port
 priority state were compared with the app on that one unit.
+
+The third fixture holds full-read answers with the AC charging speed switch on
+Fast and on Adjust, and one regular report that carries neither value.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from ecoflow_energy.const import (
     DELTA3_SELECTS,
     DELTA3_SENSORS,
     DELTA3_SWITCHES,
+    DELTA3_ULTRA_ONLY_KEYS,
     DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS,
     DELTA3_ULTRA_SENSOR_KEYS,
     excluded_keys_for_serial,
@@ -32,6 +36,7 @@ from ecoflow_energy.const import (
     supports_delta3_usb_switch,
 )
 from ecoflow_energy.ecoflow.const import (
+    _SN_PREFIX_MAP,
     DEVICE_TYPE_DELTA3,
     get_device_name,
     get_device_type,
@@ -57,6 +62,14 @@ _APP_FIXTURE_PATH = (
     _ROOT / "tests" / "fixtures" / "delta3" / "d511_frames_issue791_app.json"
 )
 _APP_FRAMES: list[dict[str, Any]] = json.loads(_APP_FIXTURE_PATH.read_text())["frames"]
+
+_SPEED_FIXTURE_PATH = (
+    _ROOT / "tests" / "fixtures" / "delta3" / "d511_frames_issue791_speed.json"
+)
+_SPEED_FRAMES: list[dict[str, Any]] = json.loads(_SPEED_FIXTURE_PATH.read_text())[
+    "frames"
+]
+_SPEED_KEYS = {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
 
 # Compared with the app on one unit; AC 2 cutoff stays off (the app hides it
 # while AC 2 is essential).
@@ -84,6 +97,9 @@ _CONTROL_KEYS = {
 }
 
 _ALLOWED = {
+    "ac_charge_speed_switch",
+    "ac_charge_adjust_power_w",
+    "chg_remain_time_min",
     "ac2_out_w",
     "cms_batt_soc",
     "pow_in_sum_w",
@@ -181,7 +197,8 @@ class TestRouting:
 
 class TestRecordedFrames:
     def test_every_allowed_reading_is_in_the_recording(self) -> None:
-        seen = {k for f in _FRAMES for k, v in _parse(f).items() if v is not None}
+        frames = [*_FRAMES, *_SPEED_FRAMES]
+        seen = {k for f in frames for k, v in _route(f).items() if v is not None}
 
         assert _ALLOWED - seen == _DERIVED_ENERGY_KEYS
 
@@ -348,21 +365,21 @@ class TestNoLinkedGroupId:
 
 
 class TestReadOnlyEntitySet:
-    def test_exactly_the_31_sensors(self) -> None:
+    def test_exactly_the_34_sensors(self) -> None:
         keys = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)]
 
-        assert len(keys) == 31
+        assert len(keys) == 34
         assert set(keys) == _ALLOWED
         assert DELTA3_ULTRA_SENSOR_KEYS == _ALLOWED
         assert DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS == _PORT_PRIORITY_READ
 
     def test_created_sensors(self) -> None:
-        """31 readings plus the two cutoffs read back from their numbers."""
+        """34 readings plus the two cutoffs read back from their numbers."""
         created = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)] + [
             d.key for d in _sensor_readback()
         ]
 
-        assert len(created) == len(set(created)) == 33
+        assert len(created) == len(set(created)) == 36
         assert set(created) == _ALLOWED | _CUTOFF_READBACK
 
     def test_cutoff_readbacks_are_read_only_settings(self) -> None:
@@ -407,8 +424,10 @@ class TestReadOnlyEntitySet:
         assert DELTA3_PORT_PRIORITY_KEYS >= _CONTROL_KEYS | _PORT_PRIORITY_READ
 
     def test_existing_owners_keep_their_entry(self) -> None:
-        assert _SN_PREFIX_EXCLUDED_KEYS["P351"] == DELTA3_PORT_PRIORITY_KEYS
-        assert excluded_keys_for_serial("D3M1TEST00000001") == frozenset()
+        assert _SN_PREFIX_EXCLUDED_KEYS["P351"] == (
+            DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS
+        )
+        assert excluded_keys_for_serial("D3M1TEST00000001") == DELTA3_ULTRA_ONLY_KEYS
 
     def test_documented_count_matches(self) -> None:
         count = len(filter_defs_for_serial(DELTA3_SENSORS, D511_SN)) + len(
@@ -417,7 +436,7 @@ class TestReadOnlyEntitySet:
         binaries = len(filter_defs_for_serial(DELTA3_BINARY_SENSORS, D511_SN)) + len(
             readback_binary_defs_for_serial(DELTA3_SWITCHES, D511_SN)
         )
-        assert (count, binaries) == (33, 4)
+        assert (count, binaries) == (36, 4)
         readme = (_ROOT / "README.md").read_text(encoding="utf-8")
         row = next(
             line
@@ -474,8 +493,13 @@ def test_new_entities_are_translated(language: str) -> None:
 
     for key in _LIMITED_READBACK | {"port_priority_active"}:
         assert entity["binary_sensor"][key]["name"], key
-    for key in _CUTOFF_READBACK | {"ac2_out_w"}:
+    for key in _CUTOFF_READBACK | _SPEED_KEYS | {"ac2_out_w"}:
         assert entity["sensor"][key]["name"], key
+    # The states are the labels printed on the unit's switch, in every language.
+    assert entity["sensor"]["ac_charge_speed_switch"]["state"] == {
+        "fast": "Fast",
+        "adjust": "Adjust",
+    }
 
 
 @pytest.mark.parametrize("sn", ["D511TEST00000001", "d511test00000001"])
@@ -485,3 +509,97 @@ def test_enhanced_only_guard_ignores_serial_case(sn: str) -> None:
     from ecoflow_energy.ecoflow.const import get_device_type
 
     assert requires_enhanced_mode(get_device_type("", sn), sn) is True
+
+
+def _speed_at(clock: str) -> dict[str, Any]:
+    """Route the one speed fixture frame recorded at ``clock`` (UTC)."""
+    matches = [f for f in _SPEED_FRAMES if f["ts_iso"][11:19] == clock]
+    assert len(matches) == 1, clock
+    return _route(matches[0])
+
+
+class TestChargingSpeed:
+    """The switch on the unit and the slider value that binds on Adjust."""
+
+    def test_fast_while_charging_above_the_slider(self) -> None:
+        reply = _speed_at("08:21:25")
+
+        assert reply["ac_charge_speed_switch"] == "fast"
+        assert reply["ac_charge_adjust_power_w"] == 200
+        assert reply["ac_charge_power_limit_w"] == 200
+        assert reply["ac_in_w"] == 1905
+        assert reply["chg_remain_time_min"] == 13
+
+    @pytest.mark.parametrize(("clock", "watts"), [("13:27:53", 200), ("13:37:57", 500)])
+    def test_adjust_follows_the_slider(self, clock: str, watts: int) -> None:
+        reply = _speed_at(clock)
+
+        assert reply["ac_charge_speed_switch"] == "adjust"
+        assert reply["ac_charge_adjust_power_w"] == watts
+
+    def test_adjust_binds_input_minus_output(self) -> None:
+        reply = _speed_at("13:37:57")
+
+        assert abs(reply["ac_in_w"] - reply["pow_out_sum_w"] - 500) <= 4
+        assert reply["chg_remain_time_min"] == 153
+
+    def test_charge_time_clears_on_a_full_read_off_charge(self) -> None:
+        reply = _speed_at("13:27:53")
+
+        assert reply["chg_remain_time_min"] is None
+
+    def test_regular_report_carries_neither_value(self) -> None:
+        report = _speed_at("13:37:05")
+
+        assert report
+        assert not set(report) & _SPEED_KEYS
+
+    def test_slider_value_without_the_switch_is_not_an_adjust_setting(self) -> None:
+        parsed = parse_delta3_display_property({"ac_in_chg_pow_max": 500})
+
+        assert parsed["ac_charge_power_limit_w"] == 500
+        assert not set(parsed) & _SPEED_KEYS
+
+    def test_unlisted_switch_position_drops_both(self) -> None:
+        parsed = parse_delta3_display_property(
+            {"fast_charge_switch": 2, "ac_in_chg_pow_max": 500}
+        )
+
+        assert parsed["ac_charge_power_limit_w"] == 500
+        assert not set(parsed) & _SPEED_KEYS
+
+    def test_switch_alone_gives_no_slider_value(self) -> None:
+        parsed = parse_delta3_display_property({"fast_charge_switch": 0})
+
+        assert parsed["ac_charge_speed_switch"] == "fast"
+        assert "ac_charge_adjust_power_w" not in parsed
+
+    def test_only_the_ultra_plus_gets_the_two_entities(self) -> None:
+        """Pin: a new Delta 3 prefix must decide about both keys."""
+        prefixes = {
+            p for p, kind in _SN_PREFIX_MAP.items() if kind == DEVICE_TYPE_DELTA3
+        }
+
+        assert {"D511", "D3M1", "P351", "R655"} <= prefixes
+        assert DELTA3_ULTRA_ONLY_KEYS == _SPEED_KEYS
+        for prefix in sorted(prefixes):
+            excluded = excluded_keys_for_serial(f"{prefix}TEST00000001")
+            expected = set() if prefix == "D511" else _SPEED_KEYS
+            assert excluded & _SPEED_KEYS == expected, prefix
+
+    def test_definitions(self) -> None:
+        by_key = {d.key: d for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)}
+        switch = by_key["ac_charge_speed_switch"]
+        power = by_key["ac_charge_adjust_power_w"]
+
+        assert (switch.device_class, switch.state_class) == ("enum", None)
+        assert switch.options == ["fast", "adjust"]
+        assert switch.entity_category is None
+        assert (power.unit, power.device_class, power.state_class) == (
+            "W",
+            "power",
+            None,
+        )
+        assert power.entity_category == "diagnostic"
+        assert switch.enhanced_only and power.enhanced_only
+        assert "ac_charge_power_limit_w" not in by_key

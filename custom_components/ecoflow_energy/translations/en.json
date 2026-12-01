@@ -685,6 +685,16 @@
       "min_discharge_soc_pct": {
         "name": "Min Discharge SoC"
       },
+      "ac_charge_speed_switch": {
+        "name": "AC Charging Speed Switch",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "AC Charging Power (Adjust Setting)"
+      },
       "ac_charge_power_limit_w": {
         "name": "AC Charge Power Limit"
       },

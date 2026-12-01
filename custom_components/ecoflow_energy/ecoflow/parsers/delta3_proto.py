@@ -133,6 +133,15 @@ _AC_CHARGE_MODES: dict[int, str] = {
     2: "silence",
 }
 
+# AC charging speed switch of the DELTA 3 Ultra Plus (#791), push path only.
+# The slider value shown for Adjust is the same wire field as the AC charge
+# power limit above; it binds only in Adjust, so it is emitted under its own
+# key and only from a header that also carried the switch position. An
+# unlisted position is dropped, and the slider value with it.
+_AC_SPEED_SWITCH_KEY = "ac_charge_speed_switch"
+_AC_SPEED_SWITCH_POSITIONS: dict[int, str] = {0: "fast", 1: "adjust"}
+_AC_ADJUST_POWER_KEY = "ac_charge_adjust_power_w"
+
 # Port priority, also push-only. `power_outage_port_type` -> sensor key stem.
 # The names come from the app's own port list, which hard-codes type 2 as the
 # first AC outlet and type 3 as the second.
@@ -269,6 +278,15 @@ def _push_only_values(fields: dict[str, Any]) -> dict[str, Any]:
         if label is not None:
             result[_AC_CHARGE_MODE_KEY] = label
 
+    position = fields.get("fast_charge_switch")
+    if isinstance(position, int) and not isinstance(position, bool):
+        label = _AC_SPEED_SWITCH_POSITIONS.get(position)
+        if label is not None:
+            result[_AC_SPEED_SWITCH_KEY] = label
+            power = result.get(_PROTO_ONLY_FIELDS["ac_in_chg_pow_max"])
+            if power is not None:
+                result[_AC_ADJUST_POWER_KEY] = power
+
     result.update(_port_priority_values(fields))
     return result
 
@@ -392,9 +410,10 @@ def parse_delta3_bms_heartbeat(fields: dict[str, Any]) -> dict[str, Any]:
 
 # Status fields a full-read answer never supplies. The state of charge: the
 # bundled copy mostly holds 0 while the next push reads 15 to 51 %. The
-# remaining discharge time: nothing requests another full read while the
-# pushes keep coming, so the connect-time estimate would stay on the entity
-# through hours of discharge and charging alike (#791).
+# remaining discharge time: outside the DELTA 3 Ultra Plus nothing requests
+# another full read while the pushes keep coming, so the connect-time estimate
+# would stay on the entity through hours of discharge and charging alike
+# (#791). On the Ultra Plus it has not been compared with the app on battery.
 _GET_REPLY_DROPPED_FIELDS: tuple[str, ...] = ("cms_batt_soc", "cms_dsg_rem_time")
 
 
