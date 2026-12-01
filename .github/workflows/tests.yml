@@ -27,13 +27,18 @@ jobs:
           python-version: "3.14"
           cache: 'pip'
           cache-dependency-path: requirements_test.txt
+      # uv resolves the same pins as pip in a fraction of the time. Measured
+      # 2026-12-01 (run 46621221597): pip needed 78 s for this step.
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements_test.txt
-          pip install "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
+          python -m pip install --quiet "uv==0.13.11"
+          uv pip install --system -r requirements_test.txt
+          uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
+      # -n auto is 4 workers on a public-repo runner. Measured 2026-12-01: the
+      # serial run took 284 s (run 46621221597). Without -v, a failure still
+      # names its test; the per-test PASSED lines were noise in a 8457-line log.
       - name: Run tests
-        run: pytest tests/ -v
+        run: pytest tests/ -n auto -q
 
   Lint:
     name: Lint
