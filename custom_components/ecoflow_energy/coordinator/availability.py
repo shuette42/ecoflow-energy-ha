@@ -25,6 +25,7 @@ from ..const import (
     STALE_THRESHOLD_S,
     WAVE3_SOFT_UNAVAILABLE_S,
     WAVE3_STALE_THRESHOLD_S,
+    prefix_connection_bound_keys,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -172,7 +173,8 @@ class AvailabilityMixin(_Base):
         whether a value changed.
         """
         changed = False
-        for key in CONNECTION_BOUND_KEYS:
+        keys = CONNECTION_BOUND_KEYS + prefix_connection_bound_keys(self.device_sn)
+        for key in keys:
             if self._device_data.get(key) is None:
                 continue
             self.set_device_value(key, None)

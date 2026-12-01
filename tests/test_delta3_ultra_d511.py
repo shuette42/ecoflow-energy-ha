@@ -424,10 +424,8 @@ class TestReadOnlyEntitySet:
         assert DELTA3_PORT_PRIORITY_KEYS >= _CONTROL_KEYS | _PORT_PRIORITY_READ
 
     def test_existing_owners_keep_their_entry(self) -> None:
-        assert _SN_PREFIX_EXCLUDED_KEYS["P351"] == (
-            DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS
-        )
-        assert excluded_keys_for_serial("D3M1TEST00000001") == DELTA3_ULTRA_ONLY_KEYS
+        assert _SN_PREFIX_EXCLUDED_KEYS["P351"] == DELTA3_PORT_PRIORITY_KEYS
+        assert excluded_keys_for_serial("D3M1TEST00000001") == frozenset()
 
     def test_documented_count_matches(self) -> None:
         count = len(filter_defs_for_serial(DELTA3_SENSORS, D511_SN)) + len(
@@ -560,19 +558,19 @@ class TestChargingSpeed:
         assert parsed["ac_charge_power_limit_w"] == 500
         assert not set(parsed) & _SPEED_KEYS
 
-    def test_unlisted_switch_position_drops_both(self) -> None:
+    def test_unlisted_switch_position_clears_both(self) -> None:
         parsed = parse_delta3_display_property(
             {"fast_charge_switch": 2, "ac_in_chg_pow_max": 500}
         )
 
         assert parsed["ac_charge_power_limit_w"] == 500
-        assert not set(parsed) & _SPEED_KEYS
+        assert {k: parsed[k] for k in _SPEED_KEYS} == dict.fromkeys(_SPEED_KEYS)
 
     def test_switch_alone_gives_no_slider_value(self) -> None:
         parsed = parse_delta3_display_property({"fast_charge_switch": 0})
 
         assert parsed["ac_charge_speed_switch"] == "fast"
-        assert "ac_charge_adjust_power_w" not in parsed
+        assert parsed["ac_charge_adjust_power_w"] is None
 
     def test_only_the_ultra_plus_gets_the_two_entities(self) -> None:
         """Pin: a new Delta 3 prefix must decide about both keys."""
@@ -583,9 +581,18 @@ class TestChargingSpeed:
         assert {"D511", "D3M1", "P351", "R655"} <= prefixes
         assert DELTA3_ULTRA_ONLY_KEYS == _SPEED_KEYS
         for prefix in sorted(prefixes):
-            excluded = excluded_keys_for_serial(f"{prefix}TEST00000001")
-            expected = set() if prefix == "D511" else _SPEED_KEYS
-            assert excluded & _SPEED_KEYS == expected, prefix
+            sn = f"{prefix}TEST00000001"
+            kept = {d.key for d in filter_defs_for_serial(DELTA3_SENSORS, sn)}
+            expected = _SPEED_KEYS if prefix == "D511" else set()
+            assert kept & _SPEED_KEYS == expected, prefix
+
+    @pytest.mark.parametrize("sn", ["ZZZZTEST00000001", ""])
+    def test_a_product_name_fallback_gets_neither_entity(self, sn: str) -> None:
+        """An unlisted prefix is a Delta 3 by its product name only."""
+        kept = {d.key for d in filter_defs_for_serial(DELTA3_SENSORS, sn)}
+
+        assert "ac_charge_power_limit_w" in kept
+        assert not kept & _SPEED_KEYS
 
     def test_definitions(self) -> None:
         by_key = {d.key: d for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)}

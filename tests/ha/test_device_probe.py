@@ -986,6 +986,77 @@ class TestSilentSession:
         old.publish.assert_not_called()
         new.publish.assert_not_called()
 
+    async def test_a_new_session_gets_the_full_period(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 1200
+            probe._on_status("connected", 0, "connected")
+            await _tick(hass, probe, clock, 30)
+            await _tick(hass, probe, clock, 869)
+            probe._client.force_reconnect.assert_not_called()
+
+            await _tick(hass, probe, clock, 1)
+
+        probe._client.force_reconnect.assert_called_once()
+
+    async def test_a_frame_before_the_attempt_runs_keeps_the_session(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 901
+            # The watchdog saw a silent session; the frame lands before the
+            # executor gets to it.
+            _hear_a_frame(probe)
+            probe._reconnect_silent()
+
+        probe._client.force_reconnect.assert_not_called()
+        assert probe.connection["silence_reconnects"] == 0
+
+    async def test_only_a_reopen_that_happened_is_counted(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+        probe._client.force_reconnect.return_value = False
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+            # A refused attempt waits a full period like any other.
+            await _tick(hass, probe, clock, 60)
+
+        probe._client.force_reconnect.assert_called_once()
+        assert probe.connection["silence_reconnects"] == 0
+        assert probe.connection["connect_attempts"] == 1
+
+    async def test_sessions_never_outnumber_attempts(self, hass: HomeAssistant) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+        seen: list[dict] = []
+
+        def connects_at_once() -> bool:
+            probe._on_status("connected", 0, "connected")
+            seen.append(probe.connection)
+            return True
+
+        probe._client.force_reconnect.side_effect = connects_at_once
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+
+        assert seen[0]["sessions"] == seen[0]["connect_attempts"] == 1
+        assert probe.connection["silence_reconnects"] == 1
+
     async def test_the_report_tells_a_silent_link_from_a_live_one(
         self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
     ) -> None:

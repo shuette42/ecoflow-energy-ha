@@ -134,7 +134,8 @@ class KeepaliveMixin(_Base):
             # DELTA 3 Ultra Plus (#791): the settings and the charge time come
             # in a full get_reply. Same clock as the panel above: the connect
             # request covers the first poll, then at most one request per
-            # DELTA3_FULL_READ_REFRESH_S.
+            # DELTA3_FULL_READ_REFRESH_S, counted from the client's last full
+            # read, so a reconnect or stale recovery moves the next one.
             elif (
                 self.device_type == DEVICE_TYPE_DELTA3
                 and self.device_sn[:4].upper() in DELTA3_FULL_READ_REFRESH_PREFIXES
@@ -143,7 +144,11 @@ class KeepaliveMixin(_Base):
                 if self._last_delta3_full_read_ts <= 0.0:
                     self._last_delta3_full_read_ts = now
                 elif (
-                    now - self._last_delta3_full_read_ts
+                    now
+                    - max(
+                        self._last_delta3_full_read_ts,
+                        self._mqtt_client.last_get_all_at,
+                    )
                 ) >= DELTA3_FULL_READ_REFRESH_S:
                     self._last_delta3_full_read_ts = now
                     _LOGGER.debug("Requesting a full state for %s", self.device_tag)

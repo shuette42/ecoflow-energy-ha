@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -29,11 +30,19 @@ from custom_components.ecoflow_energy.const import (
     CONF_PASSWORD,
     CONF_SECRET_KEY,
     CONF_USER_ID,
+    DELTA3_SENSORS,
     DOMAIN,
     MODE_ENHANCED,
     MODE_STANDARD,
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
+from custom_components.ecoflow_energy.ecoflow.cloud_mqtt import EcoFlowMQTTClient
+from custom_components.ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
+    Delta3DisplayProperty,
+)
+from custom_components.ecoflow_energy.sensor import (
+    EcoFlowSensor,
+)
 from custom_components.ecoflow_energy.sensor import (
     async_setup_entry as sensor_setup,
 )
@@ -319,14 +328,23 @@ class TestDelta3UltraChargingSpeed:
             ("adjust", 500, 153),
         ]
 
-    def _poll_at(self, hass: HomeAssistant, sn: str, clock: list[float]) -> list[bool]:
+    def _poll_at(
+        self,
+        hass: HomeAssistant,
+        sn: str,
+        clock: list[float],
+        other_read_at: float = 0.0,
+    ) -> list[bool]:
         """Run the quotas poll at each time; True where a full read went out."""
         coordinator, _ = self._coordinator(hass, sn)
         mqtt = MagicMock()
         mqtt.is_connected.return_value = True
+        mqtt.last_get_all_at = 0.0
         coordinator._mqtt_client = mqtt
         asked = []
         for now in clock:
+            if other_read_at and now >= other_read_at:
+                mqtt.last_get_all_at = other_read_at
             with (
                 patch(
                     "custom_components.ecoflow_energy.coordinator.time.monotonic",
@@ -363,6 +381,169 @@ class TestDelta3UltraChargingSpeed:
         self, hass: HomeAssistant, sn: str
     ) -> None:
         assert not any(self._poll_at(hass, sn, self._CLOCK))
+
+    async def test_a_full_read_from_another_path_moves_the_deadline(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A reconnect read at 1299 s puts the next own one at 1599 s."""
+        asked = self._poll_at(
+            hass, "D511TEST00000001", self._CLOCK, other_read_at=1299.0
+        )
+
+        assert asked == [False, False, False, False, False, True, False]
+
+    async def test_every_sent_full_read_is_stamped(self) -> None:
+        client = EcoFlowMQTTClient(
+            certificate_account="acc",
+            certificate_password="pw",
+            device_sn="D511TEST00000001",
+            message_handler=lambda topic, payload: None,
+            user_id="user123",
+            wss_mode=True,
+            enhanced_mode=True,
+        )
+        assert client.last_get_all_at == 0.0
+        with patch.object(client, "is_connected", return_value=True):
+            with patch.object(client, "publish", return_value=False):
+                client.send_get_all()
+            assert client.last_get_all_at == 0.0
+            with (
+                patch.object(client, "publish", return_value=True),
+                patch(
+                    "custom_components.ecoflow_energy.ecoflow.cloud_mqtt."
+                    "time.monotonic",
+                    return_value=1234.0,
+                ),
+            ):
+                client.send_get_all()
+        assert client.last_get_all_at == 1234.0
+
+
+_LIVE_KEYS = (
+    "ac_charge_speed_switch",
+    "ac_charge_adjust_power_w",
+    "chg_remain_time_min",
+)
+
+
+class TestDelta3UltraLiveReadings:
+    """Position, Adjust power and charge time hold only while reported (#791)."""
+
+    D511 = "D511TEST00000001"
+    OTHER = "D3M1TEST00000001"
+
+    @staticmethod
+    def _coordinator(hass: HomeAssistant, sn: str) -> EcoFlowDeviceCoordinator:
+        coordinator, _ = TestDelta3UltraChargingSpeed._coordinator(hass, sn)
+        return coordinator
+
+    @staticmethod
+    def _apply(coordinator: EcoFlowDeviceCoordinator, *headers: dict) -> tuple:
+        """Send one message with these status headers through the real route."""
+        payload = b"".join(
+            TestDelta3EnhancedModeRouting._frame(
+                254, 21, Delta3DisplayProperty(**fields).SerializeToString()
+            )
+            for fields in headers
+        )
+        sn = coordinator.device_sn
+        topic = (
+            f"/app/user123/{sn}/thing/property/get_reply"
+            if len(headers) > 1
+            else f"/app/device/property/{sn}"
+        )
+        parsed = coordinator._parse_message(topic, payload)
+        assert parsed
+        coordinator._apply_data(parsed)
+        return tuple(coordinator.data.get(key) for key in _LIVE_KEYS)
+
+    @pytest.fixture
+    async def ultra(self, hass: HomeAssistant):
+        coordinator = self._coordinator(hass, self.D511)
+        yield coordinator
+        await coordinator.async_shutdown()
+
+    async def test_position_and_power_change_together(self, ultra) -> None:
+        both = {"fast_charge_switch": 1, "ac_in_chg_pow_max": 500}
+
+        assert self._apply(ultra, both)[:2] == ("adjust", 500)
+        assert self._apply(ultra, {"fast_charge_switch": 0})[:2] == ("fast", None)
+        assert self._apply(ultra, both)[:2] == ("adjust", 500)
+        unknown = {"fast_charge_switch": 7, "ac_in_chg_pow_max": 500}
+        assert self._apply(ultra, unknown)[:2] == (None, None)
+
+    async def test_the_pair_comes_from_one_header(self, ultra) -> None:
+        pair = self._apply(
+            ultra,
+            {"fast_charge_switch": 0},
+            {"fast_charge_switch": 1, "ac_in_chg_pow_max": 500},
+        )[:2]
+
+        assert pair == ("fast", None)
+
+    @pytest.mark.parametrize("state", [0, 1])
+    async def test_leaving_charge_without_minutes_clears_the_time(
+        self, ultra, state: int
+    ) -> None:
+        charging = {"cms_chg_dsg_state": 2, "cms_chg_rem_time": 153}
+
+        assert self._apply(ultra, charging)[2] == 153
+        # Still charging, or no state at all: the estimate stays.
+        assert self._apply(ultra, {"cms_chg_dsg_state": 2})[2] == 153
+        assert self._apply(ultra, {"cms_batt_soc": 50.0})[2] == 153
+        assert self._apply(ultra, {"cms_chg_dsg_state": state})[2] is None
+
+    async def test_other_delta3_units_keep_the_charge_time(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = self._coordinator(hass, self.OTHER)
+        self._apply(coordinator, {"cms_chg_dsg_state": 2, "cms_chg_rem_time": 153})
+
+        assert self._apply(coordinator, {"cms_chg_dsg_state": 0})[2] == 153
+        coordinator._drop_connection_bound_on_disconnect()
+        assert coordinator.data["chg_remain_time_min"] == 153
+        await coordinator.async_shutdown()
+
+    async def test_a_disconnect_leaves_nothing_until_a_fresh_report(
+        self, ultra
+    ) -> None:
+        full = {
+            "fast_charge_switch": 1,
+            "ac_in_chg_pow_max": 500,
+            "cms_chg_dsg_state": 2,
+            "cms_chg_rem_time": 153,
+        }
+        self._apply(ultra, full)
+
+        ultra._drop_connection_bound_on_disconnect()
+
+        assert tuple(ultra.data[key] for key in _LIVE_KEYS) == (None, None, None)
+        assert self._apply(ultra, {"cms_batt_soc": 50.0}) == (None, None, None)
+        assert self._apply(ultra, full) == ("adjust", 500, 153)
+
+    @pytest.mark.parametrize(
+        ("sn", "key", "stored", "shown"),
+        [
+            (D511, "ac_charge_speed_switch", "adjust", None),
+            (D511, "ac_charge_adjust_power_w", 500, None),
+            (D511, "chg_remain_time_min", 153, None),
+            (OTHER, "chg_remain_time_min", 153, 153),
+        ],
+    )
+    async def test_restart_restores_only_other_units(
+        self, hass: HomeAssistant, sn: str, key: str, stored, shown
+    ) -> None:
+        coordinator = self._coordinator(hass, sn)
+        definition = next(d for d in DELTA3_SENSORS if d.key == key)
+        entity = EcoFlowSensor(coordinator, definition)
+        last = AsyncMock(return_value=SimpleNamespace(native_value=stored))
+        with (
+            patch.object(entity, "async_get_last_sensor_data", last),
+            patch.object(coordinator, "async_add_listener"),
+        ):
+            await entity.async_added_to_hass()
+
+        assert entity.native_value == shown
 
 
 class TestDelta3EnhancedModeRouting:

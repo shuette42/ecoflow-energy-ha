@@ -151,9 +151,10 @@ class UnroutedDeviceProbe:
         self._last_refusal_reason = ""
         self._last_connect_at: float | None = None
         self._last_disconnect_at: float | None = None
-        # Monotonic, unlike the report's wall clock ages above: these two
+        # Monotonic, unlike the report's wall clock ages above: these three
         # decide when to act, and a clock step must not trigger a reconnect.
         self._last_frame_at: float | None = None
+        self._last_session_at = float("-inf")
         self._last_silence_reconnect_at = float("-inf")
         self._silence_reconnects = 0
         self._client = EcoFlowMQTTClient(
@@ -318,6 +319,7 @@ class UnroutedDeviceProbe:
             if status == "connected":
                 self._connects += 1
                 self._last_connect_at = time.time()
+                self._last_session_at = time.monotonic()
                 self._last_rc = 0
                 self._last_reason = "connected"
             else:
@@ -345,7 +347,7 @@ class UnroutedDeviceProbe:
             return
         if not self._client.is_connected():
             attempt = self._reconnect
-        elif self._claim_silence_reconnect():
+        elif self._silence_reconnect_due():
             attempt = self._reconnect_silent
         else:
             return
@@ -388,33 +390,48 @@ class UnroutedDeviceProbe:
             )
         self._disconnect_if_stopped()
 
-    def _claim_silence_reconnect(self) -> bool:
-        """Return True, and count it, when a silent session is due a new one.
+    def _silence_reconnect_due(self) -> bool:
+        """Return True when a silent session is due a new one.
 
         A device never heard by this probe is left alone: nothing shows that
         a new session would hear more than this one.
         """
-        now = time.monotonic()
         with self._capture_lock:
-            if self._last_frame_at is None:
-                return False
-            quiet_since = max(self._last_frame_at, self._last_silence_reconnect_at)
-            if now - quiet_since < PROBE_SILENCE_RECONNECT_S:
-                return False
-            self._last_silence_reconnect_at = now
-            self._silence_reconnects += 1
-        return True
+            return self._silent_for_a_period(time.monotonic())
+
+    def _silent_for_a_period(self, now: float) -> bool:
+        """The check itself; the caller holds ``_capture_lock``."""
+        if self._last_frame_at is None:
+            return False
+        quiet_since = max(
+            self._last_frame_at,
+            self._last_session_at,
+            self._last_silence_reconnect_at,
+        )
+        return now - quiet_since >= PROBE_SILENCE_RECONNECT_S
 
     def _reconnect_silent(self) -> None:
         """Replace a connected but silent session (executor thread)."""
         if self._stopped:
             return
+        now = time.monotonic()
+        with self._capture_lock:
+            # Asked again here: a frame or a new session may have landed
+            # since the watchdog looked.
+            if not self._silent_for_a_period(now):
+                return
+            self._last_silence_reconnect_at = now
+            # Counted before the attempt, whose connect reply may beat the
+            # return below: sessions must not outnumber attempts.
+            self._connect_calls += 1
         _LOGGER.debug(
             "Probe session silent for %s, opening a fresh one",
             device_log_tag(self.device_sn),
         )
         try:
-            self._client.force_reconnect()
+            if self._client.force_reconnect():
+                with self._capture_lock:
+                    self._silence_reconnects += 1
         except Exception:  # noqa: BLE001
             _LOGGER.debug(
                 "Probe silence reconnect failed for %s",

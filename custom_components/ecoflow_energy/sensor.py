@@ -65,6 +65,7 @@ from .const import (
     WAVE3_SENSORS,
     EcoFlowSensorDef,
     filter_defs_for_serial,
+    prefix_connection_bound_keys,
     readback_sensor_defs_for_serial,
 )
 from .coordinator import EcoFlowDeviceCoordinator
@@ -380,7 +381,10 @@ class EcoFlowSensor(
     async def async_added_to_hass(self) -> None:
         """Restore last known value when entity is added."""
         await super().async_added_to_hass()
-        if not self._definition.restore:
+        if not self._definition.restore or (
+            self._definition.key
+            in prefix_connection_bound_keys(self.coordinator.device_sn)
+        ):
             return
         if (
             last := await self.async_get_last_sensor_data()

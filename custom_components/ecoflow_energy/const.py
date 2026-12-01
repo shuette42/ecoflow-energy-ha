@@ -6379,12 +6379,34 @@ DELTA3_PORT_PRIORITY_KEYS: frozenset[str] = frozenset(
 
 # Readings only the DELTA 3 Ultra Plus (`D511`, #791) has an entity for: its AC
 # charging speed switch and the slider value that binds in the Adjust position.
-# Every other Delta 3 prefix excludes them. The slider value is the same wire
-# field as `ac_charge_power_limit_w`; no prefix gets both entities, which is
-# the one exception to one value having one source.
+# `filter_defs_for_serial` gives them to that prefix alone, so a serial that is
+# a Delta 3 only by its product name gets neither. The slider value is the same
+# wire field as `ac_charge_power_limit_w`; no prefix gets both entities, which
+# is the one exception to one value having one source.
 DELTA3_ULTRA_ONLY_KEYS: frozenset[str] = frozenset(
     {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
 )
+# On that model these hold only for the connection that reported them: the two
+# above come with a full read, and the charge time is an estimate that ages.
+DELTA3_ULTRA_CONNECTION_BOUND_KEYS: tuple[str, ...] = (
+    "ac_charge_speed_switch",
+    "ac_charge_adjust_power_w",
+    "chg_remain_time_min",
+)
+
+
+def is_delta3_ultra(device_sn: str) -> bool:
+    """Return True for a DELTA 3 Ultra Plus serial."""
+    return device_sn[:4].upper() == "D511"
+
+
+def prefix_connection_bound_keys(device_sn: str) -> tuple[str, ...]:
+    """Return the keys that are connection-bound on this variant only.
+
+    Not restored after a restart and dropped like `CONNECTION_BOUND_KEYS`.
+    """
+    return DELTA3_ULTRA_CONNECTION_BOUND_KEYS if is_delta3_ultra(device_sn) else ()
+
 
 # Serial prefix -> entity keys that variant never produces. A prefix absent
 # from this table gets the full entity list of its device type. The `R655`
@@ -6398,15 +6420,14 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     # counter is integrated from pv2_w, so it would sit at zero for good.
     "N011": STREAM_MICRO_EXCLUDED_KEYS
     | frozenset({"pv2_w", "pv2_current_a", "pv2_voltage_v", "pv2_energy_kwh"}),
-    "P321": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
-    "P231": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
-    "P322": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
-    "D3N1": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
+    "P321": DELTA3_PORT_PRIORITY_KEYS,
+    "P231": DELTA3_PORT_PRIORITY_KEYS,
+    "P322": DELTA3_PORT_PRIORITY_KEYS,
+    "D3N1": DELTA3_PORT_PRIORITY_KEYS,
     # A DELTA 3 Plus serial is neither D3M nor D51, so the app hides the menu
     # and the entities could never fill. Its capture carries no port priority
     # field either (#304).
-    "P351": DELTA3_PORT_PRIORITY_KEYS | DELTA3_ULTRA_ONLY_KEYS,
-    "D3M1": DELTA3_ULTRA_ONLY_KEYS,
+    "P351": DELTA3_PORT_PRIORITY_KEYS,
     # The Dual CT read a power factor of 0.0 in every full report recorded so far.
     "ES81": frozenset({"grid_power_factor"}),
     # The single-clamp meter sends no second clamp reading.
@@ -6766,8 +6787,8 @@ def filter_defs_for_serial[DefT: _HasKey](
     are matched against the exclusion set.
     """
     excluded = excluded_keys_for_serial(device_sn)
-    if not excluded:
-        return list(definitions)
+    if not is_delta3_ultra(device_sn):
+        excluded |= DELTA3_ULTRA_ONLY_KEYS
     return [
         definition
         for definition in definitions
@@ -7789,7 +7810,7 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # 2026-11-30): AC 2 is item [2] of the AC output list, 149 W in the app against
 # 157-172 W across an 11 s load swing, AC 1 0 in every frame and "-" in the
 # app; the port priority banner, AC 1 and DC 15 % badges and AC 2 without a
-# badge all matched. The other readings have not been compared. What backs
+# badge all matched. The charge time and charging speed are listed below. What backs
 # each group:
 # - SoC: 90 %, matching 53945 of 59960 mAh.
 # - Power: input equals output while AC passes through, one frame at 1934 W AC
@@ -7818,7 +7839,7 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # - USB power: 3 W in the app, no kept frame at that moment.
 # - Solar: recorded after dark, only zero.
 # - 12 V and Anderson power: only zero, the port count is not shown.
-# - Charge state: charging never showed in it.
+# - Charge state: not compared with the app.
 # - AC charge power limit: not as a limit of its own. The value shows as the
 #   Adjust setting, next to the switch position.
 # - Discharge time remaining: no app screenshot on battery yet.

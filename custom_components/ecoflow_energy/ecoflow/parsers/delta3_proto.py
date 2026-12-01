@@ -137,7 +137,7 @@ _AC_CHARGE_MODES: dict[int, str] = {
 # The slider value shown for Adjust is the same wire field as the AC charge
 # power limit above; it binds only in Adjust, so it is emitted under its own
 # key and only from a header that also carried the switch position. An
-# unlisted position is dropped, and the slider value with it.
+# unlisted position clears both, a position without a slider value clears that.
 _AC_SPEED_SWITCH_KEY = "ac_charge_speed_switch"
 _AC_SPEED_SWITCH_POSITIONS: dict[int, str] = {0: "fast", 1: "adjust"}
 _AC_ADJUST_POWER_KEY = "ac_charge_adjust_power_w"
@@ -280,12 +280,12 @@ def _push_only_values(fields: dict[str, Any]) -> dict[str, Any]:
 
     position = fields.get("fast_charge_switch")
     if isinstance(position, int) and not isinstance(position, bool):
+        # Both keys from this header, None included, so a position is never
+        # shown next to the power of an earlier report.
         label = _AC_SPEED_SWITCH_POSITIONS.get(position)
-        if label is not None:
-            result[_AC_SPEED_SWITCH_KEY] = label
-            power = result.get(_PROTO_ONLY_FIELDS["ac_in_chg_pow_max"])
-            if power is not None:
-                result[_AC_ADJUST_POWER_KEY] = power
+        power = result.get(_PROTO_ONLY_FIELDS["ac_in_chg_pow_max"])
+        result[_AC_SPEED_SWITCH_KEY] = label
+        result[_AC_ADJUST_POWER_KEY] = power if label is not None else None
 
     result.update(_port_priority_values(fields))
     return result

@@ -24,6 +24,7 @@ from ..const import (
     POWERPULSE2_CHARGE_ACTION_CONFIRMED,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     STREAM_OWN_UNIT_ENTRY_HOLD_S,
+    is_delta3_ultra,
     remaining_time_is_battery_only,
 )
 from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
@@ -925,6 +926,13 @@ class StateApplyMixin(_Base):
             return
         self._resolve_soc(parsed)
         self._resolve_battery_only_remaining_time(parsed)
+        # DELTA 3 Ultra Plus (#791): a report may leave charging without a
+        # minutes value, which the parser cannot clear.
+        if is_delta3_ultra(self.device_sn) and parsed.get("chg_dsg_state") in (
+            "idle",
+            "discharging",
+        ):
+            parsed.setdefault("chg_remain_time_min", None)
         self._resolve_schedule_armed(parsed)
         self._resolve_wallbox_charge_mode(parsed, now)
         self._resolve_pending_write(parsed)
