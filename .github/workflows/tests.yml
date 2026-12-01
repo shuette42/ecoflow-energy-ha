@@ -38,7 +38,7 @@ jobs:
       # serial run took 284 s (run 46621221597). Without -v, a failure still
       # names its test; the per-test PASSED lines were noise in a 8457-line log.
       - name: Run tests
-        run: pytest tests/ -n auto -q
+        run: pytest tests/ -n auto -q --durations=15
 
   Lint:
     name: Lint
