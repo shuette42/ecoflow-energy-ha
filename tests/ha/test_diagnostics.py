@@ -2086,7 +2086,7 @@ class TestUnroutedDeviceCapture:
         hass: HomeAssistant,
         enhanced_config_entry: MockConfigEntry,
     ) -> None:
-        """A DELTA 3 Ultra skipped by a Developer Key entry needs Enhanced Mode.
+        """A DELTA 3 Ultra Plus skipped by a Developer Key entry needs Enhanced Mode.
 
         The hint once said Standard Mode for every unprobed device, which
         contradicted the skip reason right above it.
@@ -2095,7 +2095,7 @@ class TestUnroutedDeviceCapture:
             {
                 "sn_prefix": "D511",
                 "sn": "D511TEST00000001",
-                "product_name": "DELTA 3 Ultra",
+                "product_name": "DELTA 3 Ultra Plus",
                 "reason": "Delta 3 Series requires Enhanced Mode",
                 "probe_eligible": False,
             }

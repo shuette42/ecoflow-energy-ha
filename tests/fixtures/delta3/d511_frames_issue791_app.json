@@ -1,5 +1,5 @@
 {
-  "note": "EcoFlow DELTA 3 Ultra (D511) frames from issue #791, reporter JekZevs, recorded 2026-11-30 21:30-21:43 UTC and kept in two diagnostics downloads of 2026-12-01 (integration 1.29.0, account sign-in, Enhanced Mode). Taken unchanged from skipped_devices[].raw_capture.frames; only the unit tag is added. Serials were masked by the download. Compared with two app screenshots taken at 21:33:46 and 21:42:50 UTC: AC 2 output 149 W in the app, AC 1 shown as '-', port priority in effect, AC 1 and DC non-essential with a 15 % cutoff, AC 2 essential; then AC charging at about 1870 W in the app.",
+  "note": "EcoFlow DELTA 3 Ultra Plus (D511) frames from issue #791, reporter JekZevs, recorded 2026-11-30 21:30-21:43 UTC and kept in two diagnostics downloads of 2026-12-01 (integration 1.29.0, account sign-in, Enhanced Mode). Taken unchanged from skipped_devices[].raw_capture.frames; only the unit tag is added. Serials were masked by the download. Compared with two app screenshots taken at 21:33:46 and 21:42:50 UTC: AC 2 output 149 W in the app, AC 1 shown as '-', port priority in effect, AC 1 and DC non-essential with a 15 % cutoff, AC 2 essential; then AC charging at about 1870 W in the app.",
   "source_topics": [
     "/app/device/property/{sn}",
     "/app/{uid}/{sn}/thing/property/get_reply"

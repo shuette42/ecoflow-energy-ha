@@ -2884,7 +2884,7 @@ class TestDeviceLabel:
         ],
     )
     def test_delta3_ultra_requires_enhanced_mode(self, sn: str, flagged: bool) -> None:
-        """Only the DELTA 3 Ultra of the Delta 3 family is Enhanced-only (#791)."""
+        """Only the DELTA 3 Ultra Plus of the Delta 3 family is Enhanced-only (#791)."""
         from custom_components.ecoflow_energy.config_flow_setup import _device_label
         from custom_components.ecoflow_energy.const import requires_enhanced_mode
 

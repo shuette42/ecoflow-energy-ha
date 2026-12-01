@@ -1,5 +1,5 @@
 {
-  "note": "EcoFlow DELTA 3 Ultra (D511) frames from issue #791, reporter JekZevs, run of 2026-11-30 16:57-17:03 UTC. Taken unchanged from skipped_devices[].raw_capture.frames of the reporter's diagnostics download (integration 1.29.0-beta.5, account sign-in, Enhanced Mode), 8 of the 38 kept frames in recorded order; only the unit tag is added. Serials and the timezone city were masked by the download. Battery 90 %, about 200 W AC passed through, then about 190 W from the battery, minimum discharge level changed from 0 to 10 % in the app, AC input of 1934 W in the last frame. Not compared with app readings.",
+  "note": "EcoFlow DELTA 3 Ultra Plus (D511) frames from issue #791, reporter JekZevs, run of 2026-11-30 16:57-17:03 UTC. Taken unchanged from skipped_devices[].raw_capture.frames of the reporter's diagnostics download (integration 1.29.0-beta.5, account sign-in, Enhanced Mode), 8 of the 38 kept frames in recorded order; only the unit tag is added. Serials and the timezone city were masked by the download. Battery 90 %, about 200 W AC passed through, then about 190 W from the battery, minimum discharge level changed from 0 to 10 % in the app, AC input of 1934 W in the last frame. Not compared with app readings.",
   "source_topics": [
     "/app/device/property/{sn}",
     "/app/{uid}/{sn}/thing/property/get_reply"

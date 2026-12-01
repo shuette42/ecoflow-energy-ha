@@ -1,4 +1,4 @@
-"""DELTA 3 Ultra (D511): routing, recorded frames and the read-only entity set.
+"""DELTA 3 Ultra Plus (D511): routing, recorded frames and the read-only entity set.
 
 The first fixture holds one unit's frames from #791: AC passed through,
 discharge under about 190 W, the minimum discharge level changed from 0 to 10 %
@@ -176,7 +176,7 @@ def _group_ids(payload: bytes) -> list[bytes]:
 class TestRouting:
     def test_routes_to_delta3_with_its_name(self) -> None:
         assert get_device_type("", D511_SN) == DEVICE_TYPE_DELTA3
-        assert get_device_name("", D511_SN) == "DELTA 3 Ultra (0001)"
+        assert get_device_name("", D511_SN) == "DELTA 3 Ultra Plus (0001)"
 
 
 class TestRecordedFrames:
@@ -422,7 +422,7 @@ class TestReadOnlyEntitySet:
         row = next(
             line
             for line in readme.splitlines()
-            if line.startswith("| **Delta 3 Ultra** |")
+            if line.startswith("| **Delta 3 Ultra Plus** |")
         )
         reference = (_ROOT / "documentation" / "README.md").read_text(encoding="utf-8")
         page = (_ROOT / "documentation" / "entities" / "delta-3-max-plus.md").read_text(
@@ -435,7 +435,7 @@ class TestReadOnlyEntitySet:
             "Enhanced Mode (`D511`)"
         ) in reference
         assert (
-            f"DELTA 3 Ultra (`D511`) is read-only with {count} sensors, "
+            f"DELTA 3 Ultra Plus (`D511`) is read-only with {count} sensors, "
             f"{binaries} binary sensors and no controls"
         ) in page
 

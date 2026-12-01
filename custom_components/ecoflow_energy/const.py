@@ -613,7 +613,7 @@ ENHANCED_ONLY_DEVICE_TYPES: frozenset[str] = frozenset(
 )
 
 # Models that share a device type with Standard Mode models but are proven
-# only on the account channel. The DELTA 3 Ultra readings come from app
+# only on the account channel. The DELTA 3 Ultra Plus readings come from app
 # frames alone (#791); the Delta 3 HTTP parser was never checked against it.
 ENHANCED_ONLY_SN_PREFIXES: frozenset[str] = frozenset({"D511"})
 
@@ -7738,7 +7738,7 @@ _SN_PREFIX_EXCLUDED_KEYS["R631"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # (num 1) is dropped as on the R631.
 _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 
-# DELTA 3 Ultra (`D511`) reads and never writes (#791). One unit recorded in
+# DELTA 3 Ultra Plus (`D511`) reads and never writes (#791). One unit recorded in
 # Enhanced Mode; the readings check each other. AC 2 power and the port
 # priority state were compared with the app on that one unit (two screenshots,
 # 2026-11-30): AC 2 is item [2] of the AC output list, 149 W in the app against

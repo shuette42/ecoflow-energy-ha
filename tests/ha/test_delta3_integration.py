@@ -315,7 +315,7 @@ class TestDelta3EnhancedModeRouting:
     async def test_d511_recording_fills_every_ultra_sensor(
         self, hass: HomeAssistant
     ) -> None:
-        """Replay the DELTA 3 Ultra frames (#791) on their recorded topics.
+        """Replay the DELTA 3 Ultra Plus frames (#791) on their recorded topics.
 
         Every sensor the D511 gets must fill through the production route, or
         it would sit at unknown. The two energy sensors integrate a power key,
