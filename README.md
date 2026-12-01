@@ -247,7 +247,7 @@ Already running a different EcoFlow integration? It can stay installed while you
 
 The local connection came last. [@jensfr1](https://github.com/jensfr1) showed how Modbus is enabled on the inverter and shared the protocol description. So the connection I wanted at the start now works for a three-phase PowerOcean. My own PowerOcean runs on it now, which takes the cloud out of the picture. All three connection types keep getting work, and improvements are welcome.
 
-Thank you to everyone who reports, tests, records data and contributes code. If you want to take part, open an issue or a pull request.
+Thank you to everyone who reports, tests, records data and contributes code. If you want to take part, start a [discussion](https://github.com/shuette42/ecoflow-energy-ha/discussions) or open a pull request. [SUPPORT.md](SUPPORT.md) says what goes where.
 
 **Enhanced Mode** connects with your EcoFlow email and password. No Developer API keys needed. Faster updates, but this is an unofficial, community-driven protocol based on observed behaviour that may change without notice. Stream-family devices report an empty product name, so they are identified by their serial prefix (`BK01`, `BK02`, `N011`, `BK11`, `BK31`, `BK41`, `BK51`, `BK61`) and appear under the correct model name in Home Assistant in both modes. The Stream Pro (`BK12`) is identified the same way in Enhanced Mode, where it has been seen. Standard Mode is untested for it. The Stream Micro `BK01` is not exposed through the Developer API at all and therefore needs Enhanced Mode.
 

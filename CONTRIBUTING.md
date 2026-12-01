@@ -40,7 +40,7 @@ The detailed rules live in `documentation/contributing/`. In short:
 - Ship a test that fails without your change, and run the commands above. See [Testing](documentation/contributing/testing.md).
 - Add one line to `CHANGELOG.md` and leave the version in `manifest.json` alone. See [Changelog and Versioning](documentation/contributing/changelog-and-versioning.md).
 - Check your change against the [Design Principles](documentation/contributing/design-principles.md) before you write code.
-- Fork the repository, branch from `main`, keep each pull request to one feature or fix, name the issue with `Ref #N` and write clear commit messages in English (for example `feat: add battery temperature sensor for Delta 2 Max`).
+- Fork the repository, branch from `main`, keep each pull request to one feature or fix, name the issue with `Ref #N` (or link the Discussion if there is no issue) and write clear commit messages in English (for example `feat: add battery temperature sensor for Delta 2 Max`).
 
 ## Adding Device Support
 
@@ -108,16 +108,17 @@ The file-by-file walk, with the WAVE 3 as the worked example, is in
 Adding one sensor therefore touches around eight files, not one. That is normal
 here and not a sign you did something wrong.
 
-## Reporting Issues
+## Reporting Bugs
 
-Please use [GitHub Issues](https://github.com/shuette42/ecoflow-energy-ha/issues) and include:
+Please open a [GitHub Issue](https://github.com/shuette42/ecoflow-energy-ha/issues/new/choose) with the bug report form and include:
 
 - **Home Assistant version** and **integration version**
-- **Device model** (as listed under Supported Devices in the README) and firmware version if known
+- **Device model** (as listed under Supported Devices in the README) and firmware version
+- **Diagnostics download** of the integration entry
 - **Relevant log entries** from Home Assistant (Settings > System > Logs)
 - **Steps to reproduce** the issue
 - **Expected vs. actual behavior**
 
-## Questions
+## Questions, Ideas and New Devices
 
-For general questions about setup or usage, open a [Discussion](https://github.com/shuette42/ecoflow-energy-ha/discussions) rather than an issue.
+Questions, feature wishes, new devices and new controls start as a [Discussion](https://github.com/shuette42/ecoflow-energy-ha/discussions). An idea becomes an issue once there is data, someone with the hardware to test it, and the work is scheduled. How issues end is described in [SUPPORT.md](SUPPORT.md).

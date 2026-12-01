@@ -2,7 +2,7 @@
 
 The fit test every pull request must pass. A change that works but crosses one of these lines is not merged, and the maintainer does not adapt it afterwards. Read this before you write code.
 
-Each principle has a reason. If you think your change needs an exception, say so in the issue first. The decisions behind the principles are in the [decision register](../architecture/decisions.md).
+Each principle has a reason. If you think your change needs an exception, say so in the issue or Discussion first. The decisions behind the principles are in the [decision register](../architecture/decisions.md).
 
 ## The principles
 
@@ -32,7 +32,7 @@ Each principle has a reason. If you think your change needs an exception, say so
 
 - Take field names, scaling and enum values from what the unit sends, never from another project that uses them. Reason: another project is evidence of what exists, not a specification of what this device does.
 - Treat scaling as per field. The same message mixes watts with tenths of a watt, and nothing in a field name tells you which. Prove each scaling with the raw value next to what the EcoFlow app shows at the same moment.
-- Open an issue and attach the recording before you write the parser. Reason: the maintainer confirms the data path, the device type and the mode, and that answer decides which files you touch.
+- Start a [Discussion under Ideas](https://github.com/shuette42/ecoflow-energy-ha/discussions/new?category=ideas) and attach the recording before you write the parser. Reason: the maintainer confirms the data path, the device type and the mode, and that answer decides which files you touch.
 
 ### 6. One distinction, one registration
 
