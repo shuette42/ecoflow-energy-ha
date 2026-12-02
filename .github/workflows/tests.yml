@@ -20,7 +20,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Depth 2: on a pull request the checkout is the merge commit, and its
+      # first parent is the base, so the changed paths are one diff away.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # "docs" only when every changed path is a documentation file; anything
+      # else, a push to main, a manual run or any doubt is "full". The rules
+      # and their controls live in .github/tools/ci-scope.sh.
+      - name: Scope of this change
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          scope="$(bash .github/tools/ci-scope.sh scope "$EVENT")" || scope=full
+          case "$scope" in docs | full) ;; *) scope=full ;; esac
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Scope: $scope"
+      # The classifier decides which gate a change gets, so its own controls run
+      # on every change. They need only git and bash, so they run before the
+      # install (about a second).
+      - name: Scope controls
+        run: bash .github/tools/test_ci_scope.sh
       - name: Set up Python 3.14
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -34,11 +55,22 @@ jobs:
           python -m pip install --quiet "uv==0.13.11"
           uv pip install --system -r requirements_test.txt
           uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
-      # -n auto is 4 workers on a public-repo runner. Measured 2026-12-01: the
-      # serial run took 284 s (run 46621221597). Without -v, a failure still
-      # names its test; the per-test PASSED lines were noise in a 8457-line log.
+      # A documentation-only change runs the tests that can see a documentation
+      # file; every other change, and any doubt, runs everything. -n auto is 4
+      # workers on a public-repo runner. Measured 2026-12-01: the serial run
+      # took 284 s (run 46621221597). Without -v, a failure still names its
+      # test; the per-test PASSED lines were noise in a 8457-line log.
       - name: Run tests
-        run: pytest tests/ -n auto -q --durations=15
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+        run: |
+          files=(tests/)
+          if [ "$SCOPE" = docs ]; then
+            mapfile -t picked < <(bash .github/tools/ci-scope.sh tests)
+            if [ "${picked[0]:-full}" != full ]; then files=("${picked[@]}"); fi
+          fi
+          echo "Running: ${files[*]}"
+          pytest "${files[@]}" -n auto -q --durations=15
 
   Lint:
     name: Lint
@@ -71,7 +103,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # Same decision as in the test job. A change that touches no Python file
+      # cannot change what mypy reports, so the checks below are skipped for
+      # "docs" and the job still ends green under its required name.
+      - name: Scope of this change
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          scope="$(bash .github/tools/ci-scope.sh scope "$EVENT")" || scope=full
+          case "$scope" in docs | full) ;; *) scope=full ;; esac
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Scope: $scope"
       - name: Set up Python 3.14
+        if: steps.scope.outputs.scope != 'docs'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -80,6 +127,7 @@ jobs:
             requirements-dev.txt
             requirements_test.txt
       - name: Install dependencies
+        if: steps.scope.outputs.scope != 'docs'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
@@ -97,6 +145,8 @@ jobs:
       # custom_components prefix), and mypy refuses a single run in which one
       # file is reachable under two names. Each entry point is its own check.
       - name: Run mypy over the integration
+        if: steps.scope.outputs.scope != 'docs'
         run: mypy custom_components/ecoflow_energy
       - name: Run mypy over the tests
+        if: steps.scope.outputs.scope != 'docs'
         run: mypy tests/
