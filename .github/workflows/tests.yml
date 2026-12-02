@@ -37,6 +37,11 @@ jobs:
           case "$scope" in docs | full) ;; *) scope=full ;; esac
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Scope: $scope"
+      # The classifier decides which gate a change gets, so its own controls run
+      # on every change. They need only git and bash, so they run before the
+      # install (about a second).
+      - name: Scope controls
+        run: bash .github/tools/test_ci_scope.sh
       - name: Set up Python 3.14
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -50,15 +55,11 @@ jobs:
           python -m pip install --quiet "uv==0.13.11"
           uv pip install --system -r requirements_test.txt
           uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
-      # -n auto is 4 workers on a public-repo runner. Measured 2026-12-01: the
-      # serial run took 284 s (run 46621221597). Without -v, a failure still
-      # names its test; the per-test PASSED lines were noise in a 8457-line log.
-      # The classifier decides which gate a change gets, so its own controls run
-      # on every change (about a second).
-      - name: Scope controls
-        run: bash .github/tools/test_ci_scope.sh
       # A documentation-only change runs the tests that can see a documentation
-      # file; every other change, and any doubt, runs everything.
+      # file; every other change, and any doubt, runs everything. -n auto is 4
+      # workers on a public-repo runner. Measured 2026-12-01: the serial run
+      # took 284 s (run 46621221597). Without -v, a failure still names its
+      # test; the per-test PASSED lines were noise in a 8457-line log.
       - name: Run tests
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
