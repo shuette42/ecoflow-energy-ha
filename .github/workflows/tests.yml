@@ -33,10 +33,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          scope=full
-          if [ "$EVENT" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
-            scope="$(git diff --name-only HEAD^1 HEAD | bash .github/tools/ci-scope.sh classify)" || scope=full
-          fi
+          scope="$(bash .github/tools/ci-scope.sh scope "$EVENT")" || scope=full
           case "$scope" in docs | full) ;; *) scope=full ;; esac
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Scope: $scope"
@@ -56,6 +53,10 @@ jobs:
       # -n auto is 4 workers on a public-repo runner. Measured 2026-12-01: the
       # serial run took 284 s (run 46621221597). Without -v, a failure still
       # names its test; the per-test PASSED lines were noise in a 8457-line log.
+      # The classifier decides which gate a change gets, so its own controls run
+      # on every change (about a second).
+      - name: Scope controls
+        run: bash .github/tools/test_ci_scope.sh
       # A documentation-only change runs the tests that can see a documentation
       # file; every other change, and any doubt, runs everything.
       - name: Run tests
@@ -111,10 +112,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          scope=full
-          if [ "$EVENT" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
-            scope="$(git diff --name-only HEAD^1 HEAD | bash .github/tools/ci-scope.sh classify)" || scope=full
-          fi
+          scope="$(bash .github/tools/ci-scope.sh scope "$EVENT")" || scope=full
           case "$scope" in docs | full) ;; *) scope=full ;; esac
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Scope: $scope"
