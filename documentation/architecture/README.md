@@ -2,7 +2,7 @@
 
 Design decisions behind the EcoFlow Energy integration, written down so that a
 reader with the repository and nothing else can follow why the code is shaped
-the way it is.
+the way it is. For the plans behind it see docs/plans/ in the repository.
 
 - [decisions.md](decisions.md) - the architecture decision register. One entry
   per decision (`ADR-NNN`), oldest first, each with its context, the decision,
