@@ -1,6 +1,6 @@
 # Documentation
 
-User-facing documentation for the EcoFlow Energy integration.
+User-facing documentation for the EcoFlow Energy integration. A scope probe adds this sentence and is never merged.
 
 For installation and quick-start, see the main [README](../README.md).
 
