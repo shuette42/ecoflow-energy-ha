@@ -168,23 +168,159 @@ class TestAddPath:
         ]
 
 
+def _seed(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    unique_id: str,
+    domain: str = "switch",
+) -> str:
+    """Put a registry entry in as an earlier version left it, return its id."""
+    return (
+        er.async_get(hass)
+        .async_get_or_create(
+            domain, DOMAIN, unique_id, config_entry=entry, suggested_object_id=unique_id
+        )
+        .entity_id
+    )
+
+
+def _is_registered(hass: HomeAssistant, unique_id: str, domain: str = "switch") -> bool:
+    return er.async_get(hass).async_get_entity_id(domain, DOMAIN, unique_id) is not None
+
+
 class TestTaskGoneAndBack:
-    async def test_a_task_that_leaves_goes_unavailable_and_comes_back(
+    async def test_a_task_that_leaves_is_removed_from_the_registry(
         self, hass: HomeAssistant
     ) -> None:
+        """A swap leaves no dead switch behind (#804)."""
         coordinator, created = await _platform(hass, "task2_off")
-        switch = _one(created, 2)
-        entity_id = switch.entity_id
+        entity_id = _one(created, 2).entity_id
         assert _state(hass, entity_id).state == "off"
+        assert _is_registered(hass, TASK2_ID)
 
         await _apply(hass, coordinator, _without_task2("task2_on_again"))
-        assert _state(hass, entity_id).state == "unavailable"
-        registry = er.async_get(hass)
-        assert registry.async_get_entity_id("switch", DOMAIN, TASK2_ID) == entity_id
+
+        assert hass.states.get(entity_id) is None
+        assert not _is_registered(hass, TASK2_ID)
+        # The task that stayed keeps its switch.
+        assert _is_registered(hass, f"{SN}_scheduled_task_1_charge_enabled")
+
+    async def test_a_task_that_returns_gets_one_fresh_entity_without_error(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        coordinator, created = await _platform(hass, "task2_off")
+        entity_id = _one(created, 2).entity_id
+        await _apply(hass, coordinator, _without_task2("task2_on_again"))
+        assert not _is_registered(hass, TASK2_ID)
 
         await _apply(hass, coordinator, _report("task2_on_again"))
+
+        assert _is_registered(hass, TASK2_ID)
+        again = [e for e in _task_switches(created) if e.unique_id == TASK2_ID]
+        assert len(again) == 2
+        assert again[-1].entity_id == entity_id
         assert _state(hass, entity_id).state == "on"
-        assert _one(created, 2) is switch
+        assert "already exists" not in caplog.text
+        assert "unique id" not in caplog.text.lower()
+
+    async def test_a_swap_does_not_pile_up_switches(self, hass: HomeAssistant) -> None:
+        """Charge power then discharge power, again and again, as in #804."""
+        coordinator, _created = await _platform(hass, "task2_off")
+        base = _report("task2_off")
+        for number in range(3, 12):
+            kind = "discharge" if number % 2 == 0 else "charge"
+            swapped = dict(base)
+            swapped["scheduled_tasks"] = [
+                *[t for t in base["scheduled_tasks"] if t["slot"] == 1],
+                {**base["scheduled_tasks"][0], "slot": number, "kind": kind},
+            ]
+            await _apply(hass, coordinator, swapped)
+        registry = er.async_get(hass)
+        task_ids = sorted(
+            e.unique_id
+            for e in registry.entities.values()
+            if e.platform == DOMAIN and "_scheduled_task_" in e.unique_id
+        )
+        assert task_ids == [
+            f"{SN}_scheduled_task_11_charge_enabled",
+            f"{SN}_scheduled_task_1_charge_enabled",
+        ]
+
+    async def test_an_undecoded_list_removes_nothing(self, hass: HomeAssistant) -> None:
+        coordinator, created = await _platform(hass, "task2_off")
+        entity_id = _one(created, 2).entity_id
+        await _apply(hass, coordinator, {"scheduled_tasks": None})
+        assert _is_registered(hass, TASK2_ID)
+        assert _state(hass, entity_id).state == "unavailable"
+
+        # A frame that carries no list at all keeps the stored one.
+        await _apply(hass, coordinator, {"scheduled_task_slot_max": 2})
+        assert _is_registered(hass, TASK2_ID)
+
+    async def test_an_empty_list_removes_all(self, hass: HomeAssistant) -> None:
+        coordinator, _created = await _platform(hass, "task2_off")
+        await _apply(hass, coordinator, {"scheduled_tasks": []})
+        assert not _is_registered(hass, TASK2_ID)
+        assert not _is_registered(hass, f"{SN}_scheduled_task_1_charge_enabled")
+
+    async def test_first_list_sweeps_dead_registry_entries(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The dead switches a 1.28.0 install holds go with the first list."""
+        entry = _entry(ES22_DEVICE)
+        entry.add_to_hass(hass)
+        dead = [
+            f"{SN}_scheduled_task_91_charge_enabled",
+            f"{SN}_scheduled_task_92_discharge_enabled",
+            f"{SN}_scheduled_task_93_charge_enabled",
+        ]
+        for unique_id in dead:
+            _seed(hass, entry, unique_id)
+        _seed(hass, entry, TASK2_ID)
+
+        # No list yet: nothing is known, nothing goes.
+        coordinator, _created = await _platform(hass, None, entry)
+        assert all(_is_registered(hass, unique_id) for unique_id in dead)
+
+        await _apply(hass, coordinator, _report("task2_off"))
+
+        assert not any(_is_registered(hass, unique_id) for unique_id in dead)
+        assert _is_registered(hass, TASK2_ID)
+        assert _is_registered(hass, f"{SN}_scheduled_task_1_charge_enabled")
+
+    async def test_sweep_spares_other_serials_and_other_unique_ids(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _entry(ES22_DEVICE)
+        entry.add_to_hass(hass)
+        other_serial = "ZZ99ZZ99ZZ99ZZ99"
+        spared = [
+            (f"{other_serial}_scheduled_task_91_charge_enabled", "switch"),
+            (f"{SN}_scheduled_task_91_charge_enabled_extra", "switch"),
+            (f"{SN}_scheduled_task_x_charge_enabled", "switch"),
+            (f"{SN}_scheduled_charge_power", "number"),
+            (f"{SN}_scheduled_task_91_charge_enabled", "sensor"),
+        ]
+        for unique_id, domain in spared:
+            _seed(hass, entry, unique_id, domain)
+        coordinator, _created = await _platform(hass, None, entry)
+
+        await _apply(hass, coordinator, _report("task2_off"))
+
+        assert all(_is_registered(hass, uid, domain) for uid, domain in spared)
+
+    async def test_no_registry_scan_while_the_task_set_is_unchanged(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _created = await _platform(hass, "task2_off")
+        with patch(
+            "custom_components.ecoflow_energy.switch.er.async_entries_for_config_entry"
+        ) as scan:
+            for role in ("task2_off", "task2_on_again", "task2_on_stale"):
+                await _apply(hass, coordinator, _report(role))
+            scan.assert_not_called()
+            await _apply(hass, coordinator, _without_task2("task2_on_again"))
+            scan.assert_called_once()
 
     async def test_unavailable_while_the_list_is_unknown(
         self, hass: HomeAssistant
