@@ -68,6 +68,7 @@ from .conftest import (
     MOCK_SMARTPLUG_DEVICE,
     MOCK_STREAM_DEVICE,
 )
+from .device_info_fields import ABSENT, device_info_field
 
 # ---------------------------------------------------------------------------
 # Helpers for battery state derivation tests (#63)
@@ -719,10 +720,10 @@ class TestProperties:
         standard_config_entry.add_to_hass(hass)
         device = dict(MOCK_DELTA_DEVICE, sw_version="1.0.66")
         coordinator = EcoFlowDeviceCoordinator(hass, standard_config_entry, device)
-        assert coordinator.device_info["sw_version"] == "1.0.66"
+        assert device_info_field(coordinator.device_info, "sw_version") == "1.0.66"
 
         bare = EcoFlowDeviceCoordinator(hass, standard_config_entry, MOCK_DELTA_DEVICE)
-        assert "sw_version" not in bare.device_info
+        assert device_info_field(bare.device_info, "sw_version") is ABSENT
 
 
 # ===========================================================================

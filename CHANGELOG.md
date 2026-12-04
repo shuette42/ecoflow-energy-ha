@@ -27,6 +27,7 @@ All notable changes to this project will be documented in this file.
 - A STREAM in Standard Mode fills Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity, Design Capacity, Cell Voltage (Max), Cell Voltage (Min), Cell Temp (Max) and Cell Temp (Min) when the unit sends readings for battery pack 0, and Feed-in Power Limit when the unit reports it, instead of leaving them unknown. Observed in Developer API pushes from a STREAM Max (`BK41`). Thanks to @dariogobbi for the diagnostics downloads. (Ref #702)
 - The Configure dialog no longer rejects every save with a list of allowed device IDs when the entry holds a device that the account's current device list does not name. Such a device is now offered in the device list under its model name, so the selection can be saved, and a device that was unticked and saved can then be deleted. Thanks to @pillepalle17 for the detailed report. (Ref #772)
 - The diagnostics download no longer carries these network details of the installation: the unit's local network address in recorded reports, the Wi-Fi name and MAC address in JSON reports, and the station address a PowerStream lists among its readings. They are masked in the download. (Ref #751)
+- Home Assistant 2026.12 no longer logs a deprecation warning about device info for a device whose firmware version is known. The firmware version is now handed over when the device info is built instead of being set on it afterwards. Older Home Assistant releases behave as before.
 
 ## [1.28.0] - 2026-11-29
 

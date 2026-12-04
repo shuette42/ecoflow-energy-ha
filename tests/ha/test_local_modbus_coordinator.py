@@ -81,6 +81,7 @@ from custom_components.ecoflow_energy.ecoflow.parsers.powerocean_modbus import (
 from custom_components.ecoflow_energy.sensor import async_setup_entry as sensor_setup
 
 from .conftest import add_entities_collector
+from .device_info_fields import ABSENT, device_info_field
 from .test_powerglow_gating import POWEROCEAN_DEVICE, _entry
 
 _FIXTURE = json.loads(
@@ -692,13 +693,13 @@ async def test_the_serial_is_read_on_the_first_poll_only_and_firmware_is_kept(
 ) -> None:
     """The identity blocks ride along once; the device registry gets the firmware."""
     coordinator, stub = _with_stub(hass, _local_entry(), [_frame(DAY), _frame(DAY)])
-    assert "sw_version" not in coordinator.device_info
+    assert device_info_field(coordinator.device_info, "sw_version") is ABSENT
 
     await coordinator.async_refresh()
     await coordinator.async_refresh()
 
     assert stub.requested == [SETUP_BLOCKS + POLL_BLOCKS, POLL_BLOCKS]
-    assert coordinator.device_info["sw_version"] == "5.1.37.10"
+    assert device_info_field(coordinator.device_info, "sw_version") == "5.1.37.10"
 
 
 async def test_the_serial_is_read_again_after_the_device_was_unavailable(
