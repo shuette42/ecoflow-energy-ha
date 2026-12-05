@@ -4332,12 +4332,12 @@ class TestBpRemapping:
         assert abs(result["pack2_accu_chg_energy_kwh"] - 2207.455) < 0.01
         assert abs(result["pack2_accu_dsg_energy_kwh"] - 2122.737) < 0.01
 
-    async def test_multi_pack_max_5(
+    async def test_packs_beyond_the_cap_are_dropped(
         self,
         hass: HomeAssistant,
         enhanced_config_entry: MockConfigEntry,
     ) -> None:
-        """Only first 5 packs are extracted from all_packs."""
+        """Only the first 6 packs are extracted from all_packs."""
         enhanced_config_entry.add_to_hass(hass)
         coordinator = EcoFlowDeviceCoordinator(
             hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
@@ -4349,7 +4349,7 @@ class TestBpRemapping:
 
         assert "pack1_soc" in result
         assert "pack5_soc" in result
-        assert "pack6_soc" not in result
+        assert "pack6_soc" in result
         assert "pack7_soc" not in result
 
     async def test_phantom_empty_pack_skipped(

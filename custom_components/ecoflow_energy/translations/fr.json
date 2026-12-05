@@ -1375,6 +1375,78 @@
       "pack5_error_code": {
         "name": "Code d'erreur pack 5"
       },
+      "pack6_soc": {
+        "name": "SoC pack 6"
+      },
+      "pack6_power_w": {
+        "name": "Puissance pack 6"
+      },
+      "pack6_soh": {
+        "name": "SoH pack 6"
+      },
+      "pack6_cycles": {
+        "name": "Cycles pack 6"
+      },
+      "pack6_voltage_v": {
+        "name": "Tension pack 6"
+      },
+      "pack6_current_a": {
+        "name": "Courant pack 6"
+      },
+      "pack6_remain_watth": {
+        "name": "Capacité restante pack 6"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Temp. cellule pack 6 (max)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Temp. cellule pack 6 (min)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Temp. ambiante pack 6"
+      },
+      "pack6_calendar_soh": {
+        "name": "SoH calendaire pack 6"
+      },
+      "pack6_cycle_soh": {
+        "name": "SoH cyclique pack 6"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Énergie de charge cumulée pack 6"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Énergie de décharge cumulée pack 6"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Temp. MOSFET pack 6 (max)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Temp. MOSFET HV pack 6"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Temp. MOSFET LV pack 6"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Tension bus pack 6"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Temp. chauffage PTC pack 6"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Tension cellule pack 6 (max)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Tension cellule pack 6 (min)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Capacité nominale pack 6"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Capacité pleine charge pack 6"
+      },
+      "pack6_error_code": {
+        "name": "Code d'erreur pack 6"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Limite haute de charge"
       },

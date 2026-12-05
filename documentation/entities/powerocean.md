@@ -346,7 +346,7 @@ because they say nothing while the system is healthy.
 | Battery Relay Fault | Battery relay failed to close | disabled |
 | SG Ready Enabled | Whether SG Ready is switched on | disabled |
 
-## Sensors - Battery Packs (up to 5x BP5000)
+## Sensors - Battery Packs (up to 6x BP5000)
 
 Each battery pack creates 24 sensors (7 core + 17 diagnostic). Pack 1 core sensors are enabled by default, all others are disabled.
 

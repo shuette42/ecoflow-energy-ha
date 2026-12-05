@@ -1375,6 +1375,78 @@
       "pack5_error_code": {
         "name": "Codice errore pack 5"
       },
+      "pack6_soc": {
+        "name": "SoC pack 6"
+      },
+      "pack6_power_w": {
+        "name": "Potenza pack 6"
+      },
+      "pack6_soh": {
+        "name": "SoH pack 6"
+      },
+      "pack6_cycles": {
+        "name": "Cicli pack 6"
+      },
+      "pack6_voltage_v": {
+        "name": "Tensione pack 6"
+      },
+      "pack6_current_a": {
+        "name": "Corrente pack 6"
+      },
+      "pack6_remain_watth": {
+        "name": "Capacità residua pack 6"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Temperatura cella pack 6 (max)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Temperatura cella pack 6 (min)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Temperatura ambiente pack 6"
+      },
+      "pack6_calendar_soh": {
+        "name": "SoH calendariale pack6"
+      },
+      "pack6_cycle_soh": {
+        "name": "SoH cicli pack 6"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Energia di carica cumulativa pack 6"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Energia di scarica cumulativa pack 6"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Temperatura MOSFET pack 6 (max)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Temperatura MOSFET HV pack 6"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Temperatura MOSFET LV pack 6"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Tensione bus pack 6"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC pack 6"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Tensione cella pack 6 (max)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Tensione cella pack 6 (min)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Capacità nominale pack 6"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Capacità a piena carica pack 6"
+      },
+      "pack6_error_code": {
+        "name": "Codice errore pack 6"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Limite superiore di carica"
       },
