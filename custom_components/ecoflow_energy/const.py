@@ -67,6 +67,9 @@ from .ecoflow.parsers.powerocean_http import (  # noqa: E402
     EMS_WORK_STATES,
     PARALLEL_UNIT_MAX,
 )
+from .ecoflow.parsers.powerocean_http import (  # noqa: E402
+    MAX_PACKS as POWEROCEAN_MAX_PACKS,
+)
 from .ecoflow.parsers.powerocean_proto import (  # noqa: E402
     EV_TASK_LIST_KEY,
     SCHEDULE_MAX_INDEX,
@@ -2236,7 +2239,7 @@ def _build_po_pack_sensors(pack_num: int) -> list[EcoFlowSensorDef]:
     """Build sensor definitions for a PowerOcean battery pack.
 
     Pack 1: 7 core sensors enabled, 17 diagnostic disabled.
-    Packs 2-5: all 24 sensors disabled by default.
+    Packs 2 and up: all 24 sensors disabled by default.
     """
     p = f"pack{pack_num}"
     enabled = pack_num == 1  # Only Pack 1 core sensors enabled by default
@@ -2507,8 +2510,8 @@ def _build_po_pack_sensors(pack_num: int) -> list[EcoFlowSensorDef]:
     return core + diagnostic
 
 
-# Append per-pack sensors (5 packs x 24 sensors = 120 sensors)
-for _pack_num in range(1, 6):
+# Append per-pack sensors (POWEROCEAN_MAX_PACKS packs x 24 sensors)
+for _pack_num in range(1, POWEROCEAN_MAX_PACKS + 1):
     POWEROCEAN_SENSORS.extend(_build_po_pack_sensors(_pack_num))
 
 POWEROCEAN_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [

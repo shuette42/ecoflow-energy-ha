@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Questions & Support
-    url: https://github.com/shuette42/ecoflow-energy-ha/discussions
-    about: For general questions about setup or usage, please use Discussions instead of Issues.
+  - name: Feature idea or new device
+    url: https://github.com/shuette42/ecoflow-energy-ha/discussions/new?category=ideas
+    about: Feature wishes, new devices and new controls start as a Discussion. An idea becomes an issue once there is data, someone with the hardware to test it, and the work is scheduled.
+  - name: Question about setup or usage
+    url: https://github.com/shuette42/ecoflow-energy-ha/discussions/new?category=q-a
+    about: Questions go to Discussions, where other owners can answer too.
   - name: Problems with the Home Assistant Marketplace itself
     url: https://github.com/home-assistant/core/issues
     about: Install, update or catalog problems in the Marketplace itself, not in this integration, go to the Home Assistant issue tracker.

@@ -20,8 +20,8 @@ whose data only arrives through the main unit (PowerGlow, PowerPulse on a
 PowerOcean) belongs in the existing parser, not in a new device type. Getting
 this wrong is the most common reason a device PR has to be rebuilt.
 
-**Open an [issue](https://github.com/shuette42/ecoflow-energy-ha/issues) before
-the first line of code**, with the capture attached (next section). The
+**Start a [Discussion under Ideas](https://github.com/shuette42/ecoflow-energy-ha/discussions/new?category=ideas)
+before the first line of code**, with the capture attached (next section). The
 maintainer confirms the data path, device or accessory, and the mode, and that
 answer decides which of the files below you touch.
 
@@ -38,7 +38,7 @@ yet" with two diagnostic sensors, which is expected), switch on **Record extra
 diagnostic data for 24 hours** in the integration options, wait for the device
 to run through its states, then use **Download Diagnostics** on the integration
 entry. The download carries the recorded frames with serial numbers masked.
-Attach it to the issue. That option is offered only on an entry with account
+Attach it to the Discussion. That option is offered only on an entry with account
 sign-in (Enhanced Mode), because it records the push stream and Standard Mode
 has none. On a Standard Mode entry nothing needs switching on: the diagnostics
 download already carries the raw data of an unsupported device.
@@ -97,7 +97,7 @@ serial and the entities stay unavailable (the "Connection" note under the
 Such a device is Enhanced only, like the WAVE 3, and its type goes into
 `ENHANCED_ONLY_DEVICE_TYPES` in `const.py` (around line 364) so a Standard Mode
 entry never offers it. A device that answers the quota request can be supported
-in Standard Mode, and in Enhanced Mode too if it also pushes. Say in the issue
+in Standard Mode, and in Enhanced Mode too if it also pushes. Say in the Discussion
 which one you tested.
 
 ## The read-only PR, file by file
@@ -252,7 +252,7 @@ In commit order, with the WAVE 3 file beside it. `manifest.json` is not on it:
 both external device PRs so far (#134, #250) left the version alone, and the
 maintainer sets it when the change is scheduled for a release.
 
-- [ ] Issue opened with the diagnostics download attached, path confirmed
+- [ ] Discussion started with the diagnostics download attached, path confirmed
 - [ ] `ecoflow/const.py` - type, prefix, name, docstring (`DEVICE_TYPE_WAVE3`, `AC71`)
 - [ ] `ecoflow/parsers/<family>_proto.py` - parser (`wave3_proto.py`)
 - [ ] `tests/fixtures/<family>/*.json`, `tests/test_<family>_parser.py` - masked frames with placeholder serials, fixture replay (`ac71_frames.json`, `test_wave3_parser.py`)
@@ -270,7 +270,7 @@ maintainer sets it when the change is scheduled for a release.
 
 Controls, second PR:
 
-- [ ] Recording of the app writing each setting, attached to the issue
+- [ ] Recording of the app writing each setting, attached to the Discussion
 - [ ] `ecoflow/<family>_commands.py`, `tests/test_<family>_commands.py` - builder, byte-exact against the recording (`wave3_commands.py`, `test_wave3_commands.py`)
 - [ ] `ecoflow/energy_stream.py`, `ecoflow/proto_encoding.py` - only if the shared builder lacks what the frames need
 - [ ] `ecoflow/parsers/<family>_proto.py` - fields the controls read back, if any

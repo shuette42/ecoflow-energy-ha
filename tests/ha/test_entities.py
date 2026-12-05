@@ -73,6 +73,7 @@ from .conftest import (
     MOCK_SMARTPLUG_DEVICE,
     MOCK_STREAM_DEVICE,
 )
+from .device_info_fields import device_info_field
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -330,8 +331,8 @@ class TestEcoFlowSensor:
         defn = EcoFlowSensorDef(key="soc", name="SoC")
         sensor = EcoFlowSensor(coordinator, defn)
         info = sensor.device_info
-        assert (DOMAIN, "DAEBK5ZZ12340001") in info["identifiers"]
-        assert info["manufacturer"] == "EcoFlow"
+        assert (DOMAIN, "DAEBK5ZZ12340001") in device_info_field(info, "identifiers")
+        assert device_info_field(info, "manufacturer") == "EcoFlow"
 
     async def test_sensor_entity_category(
         self,
@@ -1378,7 +1379,7 @@ class TestEcoFlowDiagnosticSensor:
         coordinator = _make_coordinator(hass, standard_config_entry)
         sensor = EcoFlowDiagnosticSensor(coordinator, "mqtt_status")
         info = sensor.device_info
-        assert (DOMAIN, "DAEBK5ZZ12340001") in info["identifiers"]
+        assert (DOMAIN, "DAEBK5ZZ12340001") in device_info_field(info, "identifiers")
 
     async def test_diagnostic_sensor_unknown_key(
         self,

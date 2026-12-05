@@ -1173,13 +1173,21 @@ class EcoFlowDeviceCoordinator(
             if auth_method == AUTH_METHOD_APP
             else "https://developer.ecoflow.com"
         )
-        info = DeviceInfo(
-            identifiers={(DOMAIN, self.device_sn)},
+        identifiers = {(DOMAIN, self.device_sn)}
+        name = f"EcoFlow {self.device_name}"
+        if self._sw_version:
+            return DeviceInfo(
+                identifiers=identifiers,
+                manufacturer="EcoFlow",
+                model=self.product_name,
+                name=name,
+                configuration_url=config_url,
+                sw_version=self._sw_version,
+            )
+        return DeviceInfo(
+            identifiers=identifiers,
             manufacturer="EcoFlow",
             model=self.product_name,
-            name=f"EcoFlow {self.device_name}",
+            name=name,
             configuration_url=config_url,
         )
-        if self._sw_version:
-            info["sw_version"] = self._sw_version
-        return info

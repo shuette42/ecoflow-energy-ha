@@ -1409,6 +1409,78 @@
       "pack5_error_code": {
         "name": "Pack 5 Fehlercode"
       },
+      "pack6_soc": {
+        "name": "Pack 6 SoC"
+      },
+      "pack6_power_w": {
+        "name": "Pack 6 Leistung"
+      },
+      "pack6_soh": {
+        "name": "Pack 6 SoH"
+      },
+      "pack6_cycles": {
+        "name": "Pack 6 Zyklen"
+      },
+      "pack6_voltage_v": {
+        "name": "Pack 6 Spannung"
+      },
+      "pack6_current_a": {
+        "name": "Pack 6 Strom"
+      },
+      "pack6_remain_watth": {
+        "name": "Pack 6 Restkapazität"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Pack 6 Zelltemperatur (max.)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Pack 6 Zelltemperatur (min.)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Pack 6 Umgebungstemperatur"
+      },
+      "pack6_calendar_soh": {
+        "name": "Pack 6 Kalender-SoH"
+      },
+      "pack6_cycle_soh": {
+        "name": "Pack 6 Zyklen-SoH"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Pack 6 Lebensdauer-Ladeenergie"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Pack 6 Lebensdauer-Entladeenergie"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Pack 6 MOSFET-Temperatur (max.)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Pack 6 HV-MOSFET-Temperatur"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Pack 6 LV-MOSFET-Temperatur"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Pack 6 Busspannung"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Pack 6 PTC-Heizungstemperatur"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Pack 6 Zellspannung (max.)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Pack 6 Zellspannung (min.)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Pack 6 Nennkapazität"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Pack 6 Vollkapazität"
+      },
+      "pack6_error_code": {
+        "name": "Pack 6 Fehlercode"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Ladeobergrenze"
       },

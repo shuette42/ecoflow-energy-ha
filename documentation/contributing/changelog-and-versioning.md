@@ -14,13 +14,13 @@ The one file every contributor touches, and the one file you must leave alone. R
 - Write for the owner of the device, not for whoever reviews your pull request. Say what changes on their screen, which device it applies to, and how it was confirmed. Reason: the owner decides whether to update, and a line about internals tells them nothing.
 - Name the device by its serial prefix in backticks, for example the Ocean 2 Plus 8 kW (`RE41`). Reason: the prefix is how users and the code tell models apart. Use the first four characters only and never a full serial.
 - Say what was confirmed and on how much evidence. "Confirmed on one unit" is a result, "should work" is not. When a part is untested, say so in the line.
-- End the line with the issue reference in the form `(Ref #N)`. Reason: it links the entry to the discussion without closing the issue.
+- End the line with the issue reference in the form `(Ref #N)`, or `(Discussion #N)` if there is no issue. Reason: it links the entry to the discussion without closing the issue.
 - Credit the person whose work carried the change. When a capture, a diagnostics download or a hardware test from another user made the change possible, name them with `Thanks to @name for ...` and say what their work showed. Reason: their evidence is what the entry rests on.
 - Keep to plain hyphens and commas. Do not use en or em dashes. Reason: the documentation tests reject them.
 
 ## Issue references
 
-- Write `Ref #N` in commit messages and in the pull request description. Do not write `Closes #N`, `Fixes #N` or `Resolves #N`. Reason: a closing keyword closes the issue when the pull request merges, before the reporter has confirmed anything.
+- Write `Ref #N` in commit messages and in the pull request description. Without an issue, link the Discussion. Do not write `Closes #N`, `Fixes #N` or `Resolves #N`. Reason: a closing keyword closes the issue when the pull request merges, before the reporter has confirmed anything.
 - Be careful with a sentence that denies a close, such as "this does not close #7". GitHub reads the keyword and ignores the "not". Write "#7 stays open" instead.
 - Use a commit subject that starts with the kind of change: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `ci:` or `refactor:`, then a short sentence. Do not add the pull request number: GitHub appends it when the pull request is squash merged. Example: `fix: raise the RE41 Backup Reserve ceiling together with the reserve`.
 - Write commit messages and pull request text in English.
@@ -38,4 +38,4 @@ The one file every contributor touches, and the one file you must leave alone. R
 ## Changes that need no version
 
 - A change that touches only documentation, or only `tests/`, needs no version change. Reason: nothing the integration does changes for the user. Two past examples: a documentation change that corrected the README and one existing changelog entry left `manifest.json` alone, and a pull request that only added test fixtures touched neither the changelog nor the manifest.
-- If you are unsure whether your change counts as one of these, ask in the issue before you push. Reason: the maintainer decides, and an answer in the thread saves a round of review.
+- If you are unsure whether your change counts as one of these, ask in the issue or Discussion before you push. Reason: the maintainer decides, and an answer in the thread saves a round of review.

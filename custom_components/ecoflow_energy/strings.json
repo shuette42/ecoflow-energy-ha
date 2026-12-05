@@ -1409,6 +1409,78 @@
       "pack5_error_code": {
         "name": "Pack 5 Error Code"
       },
+      "pack6_soc": {
+        "name": "Pack 6 SoC"
+      },
+      "pack6_power_w": {
+        "name": "Pack 6 Power"
+      },
+      "pack6_soh": {
+        "name": "Pack 6 SoH"
+      },
+      "pack6_cycles": {
+        "name": "Pack 6 Cycles"
+      },
+      "pack6_voltage_v": {
+        "name": "Pack 6 Voltage"
+      },
+      "pack6_current_a": {
+        "name": "Pack 6 Current"
+      },
+      "pack6_remain_watth": {
+        "name": "Pack 6 Remaining Capacity"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Pack 6 Cell Temp (Max)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Pack 6 Cell Temp (Min)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Pack 6 Environment Temp"
+      },
+      "pack6_calendar_soh": {
+        "name": "Pack 6 Calendar SoH"
+      },
+      "pack6_cycle_soh": {
+        "name": "Pack 6 Cycle SoH"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Pack 6 Lifetime Charge Energy"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Pack 6 Lifetime Discharge Energy"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Pack 6 MOSFET Temp (Max)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Pack 6 HV MOSFET Temp"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Pack 6 LV MOSFET Temp"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Pack 6 Bus Voltage"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Pack 6 PTC Heater Temp"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Pack 6 Cell Voltage (Max)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Pack 6 Cell Voltage (Min)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Pack 6 Design Capacity"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Pack 6 Full Capacity"
+      },
+      "pack6_error_code": {
+        "name": "Pack 6 Error Code"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Charge Upper Limit"
       },

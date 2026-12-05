@@ -112,6 +112,12 @@ EMS_WORK_STATES: dict[int, str] = {
 # the percent keys below can name the per-inverter charge level.
 PARALLEL_UNIT_MAX = 2
 
+# Number of battery packs that get pack{n}_* keys and sensors. Six is the
+# largest pack count an owner has reported (Discussion 808); no EcoFlow source
+# names a maximum. Raise it here only with a capture or an EcoFlow-sourced
+# limit. A pack beyond the limit is dropped silently on both routes.
+MAX_PACKS = 6
+
 # Sensor keys this parser and its protobuf counterpart publish with unit "%".
 # Kept in sync with the "%" entries of POWEROCEAN_SENSORS in const.py.
 PERCENT_SENSOR_KEYS: frozenset[str] = frozenset(
@@ -130,7 +136,7 @@ PERCENT_SENSOR_KEYS: frozenset[str] = frozenset(
     }
     | {
         f"pack{index}_{suffix}"
-        for index in range(1, 6)
+        for index in range(1, MAX_PACKS + 1)
         for suffix in ("soc", "soh", "calendar_soh", "cycle_soh")
     }
     | {f"inverter_{index}_soc_pct" for index in range(1, PARALLEL_UNIT_MAX + 1)}
@@ -511,7 +517,7 @@ def _is_real_battery_pack(bp_dict: dict) -> bool:
 def _extract_all_battery_packs(quota_data: dict) -> dict[str, Any]:
     """Extract per-pack battery data from all bp_addr.{SN} keys.
 
-    Maps each pack to pack{n}_* sensor keys (n = 1..5).
+    Maps each pack to pack{n}_* sensor keys (n = 1..MAX_PACKS).
     Existing bp_* sensors are NOT affected - this produces separate keys.
     Phantom/empty entries (no core battery fields) are skipped so that
     numbering starts at 1 for the first real battery pack.
@@ -541,8 +547,8 @@ def _extract_all_battery_packs(quota_data: dict) -> dict[str, Any]:
             continue
 
         pack_num += 1
-        if pack_num > 5:
-            break  # Max 5 packs
+        if pack_num > MAX_PACKS:
+            break
 
         prefix = f"pack{pack_num}"
 

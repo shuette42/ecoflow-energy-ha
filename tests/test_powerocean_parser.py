@@ -945,15 +945,45 @@ class TestMultiBatteryPack:
         result = _extract_all_battery_packs(data)
         assert len(result) == 0
 
-    def test_max_5_packs(self):
-        """Packs beyond 5 are ignored."""
+    def test_packs_beyond_the_cap_are_dropped(self):
+        """The sixth pack is kept, a seventh is ignored."""
         data = {}
         for i in range(7):
             data[f"bp_addr.PACK_{i}"] = {"bpSoc": 50 + i}
         result = _extract_all_battery_packs(data)
         assert "pack5_soc" in result
-        assert "pack6_soc" not in result
+        assert "pack6_soc" in result
         assert "pack7_soc" not in result
+
+    @staticmethod
+    def _six_pack_quota(pack6_soc: int) -> dict[str, Any]:
+        """Six packs in the shape of the real `bp_addr` entry, plus `bpSoc`.
+
+        The real entry (powerglow_heating_rod_quota.json) carries `bpCycles`,
+        `bpSoh` and `bpVol`; `bpSoc` is added so a pack reads as a battery.
+        """
+        data: dict[str, Any] = {"bp_addr.updateTime": "2026-12-05 10:00:00"}
+        for n in range(1, 7):
+            data[f"bp_addr.HJ31TEST000{n}"] = {
+                "bpCycles": 40 + n,
+                "bpSoh": 98,
+                "bpVol": 51.8,
+                "bpSoc": pack6_soc if n == 6 else n * 10,
+            }
+        return data
+
+    def test_six_packs_all_get_their_keys_in_serial_order(self):
+        """Six packs give pack1..pack6, numbered by serial, none shifted."""
+        result = parse_powerocean_http_quota(self._six_pack_quota(60))
+        for n in range(1, 7):
+            assert result[f"pack{n}_soc"] == float(n * 10)
+            assert result[f"pack{n}_cycles"] == float(40 + n)
+
+    def test_sixth_pack_placeholder_percentage_is_dropped(self):
+        """The unset-field placeholder on pack 6 is dropped like on packs 1 to 5."""
+        result = parse_powerocean_http_quota(self._six_pack_quota(4294967295))
+        assert "pack6_soc" not in result
+        assert result["pack5_soc"] == 50.0
 
     def test_invalid_json_skipped(self):
         """Invalid JSON string is skipped, valid pack still extracted."""

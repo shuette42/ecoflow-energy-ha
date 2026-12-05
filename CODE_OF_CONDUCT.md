@@ -9,7 +9,7 @@ This project is a community-driven Home Assistant integration maintained by a si
 - Be respectful and constructive in discussions, issues, and pull requests.
 - Provide clear, actionable feedback. "This sensor shows the wrong value for my Delta 2 Max when charging above 80%" is helpful. "This is broken" is not.
 - Assume good intent. Bugs happen, misunderstandings happen, and not everyone speaks English natively.
-- Stay on topic. GitHub Issues are for bugs and feature requests.
+- Stay on topic. GitHub Issues are for bugs and scheduled work. Questions and ideas belong in Discussions.
 - Credit others when building on their work or ideas.
 
 ## Unacceptable Behavior

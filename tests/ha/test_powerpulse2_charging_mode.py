@@ -483,6 +483,14 @@ async def test_timeout_raises_and_names_the_last_reported_mode(
             "POWERPULSE2_SETTINGS_WINDOW_S",
             0.05,
         ),
+        # This wallbox never sent its own settings report, so the write reads
+        # back within the relayed window (60 s), not the one patched above.
+        # Without this patch the test waited the real 60 s on every run.
+        patch(
+            "custom_components.ecoflow_energy.coordinator.set_commands."
+            "POWERPULSE2_RELAYED_SETTINGS_WINDOW_S",
+            0.05,
+        ),
         pytest.raises(HomeAssistantError) as excinfo,
     ):
         await wallbox.async_set_powerpulse_charge_mode("solar")

@@ -349,15 +349,22 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def device_info(self) -> DeviceInfo:
         """Return device info; identifiers match the cloud device exactly."""
-        info = DeviceInfo(
-            identifiers={(DOMAIN, self.device_sn)},
+        identifiers = {(DOMAIN, self.device_sn)}
+        name = f"EcoFlow {self.device_name}"
+        if self._sw_version:
+            return DeviceInfo(
+                identifiers=identifiers,
+                manufacturer="EcoFlow",
+                model=self.product_name,
+                name=name,
+                sw_version=self._sw_version,
+            )
+        return DeviceInfo(
+            identifiers=identifiers,
             manufacturer="EcoFlow",
             model=self.product_name,
-            name=f"EcoFlow {self.device_name}",
+            name=name,
         )
-        if self._sw_version:
-            info["sw_version"] = self._sw_version
-        return info
 
     def seed_energy_total(self, key: str, total_kwh: float) -> None:
         """Take a restored counter value as the lowest the device may publish.

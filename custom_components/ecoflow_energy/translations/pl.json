@@ -1409,6 +1409,78 @@
       "pack5_error_code": {
         "name": "Kod błędu pakietu 5"
       },
+      "pack6_soc": {
+        "name": "SoC pakietu 6"
+      },
+      "pack6_power_w": {
+        "name": "Moc pakietu 6"
+      },
+      "pack6_soh": {
+        "name": "SoH pakietu 6"
+      },
+      "pack6_cycles": {
+        "name": "Cykle pakietu 6"
+      },
+      "pack6_voltage_v": {
+        "name": "Napięcie pakietu 6"
+      },
+      "pack6_current_a": {
+        "name": "Prąd pakietu 6"
+      },
+      "pack6_remain_watth": {
+        "name": "Pozostała pojemność pakietu 6"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Temp. ogniw pakietu 6 (maks.)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Temp. ogniw pakietu 6 (min.)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Temp. otoczenia pakietu 6"
+      },
+      "pack6_calendar_soh": {
+        "name": "SoH kalendarzowy pakietu 6"
+      },
+      "pack6_cycle_soh": {
+        "name": "SoH cykliczny pakietu 6"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Całkowita energia ładowania pakietu 6"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Całkowita energia rozładowania pakietu 6"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Temp. MOSFET pakietu 6 (maks.)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Temp. MOSFET HV pakietu 6"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Temp. MOSFET LV pakietu 6"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Napięcie szyny pakietu 6"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Temp. grzałki PTC pakietu 6"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Napięcie ogniwa pakietu 6 (maks.)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Napięcie ogniwa pakietu 6 (min.)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Pojemność nominalna pakietu 6"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Pełna pojemność pakietu 6"
+      },
+      "pack6_error_code": {
+        "name": "Kod błędu pakietu 6"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Górny limit ładowania"
       },
