@@ -839,6 +839,94 @@ def remap_heating_rod_power_source_keys(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# --- PowerHeat heat pump on the PowerOcean Plus (211/1 and 96/41, #707) ---
+
+# (sub-message, field) -> key. Each reading was matched to the app on one
+# PowerOcean Plus at one moment, with the neighbouring frames agreeing. The
+# zones' field 2 is a stored set point that does not match the app and is not
+# read; the report's serial and its state fields are not read either.
+HEATPUMP_TEMP_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("hp_master", "temp_ambient", "heatpump_outdoor_temp_c"),
+    ("hp_master", "temp_inlet", "heatpump_return_temp_c"),
+    ("hp_master", "temp_outlet", "heatpump_flow_temp_c"),
+    ("sector_a", "temp_curr", "heatpump_zone_a_temp_c"),
+    ("sector_b", "temp_curr", "heatpump_zone_b_temp_c"),
+    ("sector_dhw", "temp_target", "heatpump_hot_water_target_temp_c"),
+    ("sector_dhw", "temp_curr", "heatpump_hot_water_temp_c"),
+)
+HEATPUMP_TEMP_KEYS: tuple[str, ...] = tuple(key for _, _, key in HEATPUMP_TEMP_FIELDS)
+HEATPUMP_POWER_KEY = "heatpump_power_w"
+HEATPUMP_KEYS: frozenset[str] = frozenset((*HEATPUMP_TEMP_KEYS, HEATPUMP_POWER_KEY))
+
+# The coordinator's note that a 211/1 report arrived. Not a reading:
+# `_apply_data` pops it before the store and restarts the heat pump clock.
+HEATPUMP_REPORT_KEY = "heatpump_report_seen"
+
+# Outside this range a temperature is a placeholder, not a reading: a heat
+# pump on another PowerOcean model sends -3270.0 for a zone it does not use.
+_HEATPUMP_TEMP_MIN_C = -50.0
+_HEATPUMP_TEMP_MAX_C = 120.0
+
+
+def remap_heatpump_keys(raw: dict[str, Any]) -> dict[str, float | None]:
+    """Remap a PowerHeat report (cmd_func 211, cmd_id 1).
+
+    The seven temperatures are floats in degC as sent. A field left out of a
+    sub-message that is present reads 0.0: the device sends a full report on
+    every push and its encoder omits a zero (the outdoor temperature went
+    missing for minutes while it sat between 0.2 and 0.3 degC). A sub-message
+    that is absent from this full report publishes `None` for its keys, so a
+    zone reported before and gone now reads unknown instead of keeping its
+    last value. A value outside -50 to 120 degC is published as `None` too.
+    The coordinator drops a `None` for a key that never held a value.
+
+    The omitted-zero rule holds only inside a sub-message that carries at
+    least one of its temperatures on the wire: one with a switch state alone
+    publishes nothing for its keys, and a report without any temperature on
+    the wire publishes nothing at all, so it neither reads 0.0 nor restarts
+    the heat pump clock.
+    """
+    sent = {
+        sub_name: {f for s, f, _ in HEATPUMP_TEMP_FIELDS if s == sub_name} & sub.keys()
+        for sub_name in {s for s, _, _ in HEATPUMP_TEMP_FIELDS}
+        if isinstance(sub := raw.get(sub_name), dict)
+    }
+    if not any(sent.values()):
+        return {}
+    result: dict[str, float | None] = {}
+    for sub_name, field_name, key in HEATPUMP_TEMP_FIELDS:
+        sub = raw.get(sub_name)
+        if not isinstance(sub, dict):
+            result[key] = None
+            continue
+        if not sent[sub_name]:
+            continue
+        value = sub.get(field_name, 0.0)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        value = float(value)
+        if not _HEATPUMP_TEMP_MIN_C <= value <= _HEATPUMP_TEMP_MAX_C:
+            result[key] = None
+        else:
+            result[key] = value
+    return result
+
+
+def remap_heatpump_power(raw: dict[str, Any]) -> dict[str, float]:
+    """Remap a PowerHeat power report (cmd_func 96, cmd_id 41).
+
+    `hp_pwr` is the pump's power in W as sent. Present report, absent field
+    reads 0.0 (the encoder omits a zero); no report part, nothing.
+    """
+    energy = raw.get("hp_energy")
+    if not isinstance(energy, dict):
+        return {}
+    value = energy.get("hp_pwr", 0.0)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return {}
+    return {HEATPUMP_POWER_KEY: float(value)}
+
+
 EV_CHARGING_TO_SENSOR: dict[str, str] = {
     "ev_pwr": "ev_charge_power_w",
     "ev_charging_energy": "ev_session_energy_wh",

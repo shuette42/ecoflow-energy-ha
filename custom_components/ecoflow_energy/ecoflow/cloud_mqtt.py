@@ -129,6 +129,8 @@ class EcoFlowMQTTClient:
         self.base_reconnect_delay = base_reconnect_delay
         self.max_reconnect_delay = max_reconnect_delay
         self.last_reconnect_time: float = 0
+        # Monotonic time of the last full read sent, whichever path sent it.
+        self.last_get_all_at = 0.0
         self.last_connect_time: float = 0
         self.last_disconnect_time: float = 0
 
@@ -966,7 +968,10 @@ class EcoFlowMQTTClient:
 
         topic = f"/app/{self._user_id}/{self._device_sn}/thing/property/get"
         payload = build_device_get_all_payload()
-        return self.publish(topic, payload, qos=1)
+        sent = self.publish(topic, payload, qos=1)
+        if sent:
+            self.last_get_all_at = time.monotonic()
+        return sent
 
     def resend_initial_requests(self) -> bool:
         """Re-send the post-connect request set without dropping the socket.

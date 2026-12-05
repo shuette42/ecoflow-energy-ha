@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow OCEAN Pro (inverter and battery, the E7 P2S in the EcoFlow app).
 
-**Totals:** 30 sensors (19 enabled by default, 11 diagnostic and disabled by default)
+**Totals:** 32 sensors (21 enabled by default, 11 diagnostic and disabled by default)
 
 The unit reports through the account connection, so it needs **Enhanced Mode**. The only data on record came over that connection. What the Developer API returns for this device has not been observed, so Standard Mode does not offer it.
 
@@ -18,9 +18,11 @@ Mapped from two diagnostics downloads of one owner's installation on #427. That 
 
 **Battery SOC** is the charge level of the system as the unit reports it. It is read from the same field as Battery SOC on the panel page. The battery pack reports its own charge as well. That reading is **Battery Pack SOC**, a diagnostic that is disabled by default, and it does not have to equal Battery SOC. Use Battery SOC for dashboards and automations.
 
-## Grid Power is confirmed with the panel only
+## Grid Power and Home Power are confirmed with the panel only
 
 **Grid Power** is confirmed only on an installation that has an OCEAN Smart Electrical Panel 40. The unit's own grid meter readings carried only a placeholder value in both recordings, so Grid Power is taken from the system report instead. On a unit installed without the panel, Grid Power has not been seen yet.
+
+**Home Power** closes the balance with Grid Power only on the installation with the panel. The unit's own load readings also carried only the placeholder value, so on a unit installed without the panel, Home Power and Home Energy have not been seen yet either. If the unit does not send Home Power there, Home Energy still appears but stays unknown.
 
 ## Sensors
 
@@ -45,6 +47,8 @@ Mapped from two diagnostics downloads of one owner's installation on #427. That 
 | Battery Remaining Energy | Wh | - | enabled | Energy stored in the battery |
 | Battery Charge Energy | kWh | - | enabled | Lifetime energy charged into the battery, a total that only grows |
 | Battery Discharge Energy | kWh | - | enabled | Lifetime energy taken out of the battery, a total that only grows |
+| Solar Energy | kWh | - | enabled | Total solar energy, calculated from Solar Power, a total that only grows |
+| Home Energy | kWh | - | enabled | Total energy used by the house, calculated from Home Power, a total that only grows. Confirmed only with the panel, see the note above |
 | Backup Reserve | % | diagnostic | disabled | Battery level kept back for a grid outage |
 | Battery Pack SOC | % | diagnostic | disabled | The battery pack's own charge reading, separate from Battery SOC |
 | Battery SOH | % | diagnostic | disabled | Battery state of health |
@@ -61,4 +65,4 @@ The unit does not say which part of the hardware each of the five Device Tempera
 
 ## Energy Dashboard
 
-Battery Charge Energy and Battery Discharge Energy are lifetime totals and work as the battery energy in the Energy Dashboard. There are no solar, grid or home energy counters: none appear in what the unit sends, and the integration does not calculate energy from power for this unit. Solar Power, Grid Power and Home Power are power readings only.
+Battery Charge Energy and Battery Discharge Energy are lifetime totals and work as the battery energy in the Energy Dashboard. Solar Energy and Home Energy are calculated from Solar Power and Home Power, because the unit sends no counter for either. Both work as solar production and home consumption in the Energy Dashboard. They start counting when the integration is updated and have no earlier history. The unit sends a power reading only when it changes, so both totals are estimates: a short stretch between two readings can be counted slightly high or slightly low, and a gap of more than seven minutes between two readings is skipped and not counted. There are no grid energy counters yet: they follow once Grid Power has been checked against the EcoFlow app. Grid Power is a power reading only.

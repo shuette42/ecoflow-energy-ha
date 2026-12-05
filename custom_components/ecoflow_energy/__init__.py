@@ -36,13 +36,13 @@ from .const import (
     DEVICE_TYPE_STREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
-    ENHANCED_ONLY_DEVICE_TYPES,
     MODE_ENHANCED,
     MODE_LOCAL,
     POWERPULSE1_SN_PREFIX,
     STREAM_MICRO_EXCLUDED_KEYS,
     get_device_type,
     raw_capture_window_open,
+    requires_enhanced_mode,
     stream_reserve_floor_offset,
 )
 from .coordinator import EcoFlowDeviceCoordinator
@@ -604,10 +604,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
                 }
             )
             continue
-        if (
-            entry.data.get(CONF_AUTH_METHOD) != AUTH_METHOD_APP
-            and device_type in ENHANCED_ONLY_DEVICE_TYPES
-        ):
+        if entry.data.get(
+            CONF_AUTH_METHOD
+        ) != AUTH_METHOD_APP and requires_enhanced_mode(device_type, sn):
             # The developer API answers for these devices with an empty quota,
             # so a Standard Mode entry would create entities that can never
             # fill. They report on the app channel and nowhere else.

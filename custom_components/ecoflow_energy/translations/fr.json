@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Température d'eau du thermoplongeur"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "Température extérieure PowerHeat"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "Température de départ PowerHeat"
+      },
+      "heatpump_return_temp_c": {
+        "name": "Température de retour PowerHeat"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "Température zone A PowerHeat"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "Température zone B PowerHeat"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "Température d'eau chaude PowerHeat"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "Température cible d'eau chaude PowerHeat"
+      },
+      "heatpump_power_w": {
+        "name": "Puissance PowerHeat"
+      },
       "heating_rod_target_power_w": {
         "name": "Puissance cible du thermoplongeur"
       },
@@ -660,6 +684,16 @@
       },
       "min_discharge_soc_pct": {
         "name": "SoC de décharge min"
+      },
+      "ac_charge_speed_switch": {
+        "name": "Sélecteur de vitesse de charge AC",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "Puissance de charge AC (réglage Adjust)"
       },
       "ac_charge_power_limit_w": {
         "name": "Limite de puissance de charge AC"
@@ -1909,6 +1943,9 @@
       "grid_l3_w": {
         "name": "Puissance phase C"
       },
+      "ct2_solar_w": {
+        "name": "Puissance pince solaire"
+      },
       "grid_l1_voltage_v": {
         "name": "Tension phase A"
       },
@@ -2977,6 +3014,12 @@
       },
       "device_temperature_5_c": {
         "name": "Température de l'appareil 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "Niveau de coupure AC 1"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "Niveau de coupure DC"
       }
     },
     "binary_sensor": {
@@ -3261,6 +3304,15 @@
       },
       "local_bms_connected": {
         "name": "Connexion batterie"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 non essentiel"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 non essentiel"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC non essentiel"
       }
     },
     "switch": {

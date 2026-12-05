@@ -180,6 +180,13 @@ STALE_THRESHOLD_S = (
 SMARTPLUG_STALE_THRESHOLD_S = (
     180.0  # Smart Plug app-auth: tolerate sparse telemetry bursts
 )
+# A PowerHeat heat pump on a PowerOcean Plus reports about once a second
+# (#707). Two minutes without one and its readings turn unknown: about a
+# hundred missed reports, and above the device-wide threshold so a PowerOcean
+# outage is handled by device availability first. The spacing of the reports
+# is not shown to be even, and the app changes their rate when it is open,
+# so the margin is wide on purpose.
+HEATPUMP_STALE_THRESHOLD_S = 120.0
 # WAVE 3 in standby pushes its full status every 120 s and nothing in between.
 # Under the 35 s default the coordinator re-sent its initial requests every
 # stale interval, so the unit answered a full state every ~40 s instead of
@@ -516,6 +523,9 @@ RAW_FRAME_PER_KEY_MAX = 10
 # backs off to on repeated failure, so the check costs nothing when the link is
 # healthy and does not add a second retry schedule of its own.
 PROBE_WATCHDOG_INTERVAL_S = 60
+# A session that heard the device and then nothing for this long gets a fresh
+# client id and subscription, at most once per period.
+PROBE_SILENCE_RECONNECT_S = 900
 HTTP_SUPPLEMENT_INTERVAL_S = (
     60  # Enhanced Mode: HTTP supplement poll for detail sensors
 )
@@ -563,6 +573,13 @@ STREAM_AC5000_UNSIGNED_GET_ALL_S = 60.0
 # deltas. Power pushes keep the stale re-send from firing, so the battery
 # values froze until the app was opened. Ask for a full state this often.
 SHP2_BATTERY_REFRESH_S = 300.0
+# DELTA 3 Ultra Plus (#791). The AC charging speed switch, its slider value,
+# the charge limits and the port priority settings arrive in a full-read answer
+# and were in none of the kept regular reports. Without a request of our own
+# the next answer comes at a reconnect or when somebody opens the EcoFlow app,
+# so a switch moved on the unit would stay wrong until then.
+DELTA3_FULL_READ_REFRESH_S = 300.0
+DELTA3_FULL_READ_REFRESH_PREFIXES: frozenset[str] = frozenset({"D511"})
 CREDENTIAL_REFRESH_CHECK_S = (
     43200.0  # Check every 12h whether credentials need proactive refresh
 )
@@ -607,6 +624,24 @@ ENHANCED_ONLY_DEVICE_TYPES: frozenset[str] = frozenset(
         DEVICE_TYPE_STREAM_AC5000,
     }
 )
+
+# Models that share a device type with Standard Mode models but are proven
+# only on the account channel. The DELTA 3 Ultra Plus readings come from app
+# frames alone (#791); the Delta 3 HTTP parser was never checked against it.
+ENHANCED_ONLY_SN_PREFIXES: frozenset[str] = frozenset({"D511"})
+
+
+def requires_enhanced_mode(device_type: str | None, sn: str | None) -> bool:
+    """True when a Developer Key entry must not set this device up.
+
+    The prefix is upper-cased as in the device classifier, so a serial the
+    classifier routes is never let through here on its case.
+    """
+    return (
+        device_type in ENHANCED_ONLY_DEVICE_TYPES
+        or (sn or "")[:4].upper() in ENHANCED_ONLY_SN_PREFIXES
+    )
+
 
 # Delta write/profile variants.
 # R351: newer Delta 2 Max-style operateType naming.
@@ -684,6 +719,10 @@ class EcoFlowSensorDef:
     # a write with the same state only fires `state_reported`, which the
     # recorder does not store. Opt-in, set only on the PowerGlow power readings.
     write_on_report: bool = False
+    # Restore the last state across a restart. Off for a reading that is only
+    # true for the connection that reported it (the ES81 solar clamp, #596):
+    # the entity stays discovered and shows unknown until the device reports.
+    restore: bool = True
 
 
 @dataclass(frozen=True)
@@ -1250,6 +1289,107 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "diagnostic",
         suggested_display_precision=0,
         accessory=True,
+    ),
+    # PowerHeat heat pump on a PowerOcean Plus (211/1 and 96/41, #707): an
+    # optional accessory, created on its first report and enabled by default,
+    # since only a PowerOcean that relays a heat pump gets them. Each reading
+    # reads unknown once no heat pump report arrived for
+    # `HEATPUMP_STALE_THRESHOLD_S`.
+    EcoFlowSensorDef(
+        "heatpump_outdoor_temp_c",
+        "PowerHeat Outdoor Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_flow_temp_c",
+        "PowerHeat Flow Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-chevron-up",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_return_temp_c",
+        "PowerHeat Return Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-chevron-down",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_zone_a_temp_c",
+        "PowerHeat Zone A Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:home-thermometer",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_zone_b_temp_c",
+        "PowerHeat Zone B Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:home-thermometer",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_hot_water_temp_c",
+        "PowerHeat Hot Water Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-water",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_hot_water_target_temp_c",
+        "PowerHeat Hot Water Target Temperature",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-water",
+        "diagnostic",
+        suggested_display_precision=1,
+        accessory=True,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "heatpump_power_w",
+        "PowerHeat Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:heat-pump",
+        "diagnostic",
+        suggested_display_precision=0,
+        accessory=True,
+        enhanced_only=True,
     ),
     EcoFlowSensorDef(
         "bp_online_sum",
@@ -2430,7 +2570,11 @@ POWEROCEAN_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # Values that are only true for the connection that reported them. They are
 # dropped (unknown, never zeroed) when it ends, and set again by the next
 # report that carries them.
-CONNECTION_BOUND_KEYS: tuple[str, ...] = ("linked_system_role",)
+CONNECTION_BOUND_KEYS: tuple[str, ...] = (
+    "linked_system_role",
+    # The Dual CT's solar clamp (#596): no wattage from an earlier connection.
+    "ct2_solar_w",
+)
 
 # --- Scheduled charge tasks ---
 #
@@ -4885,8 +5029,8 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:battery-heart-variant",
         suggested_display_precision=0,
     ),
-    # From the BMS heartbeat (`32/50` field 14), which only the real-time
-    # connection carries; the Developer API quota has no cycle count.
+    # Enhanced Mode reads the BMS heartbeat (`32/50` field 14).
+    # Standard Mode reads the `cycles` push key for pack 0 (#702).
     EcoFlowSensorDef(
         "bms_cycles",
         "Battery Cycles",
@@ -4894,7 +5038,6 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "total_increasing",
         "mdi:counter",
-        enhanced_only=True,
         suggested_display_precision=0,
     ),
     EcoFlowSensorDef(
@@ -6237,6 +6380,37 @@ DELTA3_PORT_PRIORITY_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# Readings only the DELTA 3 Ultra Plus (`D511`, #791) has an entity for: its AC
+# charging speed switch and the slider value that binds in the Adjust position.
+# `filter_defs_for_serial` gives them to that prefix alone, so a serial that is
+# a Delta 3 only by its product name gets neither. The slider value is the same
+# wire field as `ac_charge_power_limit_w`; no prefix gets both entities, which
+# is the one exception to one value having one source.
+DELTA3_ULTRA_ONLY_KEYS: frozenset[str] = frozenset(
+    {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
+)
+# On that model these hold only for the connection that reported them: the two
+# above come with a full read, and the charge time is an estimate that ages.
+DELTA3_ULTRA_CONNECTION_BOUND_KEYS: tuple[str, ...] = (
+    "ac_charge_speed_switch",
+    "ac_charge_adjust_power_w",
+    "chg_remain_time_min",
+)
+
+
+def is_delta3_ultra(device_sn: str) -> bool:
+    """Return True for a DELTA 3 Ultra Plus serial."""
+    return device_sn[:4].upper() == "D511"
+
+
+def prefix_connection_bound_keys(device_sn: str) -> tuple[str, ...]:
+    """Return the keys that are connection-bound on this variant only.
+
+    Not restored after a restart and dropped like `CONNECTION_BOUND_KEYS`.
+    """
+    return DELTA3_ULTRA_CONNECTION_BOUND_KEYS if is_delta3_ultra(device_sn) else ()
+
+
 # Serial prefix -> entity keys that variant never produces. A prefix absent
 # from this table gets the full entity list of its device type. The `R655`
 # entry is added further down, next to the Delta 3 definition lists it is
@@ -6259,6 +6433,8 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     "P351": DELTA3_PORT_PRIORITY_KEYS,
     # The Dual CT read a power factor of 0.0 in every full report recorded so far.
     "ES81": frozenset({"grid_power_factor"}),
+    # The single-clamp meter sends no second clamp reading.
+    "BK21": frozenset({"ct2_solar_w"}),
 }
 
 
@@ -6489,6 +6665,19 @@ def supports_stream_feed_in_control(device_sn: str) -> bool:
     return device_sn[:4].upper() in STREAM_FEED_IN_CONTROL_PREFIXES
 
 
+# PowerOcean Plus variants whose PowerHeat heat pump reports (211/1, 96/41)
+# are decoded (#707). The frames were matched to the app on a PowerOcean Plus
+# only; another PowerOcean model may reuse the command IDs with another layout.
+POWERHEAT_PREFIXES: frozenset[str] = frozenset({"R371", "R372", "R373", "R374"})
+
+
+def supports_powerheat(device_sn: str) -> bool:
+    """Return whether this PowerOcean's heat pump reports are decoded."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in POWERHEAT_PREFIXES
+
+
 # Delta 3 variants whose USB output switch is offered. An allowlist, so a new
 # prefix does not get the switch by default: the write (ConfigWrite field 19)
 # and its read-back (field 13) are recorded on a P231 only (#685). A P351
@@ -6601,8 +6790,8 @@ def filter_defs_for_serial[DefT: _HasKey](
     are matched against the exclusion set.
     """
     excluded = excluded_keys_for_serial(device_sn)
-    if not excluded:
-        return list(definitions)
+    if not is_delta3_ultra(device_sn):
+        excluded |= DELTA3_ULTRA_ONLY_KEYS
     return [
         definition
         for definition in definitions
@@ -6633,6 +6822,37 @@ def readback_binary_defs_for_serial(
         )
         for switch in switches
         if switch.key in excluded and switch.state_key not in excluded
+    ]
+
+
+def readback_sensor_defs_for_serial(
+    numbers: list[EcoFlowNumberDef],
+    sensors: list[EcoFlowSensorDef],
+    device_sn: str,
+) -> list[EcoFlowSensorDef]:
+    """Return a read-only sensor for each number a variant may not write.
+
+    The number counterpart of ``readback_binary_defs_for_serial``: where the
+    number is excluded and its state key is still allowed, the setting shows
+    as a sensor. A state key that is already a sensor of its own (a limit
+    number reads ``max_charge_soc_pct``) gets no second one, which would
+    duplicate the unique_id. No state class: a setting, not a measurement.
+    """
+    excluded = excluded_keys_for_serial(device_sn)
+    sensor_keys = {sensor.key for sensor in sensors}
+    return [
+        EcoFlowSensorDef(
+            number.state_key,
+            number.name,
+            number.unit,
+            icon=number.icon,
+            enhanced_only=number.enhanced_only,
+            accessory=number.accessory,
+        )
+        for number in numbers
+        if number.key in excluded
+        and number.state_key not in excluded
+        and number.state_key not in sensor_keys
     ]
 
 
@@ -6882,6 +7102,31 @@ DELTA3_SENSORS: list[EcoFlowSensorDef] = [
         "W",
         "power",
         "measurement",
+        "mdi:lightning-bolt",
+        "diagnostic",
+        enhanced_only=True,
+        suggested_display_precision=0,
+    ),
+    # --- AC charging speed switch (Enhanced Mode only, #791) ---
+    # DELTA 3 Ultra Plus: the position of the switch on the unit, and the slider
+    # value that binds while it stands on Adjust. Read-only; both come with a
+    # full-read answer. The states are the labels printed on the switch.
+    EcoFlowSensorDef(
+        "ac_charge_speed_switch",
+        "AC Charging Speed Switch",
+        None,
+        "enum",
+        None,
+        "mdi:speedometer",
+        enhanced_only=True,
+        options=["fast", "adjust"],
+    ),
+    EcoFlowSensorDef(
+        "ac_charge_adjust_power_w",
+        "AC Charging Power (Adjust Setting)",
+        "W",
+        "power",
+        None,
         "mdi:lightning-bolt",
         "diagnostic",
         enhanced_only=True,
@@ -7562,6 +7807,98 @@ _SN_PREFIX_EXCLUDED_KEYS["R631"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # (num 1) is dropped as on the R631.
 _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 
+# DELTA 3 Ultra Plus (`D511`) reads and never writes (#791). One unit recorded in
+# Enhanced Mode; the readings check each other. AC 2 power and the port
+# priority state were compared with the app on that one unit (two screenshots,
+# 2026-11-30): AC 2 is item [2] of the AC output list, 149 W in the app against
+# 157-172 W across an 11 s load swing, AC 1 0 in every frame and "-" in the
+# app; the port priority banner, AC 1 and DC 15 % badges and AC 2 without a
+# badge all matched. The charge time and charging speed are listed below. What backs
+# each group:
+# - SoC: 90 %, matching 53945 of 59960 mAh.
+# - Power: input equals output while AC passes through, one frame at 1934 W AC
+#   input. The two energy sensors integrate `ac_in_w` and `pow_out_sum_w`.
+# - Charge runtime: matched to the app in two states (13 min and 153 min).
+# - AC charging speed: the switch on the unit reads 0 on Fast and 1 on Adjust.
+#   The slider value binds only on Adjust, where input minus output was 500 W
+#   within 4 W at a 500 W setting; on Fast the unit charged at about 1.9 kW
+#   while the slider read 200 W.
+# A full-read answer is requested about every five minutes
+# (`DELTA3_FULL_READ_REFRESH_S`), which renews the values only it carries.
+# - Limits: the minimum discharge level moved 0 to 10 with the change in the
+#   app, and the battery holds at the 90 % maximum.
+# - Pack: -4.1 A at 53.2 V against a load of about 200 W, 16 cells, 60000 mAh
+#   design capacity, lifetime energy repeated by a second report.
+# The limits arrive only in the bundled answers to a full read
+# (`parse_delta3_get_reply`), never in the regular reports.
+# - Port priority: the five settings fill from the full-read answers; the
+#   in-effect state also from the regular reports, which cleared it when AC
+#   came back (17:03:23 frame of the first recording), so it does not stick.
+#   The settings show read-only (readback_*_defs_for_serial): the six controls
+#   stay excluded.
+# Withheld until a frame shows them:
+# - AC 1 output: only zero.
+# - AC 2 cutoff level: the app hides it while AC 2 is essential.
+# - USB power: 3 W in the app, no kept frame at that moment.
+# - Solar: recorded after dark, only zero.
+# - 12 V and Anderson power: only zero, the port count is not shown.
+# - Charge state: not compared with the app.
+# - AC charge power limit: not as a limit of its own. The value shows as the
+#   Adjust setting, next to the switch position.
+# - Discharge time remaining: no app screenshot on battery yet.
+# - Every control: nothing recorded a write.
+# A withheld key joins the set only with a frame that carries a changing,
+# non-zero value matched to a reading in the app.
+DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = DELTA3_ULTRA_ONLY_KEYS | frozenset(
+    {
+        "chg_remain_time_min",
+        "ac2_out_w",
+        "cms_batt_soc",
+        "pow_in_sum_w",
+        "pow_out_sum_w",
+        "ac_in_w",
+        "ac_in_energy_kwh",
+        "out_energy_kwh",
+        "max_charge_soc_pct",
+        "min_discharge_soc_pct",
+        "bms_soh_pct",
+        "bms_cycles",
+        "bms_accu_chg_energy_kwh",
+        "bms_accu_dsg_energy_kwh",
+        "bms_voltage_v",
+        "bms_current_a",
+        "bms_temp_c",
+        "bms_max_cell_temp_c",
+        "bms_min_cell_temp_c",
+        "bms_max_mos_temp_c",
+        "bms_min_mos_temp_c",
+        "bms_max_cell_vol_mv",
+        "bms_min_cell_vol_mv",
+        "bms_cell_vol_diff_mv",
+        "bms_remain_cap_mah",
+        "bms_full_cap_mah",
+        "bms_design_cap_mah",
+        "bms_cell_count",
+        "bms_real_soh_pct",
+        "bms_calendar_soh_pct",
+        "bms_cycle_soh_pct",
+        "bms_error_code",
+    }
+)
+DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS: frozenset[str] = frozenset(
+    {
+        "port_priority_active",
+        "port_priority_ac1_limited",
+        "port_priority_ac1_cutoff_soc",
+        "port_priority_dc_limited",
+        "port_priority_dc_cutoff_soc",
+        "port_priority_ac2_limited",
+    }
+)
+_SN_PREFIX_EXCLUDED_KEYS["D511"] = _delta3_names_outside(
+    DELTA3_ULTRA_SENSOR_KEYS | DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS
+)
+
 # RIVER 2 Max (`R611`) reads and never writes (#585). One unit recorded in
 # Enhanced Mode, 08:25-08:55 local time on 2026-10-18, with the owner's
 # readings from the app at known moments: 60 W from AC to the load, then on
@@ -7982,6 +8319,23 @@ SMARTMETER_SENSORS: list[EcoFlowSensorDef] = [
         "measurement",
         "mdi:transmission-tower",
         suggested_display_precision=0,
+    ),
+    # --- Solar clamp on the second CT (ES81) ---
+    # A unit with nothing on that clamp sends 0.0, so the entity waits for the
+    # first non-zero reading. No energy counter: a linked STREAM already counts
+    # the same clamp.
+    EcoFlowSensorDef(
+        "ct2_solar_w",
+        "Solar Clamp Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:solar-power",
+        suggested_display_precision=0,
+        translation_key="ct2_solar_w",
+        accessory=True,
+        accessory_needs_nonzero=True,
+        restore=False,
     ),
     # --- Per-phase electrical readings, sent with the full uploads ---
     EcoFlowSensorDef(
@@ -9831,8 +10185,9 @@ SMARTPANEL40_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # read-only: both recordings came over the app channel. The six system figures
 # are the panel's own definitions (`CMSCORE_SENSORS`), so a home with both
 # units shows the same Battery SOC figure on both device pages. The battery's
-# lifetime counters come from the pack's own heartbeat; there are no PV, grid
-# or load energy counters, for the same reason as on the panel.
+# lifetime counters come from the pack's own heartbeat. Solar and home energy
+# are integrated from Solar Power and Home Power (`OCEANPRO_POWER_TO_ENERGY`);
+# grid counters are held until Grid Power is checked against the app.
 def _build_ocean_pro_pv_string_sensor(string: int) -> EcoFlowSensorDef:
     return EcoFlowSensorDef(
         f"pv_string_{string}_power_w",
@@ -9935,6 +10290,27 @@ OCEANPRO_SENSORS: list[EcoFlowSensorDef] = [
         "energy",
         "total_increasing",
         "mdi:battery",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    # Integrated from Solar Power and Home Power (`OCEANPRO_POWER_TO_ENERGY`).
+    EcoFlowSensorDef(
+        "solar_energy_kwh",
+        "Solar Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:solar-power",
+        suggested_display_precision=2,
+        enhanced_only=True,
+    ),
+    EcoFlowSensorDef(
+        "home_energy_kwh",
+        "Home Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:home-lightning-bolt",
         suggested_display_precision=2,
         enhanced_only=True,
     ),
@@ -11088,6 +11464,19 @@ OCEAN2_POWER_TO_ENERGY: dict[str, str] = {
 }
 
 OCEAN2_ENERGY_FROM_API: list[tuple[str, str]] = []
+
+
+# OCEAN Pro (`HR51`, #427): the unit sends no solar or home counter, so both
+# are integrated from the power readings it does send. `grid_power_w` is
+# deliberately absent: it is signed, so `abs()` would add export to import,
+# and Grid Power is not yet checked against the app. The battery counters are
+# the pack's own lifetime counters and stay out of this map.
+OCEANPRO_POWER_TO_ENERGY: dict[str, str] = {
+    "pv_power_w": "solar_energy_kwh",
+    "load_power_w": "home_energy_kwh",
+}
+
+OCEANPRO_ENERGY_FROM_API: list[tuple[str, str]] = []
 
 
 # ===========================================================================

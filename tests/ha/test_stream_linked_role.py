@@ -101,6 +101,15 @@ async def test_standard_mode_has_no_role_sensor(hass: HomeAssistant) -> None:
     await coordinator.async_shutdown()
 
 
+async def test_standard_mode_creates_the_battery_cycles_sensor(
+    hass: HomeAssistant,
+) -> None:
+    coordinator, created = await _setup(hass, MODE_STANDARD)
+
+    assert any(entity.unique_id == "BK31TEST00000001_bms_cycles" for entity in created)
+    await coordinator.async_shutdown()
+
+
 def test_the_stream_micro_does_not_get_it() -> None:
     micro = filter_defs_for_serial(STREAM_SENSORS, "BK01TEST00000001")
 

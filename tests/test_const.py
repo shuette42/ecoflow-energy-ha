@@ -397,7 +397,7 @@ class TestDeviceTypeRouting:
         assert _SN_PREFIX_MAP[prefix] == "smart_meter"
         assert get_device_name("", serial) == f"{name} (0001)"
 
-    def test_only_the_dual_ct_smart_meter_drops_power_factor(self) -> None:
+    def test_the_two_smart_meters_differ_in_two_readings(self) -> None:
         def keys(serial: str) -> set[str]:
             return {
                 definition.key
@@ -405,9 +405,10 @@ class TestDeviceTypeRouting:
             }
 
         assert "grid_power_factor" in keys("BK21TEST00000001")
-        assert keys("ES81TEST00000001") == keys("BK21TEST00000001") - {
-            "grid_power_factor"
-        }
+        assert "ct2_solar_w" not in keys("BK21TEST00000001")
+        assert keys("ES81TEST00000001") == (
+            keys("BK21TEST00000001") - {"grid_power_factor"}
+        ) | {"ct2_solar_w"}
 
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:
         # The BK prefixes are enumerated one by one on purpose: a family
@@ -602,7 +603,7 @@ class TestPowerOceanSensors:
     def test_existing_sensors_count(self):
         """Core sensor count, excluding optional Plus and extended EMS fields.
 
-        Includes the accessory readings (heating rod, wallbox, the 32
+        Includes the accessory readings (heating rod, heat pump, wallbox, the 32
         scheduled-charge slots, the 32 feed-to-grid schedule slots and the
         six per-inverter readings of a parallel pair): they are defined on the
         PowerOcean and gated at entity creation, not here.
@@ -616,7 +617,7 @@ class TestPowerOceanSensors:
         }
         ems_extended = _PO_EMS_EXTENDED
         original = [k for k in non_pack if k not in ems_extended and k not in mppt_plus]
-        assert len(original) == 148, f"Expected 148 core sensors, got {len(original)}"
+        assert len(original) == 156, f"Expected 156 core sensors, got {len(original)}"
 
     def test_mppt_plus_sensor_count(self):
         """6 PowerOcean Plus MPPT sensors (strings 3 and 4)."""
@@ -683,9 +684,9 @@ class TestPowerOceanSensors:
         assert len(found) == 28, f"Expected 28 EMS extended sensors, got {len(found)}"
 
     def test_total_sensor_count(self):
-        """Total PowerOcean sensors = 148 + 6 + 144 + 28 = 326."""
+        """Total PowerOcean sensors = 156 + 6 + 144 + 28 = 334."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
-        assert len(keys) == 326, f"Expected 326 total sensors, got {len(keys)}"
+        assert len(keys) == 334, f"Expected 334 total sensors, got {len(keys)}"
 
     def test_only_soc_has_battery_device_class(self):
         """Only the primary soc_pct should have device_class='battery'.

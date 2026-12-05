@@ -104,12 +104,19 @@ HEATING_ROD_EXTRA_KEYS = {
     "heating_rod_tank_volume_l",
 }
 
+# The PowerHeat heat pump of a PowerOcean Plus (#707): created on its first
+# report only.
+HEAT_PUMP_KEYS = {
+    sensor.key for sensor in POWEROCEAN_SENSORS if sensor.key.startswith("heatpump_")
+}
+
 ACCESSORY_KEYS = (
     HEATING_ROD_KEYS
     | HEATING_ROD_EXTRA_KEYS
     | SCHEDULE_KEYS
     | WALLBOX_KEYS
     | INVERTER_KEYS
+    | HEAT_PUMP_KEYS
 )
 
 

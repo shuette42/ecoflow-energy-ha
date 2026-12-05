@@ -662,3 +662,31 @@ class TestUnreachableFlag:
             assert await client.login() is False
 
         assert client.unreachable is False
+
+
+class TestDeviceListLogLevel:
+    """The probe reads the list as a diagnostics aid; the config flow does not."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("log_failures", "level"), [(True, "WARNING"), (False, "DEBUG")]
+    )
+    async def test_failure_level_follows_the_flag(self, caplog, log_failures, level):
+        client, session = _make_client()
+        client._token = "valid_token"
+        session.get = MagicMock(side_effect=aiohttp.ClientError("boom"))
+
+        with caplog.at_level("DEBUG", logger=app_api.__name__):
+            assert await client.get_device_list(log_failures=log_failures) == []
+
+        levels = {r.levelname for r in caplog.records if "device list" in r.message}
+        assert levels == {level}
+
+
+class TestDeviceListOnlineFlag:
+    def test_an_absent_flag_stays_absent(self):
+        """Absent means unknown; a default of 0 would read as offline."""
+        devices: list = []
+        app_api._add_device({"sn": "R631TEST00000001"}, devices, set())
+
+        assert "online" not in devices[0]

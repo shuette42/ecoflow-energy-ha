@@ -21,9 +21,14 @@ integer rounding exist exactly once.
 
 from __future__ import annotations
 
+import logging
+import math
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from .delta3_http import parse_delta3_http_quota
+
+_LOGGER = logging.getLogger(__name__)
 
 # Power scaling for the protobuf transport. The protobuf field names are
 # identical to the HTTP quota field names, and the HTTP path was verified
@@ -127,6 +132,15 @@ _AC_CHARGE_MODES: dict[int, str] = {
     1: "bat_optimal_pow",
     2: "silence",
 }
+
+# AC charging speed switch of the DELTA 3 Ultra Plus (#791), push path only.
+# The slider value shown for Adjust is the same wire field as the AC charge
+# power limit above; it binds only in Adjust, so it is emitted under its own
+# key and only from a header that also carried the switch position. An
+# unlisted position clears both, a position without a slider value clears that.
+_AC_SPEED_SWITCH_KEY = "ac_charge_speed_switch"
+_AC_SPEED_SWITCH_POSITIONS: dict[int, str] = {0: "fast", 1: "adjust"}
+_AC_ADJUST_POWER_KEY = "ac_charge_adjust_power_w"
 
 # Port priority, also push-only. `power_outage_port_type` -> sensor key stem.
 # The names come from the app's own port list, which hard-codes type 2 as the
@@ -264,6 +278,15 @@ def _push_only_values(fields: dict[str, Any]) -> dict[str, Any]:
         if label is not None:
             result[_AC_CHARGE_MODE_KEY] = label
 
+    position = fields.get("fast_charge_switch")
+    if isinstance(position, int) and not isinstance(position, bool):
+        # Both keys from this header, None included, so a position is never
+        # shown next to the power of an earlier report.
+        label = _AC_SPEED_SWITCH_POSITIONS.get(position)
+        power = result.get(_PROTO_ONLY_FIELDS["ac_in_chg_pow_max"])
+        result[_AC_SPEED_SWITCH_KEY] = label
+        result[_AC_ADJUST_POWER_KEY] = power if label is not None else None
+
     result.update(_port_priority_values(fields))
     return result
 
@@ -383,3 +406,97 @@ def parse_delta3_bms_heartbeat(fields: dict[str, Any]) -> dict[str, Any]:
             result[sensor_key] = float(value) / 1000.0
 
     return result
+
+
+# Status fields a full-read answer never supplies. The state of charge: the
+# bundled copy mostly holds 0 while the next push reads 15 to 51 %. The
+# remaining discharge time: outside the DELTA 3 Ultra Plus nothing requests
+# another full read while the pushes keep coming, so the connect-time estimate
+# would stay on the entity through hours of discharge and charging alike
+# (#791). On the Ultra Plus it has not been compared with the app on battery.
+_GET_REPLY_DROPPED_FIELDS: tuple[str, ...] = ("cms_batt_soc", "cms_dsg_rem_time")
+
+
+def _non_finite(value: Any) -> bool:
+    """True for an infinite or NaN float, also in its JSON spelling ("Infinity")."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    return isinstance(value, str) and value.strip().lower() in _NON_FINITE_SPELLINGS
+
+
+_NON_FINITE_SPELLINGS = frozenset(
+    {"inf", "+inf", "-inf", "infinity", "+infinity", "-infinity", "nan"}
+)
+
+
+def _finite_only(value: Any) -> Any:
+    """Drop infinite and NaN floats, nested messages and repeated fields included.
+
+    A field is dropped. An item of a repeated field becomes None instead,
+    because its position says which socket it is.
+    """
+    if isinstance(value, dict):
+        return {k: _finite_only(v) for k, v in value.items() if not _non_finite(v)}
+    if isinstance(value, (str, bytes, bytearray)):
+        return value
+    if isinstance(value, Iterable):
+        return [None if _non_finite(v) else _finite_only(v) for v in value]
+    return value
+
+
+def parse_delta3_get_reply(
+    payload: bytes,
+    on_header: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any] | None:
+    """Parse a bundled full-read answer (get_reply topic) into flat sensor keys.
+
+    One answer carries the status frame (254/21), the battery heartbeat (32/2)
+    and one BMS report (32/50) per pack, each in its own header. Every header
+    goes through the same parser as its pushed counterpart, so the keys are the
+    push keys, with these exceptions:
+
+    - The status fields in `_GET_REPLY_DROPPED_FIELDS` (state of charge,
+      remaining discharge time) are removed before parsing.
+    - The battery heartbeat copies in one bundle disagree with each other, so
+      that header is skipped. It carries nothing but the state of charge.
+    - Every status header is parsed; the first one that yields a key keeps it.
+
+    The state of charge therefore keeps the pushed reports as its only source.
+    Extra battery packs return nothing from `parse_delta3_bms_heartbeat`, so
+    only the built-in pack fills the `bms_` keys whatever its position.
+    Infinite and NaN values are dropped before any rounding, and a header that
+    still fails is skipped without costing the others. ``on_header`` receives
+    every decoded header's mapping (the unknown-field record). Returns None
+    when no header yields a value or the envelope does not decode.
+    """
+    from ..const import DEVICE_TYPE_DELTA3
+    from ..proto import runtime
+
+    try:
+        results = runtime.decode_proto_runtime_headers(
+            payload, device_type=DEVICE_TYPE_DELTA3
+        )
+    except Exception:  # noqa: BLE001 - a malformed answer must never cost ingest
+        _LOGGER.debug("DELTA 3 bundle: envelope not decodable", exc_info=True)
+        return None
+
+    merged: dict[str, Any] = {}
+    for result in results:
+        if on_header is not None:
+            on_header(result.mapped)
+        fields = _finite_only(
+            {
+                k: v
+                for k, v in result.mapped.items()
+                if not k.startswith("_") and k not in _GET_REPLY_DROPPED_FIELDS
+            }
+        )
+        try:
+            if result.mapped.get("_is_delta3_display"):
+                for key, value in parse_delta3_display_property(fields).items():
+                    merged.setdefault(key, value)
+            elif result.mapped.get("_is_delta3_bms_heartbeat"):
+                merged.update(parse_delta3_bms_heartbeat(fields))
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            _LOGGER.debug("DELTA 3 bundle: header %s skipped", result.parse_path)
+    return merged or None

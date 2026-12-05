@@ -25,6 +25,7 @@ from ..const import (
     STALE_THRESHOLD_S,
     WAVE3_SOFT_UNAVAILABLE_S,
     WAVE3_STALE_THRESHOLD_S,
+    prefix_connection_bound_keys,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -172,7 +173,8 @@ class AvailabilityMixin(_Base):
         whether a value changed.
         """
         changed = False
-        for key in CONNECTION_BOUND_KEYS:
+        keys = CONNECTION_BOUND_KEYS + prefix_connection_bound_keys(self.device_sn)
+        for key in keys:
             if self._device_data.get(key) is None:
                 continue
             self.set_device_value(key, None)
@@ -368,6 +370,11 @@ class AvailabilityMixin(_Base):
         # Tier 2+3: try MQTT reconnect if disconnected
         if self._mqtt_client is not None and not mqtt_connected:
             self.hass.async_add_executor_job(self._mqtt_client.try_reconnect)
+
+        # A PowerHeat that stopped reporting turns unknown even when no other
+        # frame arrives to run the check in `_apply_data` (#707).
+        if self._expire_heatpump_on_timer(time.monotonic()):
+            self.async_update_listeners()
 
         # Re-schedule unless shutting down
         self._stale_check_unsub = self.hass.loop.call_later(

@@ -346,7 +346,7 @@ class TestReadOnlyEntitySet:
     def test_d3m1_sensors_are_unchanged(self) -> None:
         assert _keys(filter_defs_for_serial(DELTA3_SENSORS, D3M1_SN)) == _keys(
             DELTA3_SENSORS
-        )
+        ) - {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
 
     def test_every_allowed_sensor_is_a_delta3_sensor(self) -> None:
         """A misspelt key in the allowed set would silently drop that sensor."""

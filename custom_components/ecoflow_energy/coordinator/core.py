@@ -40,6 +40,7 @@ from ..const import (
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_OCEAN2,
+    DEVICE_TYPE_OCEAN_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_SMARTPLUG,
@@ -51,6 +52,8 @@ from ..const import (
     HTTP_FALLBACK_INTERVAL_S,
     OCEAN2_ENERGY_FROM_API,
     OCEAN2_POWER_TO_ENERGY,
+    OCEANPRO_ENERGY_FROM_API,
+    OCEANPRO_POWER_TO_ENERGY,
     POWEROCEAN_ENERGY_FROM_API,
     POWEROCEAN_POWER_TO_ENERGY,
     POWERSTREAM_ENERGY_FROM_API,
@@ -293,6 +296,7 @@ class EcoFlowDeviceCoordinator(
         self._unit_batt_unsigned: bool = False
         self._last_unit_batt_get_all_ts: float = 0.0
         self._last_shp2_battery_refresh_ts: float = 0.0
+        self._last_delta3_full_read_ts: float = 0.0
         # Surplus auto-sync state (PowerOcean Enhanced Mode):
         # the EcoFlow app sets the slider via cmd_id=112 wire field 4 only,
         # which leaves the EMS-side `sys_bat_backup_ratio` unchanged. The
@@ -354,6 +358,9 @@ class EcoFlowDeviceCoordinator(
         # Counts and seconds only, no serial.
         self._relayed_settings_stats: dict[str, float] = {}
         self._relayed_settings_last_ts: float | None = None
+        # When the last PowerHeat report (211/1) was applied, on the loop's
+        # monotonic clock; None before the first one and after expiry (#707).
+        self._heatpump_report_ts: float | None = None
         # Running totals of relayed wallbox charging power (#691): on a
         # PowerOcean the readings it handed on or could not route, on a
         # wallbox the readings it applied or dropped because it was not
@@ -613,6 +620,10 @@ class EcoFlowDeviceCoordinator(
         elif self.device_type == DEVICE_TYPE_OCEAN2:
             self._power_to_energy = OCEAN2_POWER_TO_ENERGY
             self._energy_from_api = OCEAN2_ENERGY_FROM_API
+        elif self.device_type == DEVICE_TYPE_OCEAN_PRO:
+            # Solar and home only; the HR61 panel stays on `else` (#427).
+            self._power_to_energy = OCEANPRO_POWER_TO_ENERGY
+            self._energy_from_api = OCEANPRO_ENERGY_FROM_API
         else:
             self._power_to_energy = {}
             self._energy_from_api = []

@@ -44,7 +44,6 @@ from .const import (
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_UNKNOWN,
-    ENHANCED_ONLY_DEVICE_TYPES,
     MODE_ENHANCED,
     MODE_LOCAL,
     MODE_STANDARD,
@@ -52,6 +51,7 @@ from .const import (
     get_device_name,
     get_device_type,
     raw_capture_window_open,
+    requires_enhanced_mode,
 )
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
 from .ecoflow.iot_api import IoTApiClient
@@ -127,7 +127,7 @@ class OptionsFlowMixin(_Base):
         label = f"{name} ({short_serial(sn)}){unsupported_suffix(device_type)}"
         if device_type == DEVICE_TYPE_POWERSTREAM:
             label += " - requires Standard Mode"
-        if device_type in ENHANCED_ONLY_DEVICE_TYPES:
+        if requires_enhanced_mode(device_type, sn):
             label += " - requires Enhanced Mode"
         return label
 
@@ -232,8 +232,7 @@ class OptionsFlowMixin(_Base):
                 for sn in selected_sns
             )
             selected_enhanced_only = any(
-                self._stored_device_type(known_devices, sn)
-                in ENHANCED_ONLY_DEVICE_TYPES
+                requires_enhanced_mode(self._stored_device_type(known_devices, sn), sn)
                 for sn in selected_sns
             )
 

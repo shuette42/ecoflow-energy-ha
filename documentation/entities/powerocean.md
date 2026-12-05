@@ -83,7 +83,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 310 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 
@@ -220,6 +220,21 @@ These sensors are pre-configured for the HA Energy Dashboard (`total_increasing`
 | SG Ready State | Current SG Ready operating state | disabled |
 
 ---
+
+## Sensors - PowerHeat Heat Pump (accessory, Enhanced Mode)
+
+Created once a PowerOcean Plus reports a PowerHeat heat pump, in Enhanced Mode only. The readings travel on the PowerOcean's real-time stream, about once a second, and were confirmed on one PowerOcean Plus against the EcoFlow app. They are diagnostic entities on the PowerOcean device and enabled by default. When no heat pump report arrives for two minutes, every reading turns unknown until the next report. There are no controls and no energy counter: for the heat pump's consumption, add Home Assistant's Integral helper on PowerHeat Power.
+
+| Entity | Description | Default |
+|---|---|---|
+| PowerHeat Outdoor Temperature | Outdoor temperature measured by the heat pump, in °C. | enabled |
+| PowerHeat Flow Temperature | Water temperature leaving the heat pump, in °C. | enabled |
+| PowerHeat Return Temperature | Water temperature coming back to the heat pump, in °C. | enabled |
+| PowerHeat Zone A Temperature | Current temperature of heating zone A, in °C. | enabled |
+| PowerHeat Zone B Temperature | Current temperature of heating zone B, in °C. | enabled |
+| PowerHeat Hot Water Temperature | Current hot water temperature, in °C. | enabled |
+| PowerHeat Hot Water Target Temperature | The hot water temperature the heat pump is set to reach, in °C. | enabled |
+| PowerHeat Power | Power of the heat pump, in watts. | enabled |
 
 ## Scheduled Charge Tasks (accessory, Enhanced Mode)
 

@@ -2072,7 +2072,7 @@ class TestUnroutedDeviceCapture:
         rendered = json.dumps(result)
         assert result[0]["raw_capture"] == {
             "status": "not attempted",
-            "hint": "device requires Standard Mode; app-auth probe not started",
+            "hint": "PowerStream requires Standard Mode; app-auth probe not started",
         }
         assert result[0]["quota_note"] == (
             "not attempted: device requires Standard Mode"
@@ -2080,6 +2080,34 @@ class TestUnroutedDeviceCapture:
         assert "login" not in rendered.lower()
         assert "credential" not in rendered.lower()
         assert "HW51TEST00000001" not in rendered
+
+    async def test_enhanced_only_model_names_enhanced_mode(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """A DELTA 3 Ultra Plus skipped by a Developer Key entry needs Enhanced Mode.
+
+        The hint once said Standard Mode for every unprobed device, which
+        contradicted the skip reason right above it.
+        """
+        skipped = [
+            {
+                "sn_prefix": "D511",
+                "sn": "D511TEST00000001",
+                "product_name": "DELTA 3 Ultra Plus",
+                "reason": "Delta 3 Series requires Enhanced Mode",
+                "probe_eligible": False,
+            }
+        ]
+
+        result = await _skipped_devices_diagnostics(
+            hass, enhanced_config_entry, skipped, []
+        )
+
+        hint = result[0]["raw_capture"]["hint"]
+        assert "requires Enhanced Mode" in hint
+        assert "Standard Mode" not in hint
 
     async def test_probe_for_another_device_is_not_attached(
         self,
@@ -2169,6 +2197,9 @@ class TestUnroutedDeviceCapture:
 
         assert capture["capture_enabled"] is True
         assert "did not succeed" in capture["hint"]
+        # Nothing retries a failed start, so the reader learns what does.
+        assert "not tried again on its own" in capture["hint"]
+        assert "reloading the integration entry starts it again" in capture["hint"]
 
     async def test_expired_window_reads_as_off_not_as_a_failure(
         self,

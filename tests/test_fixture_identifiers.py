@@ -136,6 +136,10 @@ _KEYED_PROTOBUF_RUNS = frozenset(
         "icicicicicicic",
         "igkgshigkfsdifkes",
         "riakdicicicicicicicicicicicicicicicicicicicicicicicic",
+        # A PowerHeat report relayed by a PowerOcean Plus under the key 0x41
+        # (#707): the tail of a nine-byte state field and the next tags
+        # (`09 07 00 02 00 00 00 00 10 03 22 0c 08`), no identifier.
+        "HFACAAAAQBcMI",
     }
 )
 

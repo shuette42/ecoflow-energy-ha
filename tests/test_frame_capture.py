@@ -4647,3 +4647,45 @@ def test_a_cut_value_keeps_the_masks_by_place(value: str, before: str) -> None:
 
     assert tag + clean in out
     _assert_stable(frame, out)
+
+
+# A linked group id as a Stream reports it (field 984 of 254/21), a dummy.
+_GROUP_ID = 987_654_321
+_GROUP_ROLE = 1
+
+
+def _group_report() -> bytes:
+    """The plaintext of one 254/21 report: group id and role, nothing else."""
+    return encode_field_varint(984, _GROUP_ID) + encode_field_varint(990, _GROUP_ROLE)
+
+
+def _group_id_value(pdata: bytes) -> int | None:
+    """Field 984 of one plaintext 254/21 payload, or None when absent."""
+    for field_num, _wire_type, raw in _iter_fields(pdata):
+        if field_num == 984:
+            return _DecodeVarint(raw, 0)[0]
+    return None
+
+
+class TestLinkedGroupIdMasking:
+    """The linked group id is tied to the owner's account (#753)."""
+
+    def test_plain_report_reads_zero_and_keeps_role_and_length(self) -> None:
+        frame = _header(254, 21, _group_report())
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        pdata = bytes.fromhex(decode_header_message(out)[0][0]["pdata"])
+        assert _group_id_value(pdata) == 0
+        role = parse_stream_proto_message(frame)["linked_system_role"]
+        assert role is not None
+        assert parse_stream_proto_message(out)["linked_system_role"] == role
+        assert sanitize_frame(out, []) == out
+
+    def test_xor_masked_report_reads_zero_under_its_key(self) -> None:
+        frame = _enc_header(254, 21, pdata_plain=_group_report(), seq=7)
+        assert _group_id_value(_unmask_pdata(decode_header_message(frame)[0][0])) == (
+            _GROUP_ID
+        )
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        assert _group_id_value(_unmask_pdata(decode_header_message(out)[0][0])) == 0

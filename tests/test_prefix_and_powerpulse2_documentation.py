@@ -165,7 +165,7 @@ def test_enhanced_only_prefixes_in_the_readme_agree_with_the_table_and_code():
     code_enhanced_only = {
         prefix
         for prefix, device_type in _SN_PREFIX_MAP.items()
-        if device_type in const.ENHANCED_ONLY_DEVICE_TYPES
+        if const.requires_enhanced_mode(device_type, prefix)
     }
     assert code_enhanced_only <= derived, (
         f"prefix(es) {sorted(code_enhanced_only - derived)} belong to a device "

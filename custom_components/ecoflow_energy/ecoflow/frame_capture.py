@@ -752,13 +752,40 @@ def _mask_lan_addresses(payload: bytes, cmd: tuple[int, int] | None) -> bytes:
     as many bytes (`80 ... 80 00`). A reader gets 0 and the same end offset,
     and a second pass finds no address in it.
     """
-    spans = _lan_address_fields(payload, cmd)
+    return _zero_varints(payload, _lan_address_fields(payload, cmd))
+
+
+def _zero_varints(payload: bytes, spans: list[tuple[int, int]]) -> bytes:
+    """Write a zero over every varint span, as many bytes as it had."""
     if not spans:
         return payload
     out = bytearray(payload)
     for start, end in spans:
         out[start:end] = b"\x80" * (end - start - 1) + b"\x00"
     return bytes(out)
+
+
+# A Stream in a linked system reports the id of its group, a number tied to the
+# owner's account (field 984 of 254/21, #753). The role beside it (field 990)
+# stays: it is what a diagnostics reader needs. Any nonzero varint there is the
+# id, zeroed the way an address is.
+_GROUP_ID_PATHS: dict[tuple[int, int], tuple[tuple[int, ...], ...]] = {
+    (254, 21): ((984,),),
+}
+
+
+def _is_group_id(
+    wire_type: int, payload: bytes, start: int, end: int, value: int | None
+) -> bool:
+    """A nonzero varint: a zeroed one is already masked."""
+    return wire_type == 0 and bool(value)
+
+
+def _group_id_fields(
+    payload: bytes, cmd: tuple[int, int] | None = None
+) -> list[tuple[int, int]]:
+    """Spans of every linked group id in `payload` (see `_placed_fields`)."""
+    return _placed_fields(payload, cmd, _GROUP_ID_PATHS, _is_group_id)
 
 
 # A Smart Home Panel 2 (`HD31`) reports where it is installed as one text
@@ -1069,6 +1096,7 @@ def _plain_passes(
     # which would blind the walk that finds the id by its place.
     sanitized = _mask_vehicle_ids(sanitized, cmd)
     sanitized = _mask_lan_addresses(sanitized, cmd)
+    sanitized = _zero_varints(sanitized, _group_id_fields(sanitized, cmd))
     sanitized = _SERIAL_RUN.sub(_mask_serial_run, sanitized)
     sanitized = _UUID_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)
     sanitized = _JOINED_HEX_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)

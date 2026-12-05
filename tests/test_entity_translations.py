@@ -138,10 +138,23 @@ def _readback_labels() -> set[str]:
     }
 
 
+def _readback_sensor_labels() -> set[str]:
+    """Sensors built from a read-only variant's numbers, collected the same way."""
+    return {
+        definition.key
+        for prefix in C._SN_PREFIX_EXCLUDED_KEYS
+        if get_device_type("", f"{prefix}TEST00000000") == DEVICE_TYPE_DELTA3
+        for definition in C.readback_sensor_defs_for_serial(
+            C.DELTA3_NUMBERS, C.DELTA3_SENSORS, f"{prefix}TEST00000000"
+        )
+    }
+
+
 PLATFORM_KEYS = {
     "sensor": _labels(r"[A-Z0-9]+_SENSORS")
     | DIAGNOSTIC_SENSOR_KEYS
-    | VEHICLE_SENSOR_KEYS,
+    | VEHICLE_SENSOR_KEYS
+    | _readback_sensor_labels(),
     "binary_sensor": _labels(r"[A-Z0-9]+_BINARY_SENSORS") | _readback_labels(),
     "switch": _labels(r"[A-Z0-9]+_SWITCHES") | STREAM_TASK_SWITCH_KEYS,
     "number": _labels(r"[A-Z0-9]+_NUMBERS"),

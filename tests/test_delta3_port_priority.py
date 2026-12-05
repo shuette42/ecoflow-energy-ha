@@ -14,12 +14,15 @@ from pathlib import Path
 import pytest
 from ecoflow_energy.const import (
     DELTA3_NUMBERS,
+    DELTA3_SENSORS,
     DELTA3_SWITCHES,
     DEVICE_TYPE_DELTA3,
     EcoFlowNumberDef,
     EcoFlowSwitchDef,
     excluded_keys_for_serial,
     filter_defs_for_serial,
+    readback_binary_defs_for_serial,
+    readback_sensor_defs_for_serial,
 )
 from ecoflow_energy.ecoflow.const import _SN_PREFIX_MAP
 from ecoflow_energy.ecoflow.delta3_commands import (
@@ -265,6 +268,7 @@ class TestVariantGating:
             "P321TEST00000001",
             "P322TEST00000001",
             "D3N1TEST00000001",
+            "D511TEST00000001",
         ],
     )
     def test_other_delta3_variants_do_not(self, serial: str) -> None:
@@ -316,6 +320,35 @@ class TestVariantGating:
             "entities by default - add them to _SN_PREFIX_EXCLUDED_KEYS or "
             "confirm the app offers the setting on them."
         )
+
+    @pytest.mark.parametrize(
+        "prefix",
+        sorted(
+            prefix
+            for prefix, device_type in _SN_PREFIX_MAP.items()
+            if device_type == DEVICE_TYPE_DELTA3 and prefix != "D511"
+        ),
+    )
+    def test_no_other_prefix_gains_a_readback_entity(self, prefix: str) -> None:
+        """Every DELTA 3 and RIVER 3 prefix but D511 keeps its entity set:
+        no read-only cutoff sensor, and switch readbacks only where they were
+        before (the RIVER 3 family's AC output)."""
+        serial = prefix + "TEST00000001"
+        sensors = readback_sensor_defs_for_serial(
+            DELTA3_NUMBERS, DELTA3_SENSORS, serial
+        )
+        binaries = readback_binary_defs_for_serial(DELTA3_SWITCHES, serial)
+        expected = ["ac_out_flow"] if prefix in {"R655", "R631", "R635"} else []
+
+        assert sensors == []
+        assert [d.key for d in binaries] == expected
+
+    def test_the_prefix_list_covers_both_families(self) -> None:
+        """Positive control for the parametrisation above."""
+        prefixes = {p for p, t in _SN_PREFIX_MAP.items() if t == DEVICE_TYPE_DELTA3}
+
+        assert {"D3M1", "D3N1", "P231", "P321", "P322", "P351"} <= prefixes
+        assert {"R655", "R631", "R635", "D511"} <= prefixes
 
 
 class TestEntityReach:

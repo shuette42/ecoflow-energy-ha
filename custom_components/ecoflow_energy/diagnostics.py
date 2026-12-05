@@ -504,7 +504,13 @@ async def _skipped_devices_diagnostics(
         if not probe_eligible:
             out["raw_capture"] = {
                 "status": "not attempted",
-                "hint": "device requires Standard Mode; app-auth probe not started",
+                # The skip reason names the mode the device needs: Standard
+                # for a PowerStream in an app-auth entry, Enhanced for an
+                # account-only model in a Developer Key entry.
+                "hint": (
+                    f"{item.get('reason') or 'device needs another mode'}; "
+                    "app-auth probe not started"
+                ),
             }
         elif probe is not None:
             # The app channel is the only route for models the Developer API
@@ -562,7 +568,9 @@ async def _skipped_devices_diagnostics(
                 hint = (
                     "the raw capture is switched on, but no session was "
                     "started for this device: signing in or fetching the "
-                    "connection credentials did not succeed"
+                    "connection credentials did not succeed. It is not tried "
+                    "again on its own: reloading the integration entry starts "
+                    "it again"
                 )
             out["raw_capture"] = {
                 "status": "no probe running for this device",

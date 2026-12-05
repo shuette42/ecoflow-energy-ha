@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from ecoflow_energy.const import STREAM_SENSORS
 from ecoflow_energy.ecoflow.parsers.stream_http import (
     STREAM_PUSH_PEEK_KEYS,
     parse_stream_quota,
@@ -119,6 +120,7 @@ class TestStandardModeReadings:
         "vol": 19519,
         "remainCap": 12847,
         "fullCap": 100000,
+        "cycles": 110,
         "maxCellVol": 3255,
         "maxCellTemp": 29,
         "minCellTemp": 25,
@@ -136,6 +138,7 @@ class TestStandardModeReadings:
             "batt_voltage_v": 19.519,
             "batt_remain_cap_mah": 12847,
             "batt_full_cap_mah": 100000,
+            "bms_cycles": 110,
             "batt_max_cell_vol_mv": 3255,
             "batt_max_cell_temp_c": 29,
             "batt_min_cell_temp_c": 25,
@@ -149,6 +152,7 @@ class TestStandardModeReadings:
         for key in (
             "batt_remain_cap_mah",
             "batt_full_cap_mah",
+            "bms_cycles",
             "batt_max_cell_vol_mv",
             "batt_min_cell_vol_mv",
             "batt_design_cap_mah",
@@ -162,6 +166,10 @@ class TestStandardModeReadings:
         assert parse_stream_quota({"num": 0, "maxCellTemp": 27}) == {
             "batt_max_cell_temp_c": 27
         }
+
+    @pytest.mark.parametrize("cycles", [0, -1, 0.4, 109.5])
+    def test_nonpositive_battery_cycles_are_ignored(self, cycles: float) -> None:
+        assert parse_stream_quota({"num": 0, "cycles": cycles}) == {}
 
     @pytest.mark.parametrize("num", [1, False, 0.0, "0", None])
     def test_other_pack_indices_are_ignored(self, num: object) -> None:
@@ -496,6 +504,37 @@ class TestGridConnectionAndSockets:
     onto the same sensor key, so both modes feed one entity.
     """
 
+    @pytest.mark.parametrize("pack", [{}, {"num": 1}])
+    def test_grid_connection_state_does_not_require_pack_zero(
+        self, pack: dict[str, int]
+    ) -> None:
+        assert parse_stream_quota({**pack, "gridConnectionSta": "PANEL_GRID_IN"}) == {
+            "grid_connection_state": "grid_in",
+        }
+
+    @pytest.mark.parametrize("state", ["PANEL_GRID_NOT_ONLINE", 1, None])
+    def test_unrecognized_grid_connection_state_reports_unknown(
+        self, state: str | int | None
+    ) -> None:
+        assert parse_stream_quota({"gridConnectionSta": state}) == {
+            "grid_connection_state": None,
+        }
+
+    def test_grid_connection_state_requires_a_standard_mode_report(self) -> None:
+        assert "grid_connection_state" not in parse_stream_quota({"num": 0})
+        assert (
+            parse_stream_quota(
+                {"gridConnectionSta": "PANEL_GRID_IN"}, proto_readings=False
+            )
+            == {}
+        )
+
+    def test_grid_connection_states_are_sensor_options(self) -> None:
+        from ecoflow_energy.ecoflow.parsers.stream_http import _GRID_STATE_NAMES
+
+        definition = next(s for s in STREAM_SENSORS if s.key == "grid_connection_state")
+        assert set(_GRID_STATE_NAMES.values()) <= set(definition.options or ())
+
     def test_the_real_ac_pro_quota_fills_grid_connection_and_both_sockets(
         self,
     ) -> None:
@@ -581,14 +620,13 @@ class TestUnmappedKeys:
             "feedGridModePowLimit": 1200,
             "soc": 80,
             "soh": 100,
-            "cycles": 12,
             "bmsMaxCellTemp": 29,
             "gridConnectionSta": "PANEL_GRID_IN",
         }
 
         names, withheld = unmapped_stream_quota_keys(push)
 
-        assert names == ["bmsMaxCellTemp", "cycles", "gridConnectionSta"]
+        assert names == ["bmsMaxCellTemp"]
         assert withheld == []
 
     def test_serial_shaped_and_odd_names_are_withheld(self) -> None:

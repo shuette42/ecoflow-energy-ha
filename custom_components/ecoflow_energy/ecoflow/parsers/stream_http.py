@@ -39,11 +39,11 @@ Field notes:
 - `plugInInfoPvVol` is the PV input voltage. It is exposed as a
   disabled-by-default diagnostic because the per-string breakdown, not
   the summed voltage, is what users are after.
-- Pack temperature, voltage, capacities and cell extrema were observed
-  on Stream Max MQTT pushes. Both JSON paths require an explicit integer
-  `num` of 0 for these pack readings. The feed-in power limit is
-  independent of the pack index. Battery cycles remain unmapped here, and
-  `bmsMaxCellTemp` stays unmapped as a second source.
+- Pack temperature, voltage, capacities, cycle count and cell extrema were
+  observed on Stream Max MQTT pushes. Both JSON paths require an explicit
+  integer `num` of 0 for these pack readings. The feed-in power limit is
+  independent of the pack index. `bmsMaxCellTemp` stays unmapped as a second
+  source.
 - The `gridConnection*` keys, `powGetSchuko2` and `relay2Onoff` /
   `relay3Onoff` are the JSON names of fields the protobuf path already
   maps (`grid_connection_power` 616, `grid_connection_vol` 613,
@@ -107,6 +107,7 @@ _STREAM_BATTERY_FIELD_MAP: dict[str, str] = {
     "vol": "batt_voltage_v",
     "remainCap": "batt_remain_cap_mah",
     "fullCap": "batt_full_cap_mah",
+    "cycles": "bms_cycles",
     "maxCellVol": "batt_max_cell_vol_mv",
     "maxCellTemp": "batt_max_cell_temp_c",
     "minCellTemp": "batt_min_cell_temp_c",
@@ -149,6 +150,11 @@ STREAM_FEED_IN_MODE_KEY = "feedGridMode"
 STREAM_FEED_IN_STATE_KEY = "feed_in_control_enabled"
 _FEED_IN_MODE_TO_ENABLED: dict[int, bool] = {2: True, 1: False}
 
+# A STREAM Max reported `PANEL_GRID_IN` in 249 pushes (#702).
+# Unrecognized values are reported as unknown.
+STREAM_GRID_STATE_KEY = "gridConnectionSta"
+_GRID_STATE_NAMES: dict[str, str] = {"PANEL_GRID_IN": "grid_in"}
+
 
 # Every quota key `parse_stream_quota` reads. Anything else in a push is
 # dropped there, and `unmapped_stream_quota_keys` names it instead.
@@ -160,6 +166,7 @@ _STREAM_READ_KEYS: frozenset[str] = frozenset(
         *STREAM_HTTP_INT_FIELD_MAP,
         *STREAM_HTTP_RELAY_MAP,
         STREAM_FEED_IN_MODE_KEY,
+        STREAM_GRID_STATE_KEY,
         "num",
     )
 )
@@ -315,8 +322,8 @@ def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, A
     Both MQTT pushes and HTTP quota responses use the same field maps.
     The signed battery power also yields separate charge and discharge
     readings, matching the protobuf parser. `proto_readings=False` skips
-    the pack readings and the feed-in limit, which Enhanced Mode
-    reads from protobuf, so each keeps one source per mode.
+    the pack readings, feed-in limit and grid connection state, which
+    Enhanced Mode reads from protobuf.
     """
     if not isinstance(raw, dict):
         return {}
@@ -336,11 +343,21 @@ def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, A
             if value is not None:
                 result[sensor_key] = value
 
+    if proto_readings and STREAM_GRID_STATE_KEY in raw:
+        state = raw[STREAM_GRID_STATE_KEY]
+        result["grid_connection_state"] = (
+            _GRID_STATE_NAMES.get(state) if isinstance(state, str) else None
+        )
+
     num = raw.get("num")
     if proto_readings and type(num) is int and num == 0:
         for quota_key, sensor_key in _STREAM_BATTERY_FIELD_MAP.items():
             value = _numeric(raw.get(quota_key))
             if value is None:
+                continue
+            # A zero on the lifetime cycle counter would register as a reset,
+            # and a fraction is no count (0.4 would round to that zero).
+            if quota_key == "cycles" and (value <= 0 or value != int(value)):
                 continue
             if quota_key == "vol":
                 result[sensor_key] = value / 1000
