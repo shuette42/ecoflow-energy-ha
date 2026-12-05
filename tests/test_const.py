@@ -627,19 +627,53 @@ class TestPowerOceanSensors:
         )
 
     def test_pack_sensors_count(self):
-        """120 pack sensors (5 packs x 24 sensors)."""
+        """144 pack sensors (6 packs x 24 sensors)."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
         pack_keys = [k for k in keys if k.startswith("pack")]
-        assert len(pack_keys) == 120, f"Expected 120 pack sensors, got {len(pack_keys)}"
+        assert len(pack_keys) == 144, f"Expected 144 pack sensors, got {len(pack_keys)}"
 
     def test_pack_sensors_per_pack(self):
         """Each pack has exactly 24 sensors."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
-        for n in range(1, 6):
+        for n in range(1, 7):
             pack_keys = [k for k in keys if k.startswith(f"pack{n}_")]
             assert len(pack_keys) == 24, (
                 f"Expected 24 sensors for pack{n}, got {len(pack_keys)}"
             )
+
+    def test_sixth_pack_sensors_exist_and_are_all_disabled(self):
+        """Pack 6 has exactly 24 sensors, none enabled by default."""
+        pack6 = [s for s in POWEROCEAN_SENSORS if s.key.startswith("pack6_")]
+        assert len(pack6) == 24
+        assert all(s.disabled_by_default is True for s in pack6)
+
+    def test_pack_count_comes_from_the_parser_constant(self):
+        """The sensor list follows the one pack limit of the parser module."""
+        from ecoflow_energy.const import POWEROCEAN_MAX_PACKS
+        from ecoflow_energy.ecoflow.parsers.powerocean_http import MAX_PACKS
+
+        keys = {s.key for s in POWEROCEAN_SENSORS}
+        assert MAX_PACKS == 6
+        assert POWEROCEAN_MAX_PACKS == MAX_PACKS
+        # The sensor list ends exactly at the shared limit, so a second
+        # literal in const.py would show here as a missing or extra pack.
+        assert f"pack{MAX_PACKS}_soc" in keys
+        assert f"pack{MAX_PACKS + 1}_soc" not in keys
+
+    def test_only_the_first_pack_has_enabled_sensors(self):
+        """The enabled pack sensors are exactly the seven Pack 1 core ones."""
+        enabled = {
+            s.key
+            for s in POWEROCEAN_SENSORS
+            if s.key.startswith("pack") and not s.disabled_by_default
+        }
+        assert len(enabled) == 7
+        assert all(key.startswith("pack1_") for key in enabled)
+        assert "pack1_soc" in enabled
+        assert "pack1_power_w" in enabled
+        assert "pack1_soh" in enabled
+        for n in range(2, 7):
+            assert not any(key.startswith(f"pack{n}_") for key in enabled)
 
     def test_ems_extended_count(self):
         """28 EMS/system extended sensors."""
@@ -649,9 +683,9 @@ class TestPowerOceanSensors:
         assert len(found) == 28, f"Expected 28 EMS extended sensors, got {len(found)}"
 
     def test_total_sensor_count(self):
-        """Total PowerOcean sensors = 148 + 6 + 120 + 28 = 302."""
+        """Total PowerOcean sensors = 148 + 6 + 144 + 28 = 326."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
-        assert len(keys) == 302, f"Expected 302 total sensors, got {len(keys)}"
+        assert len(keys) == 326, f"Expected 326 total sensors, got {len(keys)}"
 
     def test_only_soc_has_battery_device_class(self):
         """Only the primary soc_pct should have device_class='battery'.

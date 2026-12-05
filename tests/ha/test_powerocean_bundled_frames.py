@@ -192,6 +192,44 @@ def test_paired_system_still_reads_every_battery_pack() -> None:
     assert parsed["pack2_soc"] == 96
 
 
+def test_six_packs_in_one_heartbeat_all_get_their_keys_in_serial_order() -> None:
+    """The get-all shape: one heartbeat with six packs keeps all six."""
+    report = JTS1BpHeartbeatReport()
+    for n in range(1, 7):
+        pack = report.bp_heart_beat.add()
+        pack.bp_sn = f"BPTESTPACK00000{n}".encode()
+        pack.bp_soc = 100 - n
+
+    frame = _build_header(96, 7, report.SerializeToString())
+
+    parser = _PowerOceanParser()
+    parsed = parser._parse_powerocean_proto_frame(frame)
+
+    assert parsed is not None
+    for n in range(1, 7):
+        assert parsed[f"pack{n}_soc"] == 100 - n
+    assert len(parser._bp_sn_to_index) == 6
+
+
+def test_a_seventh_pack_in_one_heartbeat_is_dropped() -> None:
+    """Past the limit nothing is published, packs 1 to 6 keep their numbers."""
+    report = JTS1BpHeartbeatReport()
+    for n in range(1, 8):
+        pack = report.bp_heart_beat.add()
+        pack.bp_sn = f"BPTESTPACK00000{n}".encode()
+        pack.bp_soc = 100 - n
+
+    frame = _build_header(96, 7, report.SerializeToString())
+
+    parser = _PowerOceanParser()
+    parsed = parser._parse_powerocean_proto_frame(frame)
+
+    assert parsed is not None
+    for n in range(1, 7):
+        assert parsed[f"pack{n}_soc"] == 100 - n
+    assert "pack7_soc" not in parsed
+
+
 def _energy_stream_frame() -> bytes:
     message = JTS1EnergyStreamReport(
         sys_load_pwr=450.0, sys_grid_pwr=-6280.0, mppt_pwr=6730.0, bp_pwr=-1200.0

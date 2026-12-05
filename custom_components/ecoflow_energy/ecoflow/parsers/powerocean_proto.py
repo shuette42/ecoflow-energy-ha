@@ -24,6 +24,7 @@ from .powerocean_http import (
     _WORK_MODE_MAP,
     EMS_WORK_STATES,
     ENERGY_TOTAL_PLACEHOLDER_WH,
+    MAX_PACKS,
     PARALLEL_UNIT_MAX,
     drop_invalid_percentages,
 )
@@ -595,7 +596,7 @@ def remap_bp_keys(
         len(all_packs),
         len(real_packs),
     )
-    for pos, pack_data in enumerate(real_packs[:5], 1):
+    for pos, pack_data in enumerate(real_packs[:MAX_PACKS], 1):
         # Stable pack numbering via SN. Mid-session the device sends one
         # pack per heartbeat, so positional indexing would assign every pack
         # to pack1; using bp_sn as key gives each physical battery a
@@ -616,7 +617,7 @@ def remap_bp_keys(
         else:
             # No SN available - fall back to positional index
             idx = pos
-        if idx > 5:
+        if idx > MAX_PACKS:
             continue
         prefix = f"pack{idx}"
         for proto_key, sensor_suffix in BP_PACK_SENSOR_MAP.items():

@@ -1375,6 +1375,78 @@
       "pack5_error_code": {
         "name": "Pack 5 foutcode"
       },
+      "pack6_soc": {
+        "name": "Pack 6 SoC"
+      },
+      "pack6_power_w": {
+        "name": "Pack 6 vermogen"
+      },
+      "pack6_soh": {
+        "name": "Pack 6 SoH"
+      },
+      "pack6_cycles": {
+        "name": "Pack 6 cycli"
+      },
+      "pack6_voltage_v": {
+        "name": "Pack 6 spanning"
+      },
+      "pack6_current_a": {
+        "name": "Pack 6 stroom"
+      },
+      "pack6_remain_watth": {
+        "name": "Pack 6 resterende capaciteit"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Pack 6 celtemperatuur (max)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Pack 6 celtemperatuur (min)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Pack 6 omgevingstemperatuur"
+      },
+      "pack6_calendar_soh": {
+        "name": "Pack 6 kalender-SoH"
+      },
+      "pack6_cycle_soh": {
+        "name": "Pack 6 cyclus-SoH"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Pack 6 cumulatieve laadenergie"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Pack 6 cumulatieve ontlaadenergie"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Pack 6 MOSFET-temperatuur (max)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Pack 6 HV-MOSFET-temperatuur"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Pack 6 LV-MOSFET-temperatuur"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Pack 6 busspanning"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Pack 6 PTC-verwarmingstemperatuur"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Pack 6 celspanning (max)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Pack 6 celspanning (min)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Pack 6 ontwerpcapaciteit"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Pack 6 volledige capaciteit"
+      },
+      "pack6_error_code": {
+        "name": "Pack 6 foutcode"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Bovengrens laden"
       },
