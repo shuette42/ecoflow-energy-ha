@@ -739,7 +739,7 @@ class TestES81SharedSmartMeter:
         assert "ct2_solar_w" not in {entity._definition.key for entity in entities}
 
     async def test_the_solar_clamp_shows_no_old_wattage(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """After a restart and after a disconnect the clamp reads unknown until
         field 998 arrives; the entity itself stays.
@@ -752,6 +752,11 @@ class TestES81SharedSmartMeter:
         definition = next(d for d in SMARTMETER_SENSORS if d.key == "ct2_solar_w")
         entity = EcoFlowSensor(coordinator, definition)
         entity.hass = hass
+        # The entity is wired by hand and has no platform, so a state write
+        # from the coordinator listener raises on a Home Assistant that reads
+        # the platform for the entity name. The state write is not what this
+        # test is about, `native_value` is.
+        monkeypatch.setattr(entity, "async_write_ha_state", lambda: None)
         with patch.object(
             entity,
             "async_get_last_sensor_data",
