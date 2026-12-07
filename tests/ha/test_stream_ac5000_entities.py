@@ -693,9 +693,11 @@ class TestTaskListShrinkRouting:
         return bytes.fromhex(next(f["hex"] for f in frames if f["role"] == role))
 
     def _coordinator(self, hass: HomeAssistant):
-        entry = _entry(ES22_DEVICE)
+        # Match the recording's masked task member to this coordinator.
+        device = {**ES22_DEVICE, "sn": "X" * 16}
+        entry = _entry(device)
         entry.add_to_hass(hass)
-        return EcoFlowDeviceCoordinator(hass, entry, ES22_DEVICE)
+        return EcoFlowDeviceCoordinator(hass, entry, device)
 
     async def test_the_capture_sequence_ends_without_the_deleted_task(
         self, hass: HomeAssistant

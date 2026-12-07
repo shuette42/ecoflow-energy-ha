@@ -73,6 +73,7 @@ from math import isfinite
 from typing import Any
 
 from ..proto.decoder import decode_header_message
+from ..stream_ac5000_commands import MAX_TASK_POWER_W, ChargeTaskMember
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -685,6 +686,7 @@ _TASK_ZERO_FILL_KEYS = _zero_fill_keys((254, 39), _TASK_ZERO_FILL_PATHS)
 # out of the compiled tree rather than compiled again, so it cannot drift.
 _TASK_TREE: dict[int, Any] = _ES22_TREE[(254, 39)][40][1]
 _TASK_PREFIX = "40.1."
+_TASK_CHARGE_MEMBER_PATH = "40.1.8.3"
 
 _PACK_TREE: dict[int, Any] = _ES22_TREE[_CMD_TELEMETRY][38][1]
 _PACK_PREFIX = "38.1."
@@ -847,7 +849,32 @@ def _walk(
         result[sensor_key] = value * scale if scale != 1 else value
 
 
-def _decode_task(block: bytes) -> dict[str, Any]:
+def _decode_charge_member(block: bytes) -> ChargeTaskMember | None:
+    """Decode one charge member without borrowing values from its neighbours."""
+    serial = None
+    soc = None
+    power = 0  # The device omits this field at 0 W.
+    seen = set()
+    for field, wire_type, value in _iter_fields(block):
+        if field not in (1, 2, 3):
+            continue
+        if field in seen or wire_type != (2 if field == 1 else 0):
+            return None
+        seen.add(field)
+        if field == 1:
+            serial = _serial_text(value)
+        elif field == 2:
+            soc, _ = _read_varint(memoryview(value), 0)
+        else:
+            power, _ = _read_varint(memoryview(value), 0)
+    if serial is None or soc is None or not 0 <= soc <= 100:
+        return None
+    if not 0 <= power <= MAX_TASK_POWER_W:
+        return None
+    return ChargeTaskMember(serial, soc, power)
+
+
+def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
     """Decode one `40.1` task block on its own.
 
     Its own result and its own set of seen groups: a power container in one
@@ -864,7 +891,49 @@ def _decode_task(block: bytes) -> dict[str, Any]:
     task: dict[str, Any] = {}
     seen: set[str] = {"40.1"}
     try:
-        _walk(block, _TASK_TREE, task, seen, _TASK_PREFIX)
+        _walk(
+            block,
+            _TASK_TREE,
+            task,
+            seen,
+            _TASK_PREFIX,
+            repeated={_TASK_CHARGE_MEMBER_PATH: "_charge_blocks"},
+        )
+        blocks = task.pop("_charge_blocks", [])
+        if len(blocks) == 1:
+            _walk(
+                blocks[0], _TASK_TREE[8][3], task, seen, f"{_TASK_CHARGE_MEMBER_PATH}."
+            )
+            member_serial = next(
+                (
+                    _serial_text(raw)
+                    for field, wire_type, raw in _iter_fields(blocks[0])
+                    if (field, wire_type) == (1, 2)
+                ),
+                None,
+            )
+            if device_sn is not None and member_serial not in (None, device_sn):
+                # This task names another unit. A local write must never
+                # replace that unit's block with ours.
+                task["_charge_members"] = ()
+                task.pop("_task_charge_soc_target", None)
+                task.pop("_task_charge_power_w", None)
+                seen.discard(_TASK_CHARGE_MEMBER_PATH)
+        elif len(blocks) > 1:
+            members = tuple(_decode_charge_member(raw) for raw in blocks)
+            valid_members = tuple(member for member in members if member is not None)
+            task["_charge_members"] = ()
+            if len({member.serial for member in valid_members}) == len(blocks):
+                task["_charge_members"] = valid_members
+                own = next(
+                    (member for member in valid_members if member.serial == device_sn),
+                    None,
+                )
+                if own is not None:
+                    task["_task_charge_soc_target"] = own.soc_target
+                    task["_task_charge_power_w"] = own.power_w
+            # A grouped task without a matching member has no local setpoint.
+            seen.discard(_TASK_CHARGE_MEMBER_PATH)
     except (IndexError, ValueError):
         return {}
     for group, defaults in _TASK_ZERO_FILL_KEYS.items():
@@ -980,6 +1049,7 @@ TASK_LIST_KEY = "scheduled_tasks"
 # per slot, from the same list as `scheduled_tasks` (#681). No entity reads it,
 # and it stays out of the list entries so the task list sensor is unchanged.
 TASK_ECHO_KEY = "scheduled_task_echo"
+TASK_REPLY_SEQ_KEY = "_stream_task_reply_seq"
 
 # Charging source on `40.1.8.1`: 1 charges from solar and grid at a set power,
 # 0 is "Solar only" and carries no power in the app.
@@ -1050,16 +1120,19 @@ def _task_echo(task: dict[str, Any]) -> dict[str, Any]:
     time_mode = task.get("_task_time_mode_raw")
     time_param = task.get("_task_time_param_raw")
     window_raw = task.get("_task_window_raw")
-    return {
+    echo = {
         "time_mode": time_mode if isinstance(time_mode, int) else None,
         "time_param": time_param if isinstance(time_param, int) else 0,
         "start_min": window_raw & 0xFFFF if isinstance(window_raw, int) else None,
         "end_min": (window_raw >> 16) & 0xFFFF if isinstance(window_raw, int) else None,
         "charge_source": task.get("_task_charge_source_raw"),
     }
+    if "_charge_members" in task:
+        echo["charge_members"] = task["_charge_members"]
+    return echo
 
 
-def _finalize_task(result: dict[str, Any]) -> None:
+def _finalize_task(result: dict[str, Any], device_sn: str | None) -> None:
     """Turn one task list readback into the keys the control side writes back.
 
     `f40` is the device's task list and each `40.1` inside it is one task. The
@@ -1100,7 +1173,7 @@ def _finalize_task(result: dict[str, Any]) -> None:
         # coordinator merge keeps whatever the setpoints held.
         return
 
-    tasks = [_decode_task(block) for block in blocks]
+    tasks = [_decode_task(block, device_sn) for block in blocks]
     # A block that does not decode, or that carries neither power container,
     # leaves the frame unable to say what the list holds. No setpoint is
     # published or cleared from it: one corrupt block would otherwise wipe a
@@ -1181,7 +1254,7 @@ def _finalize_task(result: dict[str, Any]) -> None:
             result[f"{prefix}end_min"] = (window_raw >> 16) & 0xFFFF
 
 
-def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
+def _finalize(parsed: dict[str, Any], device_sn: str | None) -> dict[str, Any]:
     """Normalize units and derive the convenience values entities read."""
     result = dict(parsed)
 
@@ -1318,7 +1391,7 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
             out += float(batt_to_socket)
         result["batt_w"] = into - out
 
-    _finalize_task(result)
+    _finalize_task(result, device_sn)
 
     batt_w = result.get("batt_w")
     if isinstance(batt_w, (int, float)):
@@ -1520,7 +1593,9 @@ def _pdata_candidates(header: dict[str, Any]) -> list[bytes]:
     return [bytes(value ^ xor_key for value in pdata), pdata]
 
 
-def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
+def parse_stream_ac5000_message(
+    payload: bytes, *, device_sn: str | None = None, task_reply_seq: int | None = None
+) -> dict[str, Any] | None:
     """Parse a STREAM AC 5000 protobuf frame into flat sensor keys."""
     try:
         headers, _ = decode_header_message(payload)
@@ -1528,6 +1603,7 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
             return None
 
         merged: dict[str, Any] = {}
+        requested_tasks: dict[str, Any] | None = None
         for header in headers:
             cmd_key = (int(header.get("cmd_func", -1)), int(header.get("cmd_id", -1)))
             tree = _ES22_TREE.get(cmd_key)
@@ -1560,6 +1636,17 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                 for parent, child, marker in _EMPTY_GROUP_CLEARS.get(cmd_key, ()):
                     if parent in seen_groups and child not in seen_groups:
                         decoded[marker] = True
+                if (
+                    task_reply_seq is not None
+                    and header.get("seq") == task_reply_seq
+                    and ("_task_blocks" in decoded or "_task_list_empty" in decoded)
+                    and requested_tasks is None
+                ):
+                    requested_tasks = {
+                        key: decoded[key]
+                        for key in ("_task_blocks", "_task_list_empty")
+                        if key in decoded
+                    }
                 pv_blocks = decoded.pop("_pv_blocks", None)
                 if pv_blocks:
                     by_serial: dict[str, dict[str, Any]] = {}
@@ -1600,5 +1687,12 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
     if not merged:
         return None
 
-    finalized = _finalize(merged)
+    if requested_tasks is not None:
+        # A bundle can also carry a copy under another sequence. Use the
+        # list from the answer to our request, without merging the copies.
+        merged.pop("_task_blocks", None)
+        merged.pop("_task_list_empty", None)
+        merged.update(requested_tasks)
+        merged[TASK_REPLY_SEQ_KEY] = task_reply_seq
+    finalized = _finalize(merged, device_sn)
     return finalized or None

@@ -417,6 +417,8 @@ WHOLE_DAY_CHARGE: dict[str, Any] = {
     "scheduled_charge_task_count": 1,
     "scheduled_charge_settable_count": 1,
     "scheduled_task_slot_max": 1,
+    "scheduled_task_echo": {1: {"charge_source": 1}},
+    "scheduled_tasks": [{"slot": 1, "kind": "charge"}],
 }
 
 
@@ -672,7 +674,11 @@ class TestPowerSetpoints:
     ) -> None:
         """Two whole-day tasks overlap and the device then acts on neither."""
         data = dict(
-            WHOLE_DAY_CHARGE, scheduled_charge_task_slot=2, scheduled_task_slot_max=2
+            WHOLE_DAY_CHARGE,
+            scheduled_charge_task_slot=2,
+            scheduled_task_slot_max=2,
+            scheduled_task_echo={2: {"charge_source": 1}},
+            scheduled_tasks=[{"slot": 2, "kind": "charge"}],
         )
         coordinator = _coordinator(hass, enhanced_config_entry, data=data)
         entity = _number(coordinator, "scheduled_discharge_power_w")

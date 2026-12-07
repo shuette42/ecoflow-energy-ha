@@ -954,7 +954,7 @@ class EcoFlowMQTTClient:
         )
         return self.publish(topic, payload, qos=1)
 
-    def send_get_all(self) -> bool:
+    def send_get_all(self, seq: int = 0) -> bool:
         """Send a protobuf get-all request to fetch full device state.
 
         Used for non-Enhanced devices (SmartPlug, Delta) connected via
@@ -967,7 +967,7 @@ class EcoFlowMQTTClient:
         from .energy_stream import build_device_get_all_payload
 
         topic = f"/app/{self._user_id}/{self._device_sn}/thing/property/get"
-        payload = build_device_get_all_payload()
+        payload = build_device_get_all_payload(seq)
         sent = self.publish(topic, payload, qos=1)
         if sent:
             self.last_get_all_at = time.monotonic()

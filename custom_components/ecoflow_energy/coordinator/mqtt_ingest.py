@@ -671,7 +671,11 @@ class MqttIngestMixin(_Base):
                 if self.device_type == DEVICE_TYPE_STREAM:
                     return self._parse_stream_proto(payload)
                 if self.device_type == DEVICE_TYPE_STREAM_AC5000:
-                    return parse_stream_ac5000_message(payload)
+                    return parse_stream_ac5000_message(
+                        payload,
+                        device_sn=self.device_sn,
+                        task_reply_seq=self._stream_charge_request_seq,
+                    )
                 if self.device_type == DEVICE_TYPE_SMART_METER:
                     return parse_smart_meter_message(payload)
                 if self.device_type == DEVICE_TYPE_SOLAR_TRACKER:
@@ -836,7 +840,9 @@ class MqttIngestMixin(_Base):
                 # Same reason: an ES22 shares (32, 2) and (32, 50) with the
                 # Delta 3 generation but means different things by them.
                 if self.device_type == DEVICE_TYPE_STREAM_AC5000:
-                    return parse_stream_ac5000_message(payload)
+                    return parse_stream_ac5000_message(
+                        payload, device_sn=self.device_sn
+                    )
                 # The meter shares (254, 21) with the Stream AC Pro and means
                 # a different set of fields by it, so it routes by device type
                 # before any registry lookup, for the same reason as above.

@@ -865,10 +865,10 @@ class EcoFlowStreamTaskSwitch(
                 self._slot, self._kind, turn_on
             )
         except DeviceValueNotReported:
-            if not isinstance(
+            if self._task() is not None or not isinstance(
                 (self.coordinator.data or {}).get("scheduled_tasks"), list
             ):
-                # No list decoded yet: temporary.
+                # The list or the current task's write settings are pending.
                 raise_set_not_ready(self.entity_id)
             # The list is known and this task is not in it any more.
             raise_set_gone(self.entity_id)

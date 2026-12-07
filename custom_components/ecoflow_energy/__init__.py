@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -554,6 +555,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
 
     devices = entry.data.get(CONF_DEVICES, [])
     coordinators: dict[str, EcoFlowDeviceCoordinator] = {}
+    stream_task_lock = asyncio.Lock()
 
     is_enhanced = entry.data.get(CONF_MODE) == MODE_ENHANCED
     enhanced_count = len(devices) if is_enhanced else 0
@@ -678,7 +680,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
             )
             continue
         device_info = {**device_info, "device_type": device_type}
-        coordinator = EcoFlowDeviceCoordinator(hass, entry, device_info)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, entry, device_info, stream_task_lock=stream_task_lock
+        )
         await coordinator.async_setup()
         # First refresh - raises ConfigEntryNotReady on failure so HA retries.
         # Partial-setup cleanup is handled by HA core: the coordinator
