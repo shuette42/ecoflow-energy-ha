@@ -83,6 +83,7 @@ class _StreamChargeWrite:
     slot: int
     enabled: bool
     members: tuple[ChargeTaskMember, ...]
+    echo: dict[str, Any]
     sent_at: float = field(default_factory=time.monotonic)
 
 
@@ -1652,16 +1653,18 @@ class SetCommandsMixin(_Base):
         async with self._stream_task_lock, self._device_config_lock:
             if self._shutdown:
                 return False
-            if kind == "charge":
-                current_slot = as_known_int(
-                    (self.data or {}).get("scheduled_charge_task_slot")
-                )
-                for slot in tuple(self._stream_charge_writes):
-                    if current_slot is None or slot == current_slot:
-                        await self._async_wait_for_stream_charge_write(slot)
-                if self._shutdown:
-                    return False
             data = self.data or {}
+            if kind == "charge":
+                while self._stream_charge_writes:
+                    slot = as_known_int(data.get("scheduled_charge_task_slot"))
+                    if slot is None:
+                        slot = next(iter(self._stream_charge_writes))
+                    report = await self._async_wait_for_stream_charge_write(slot)
+                    if self._shutdown:
+                        return False
+                    if report is None:
+                        break
+                    data = report
             task_count = as_known_int(data.get(f"scheduled_{kind}_task_count"))
             settable = as_known_int(data.get(f"scheduled_{kind}_settable_count"))
             if task_count is None or settable is None:
@@ -1787,11 +1790,12 @@ class SetCommandsMixin(_Base):
         async with self._stream_task_lock, self._device_config_lock:
             if self._shutdown:
                 return False
+            report = None
             if kind == "charge":
-                await self._async_wait_for_stream_charge_write(slot)
+                report = await self._async_wait_for_stream_charge_write(slot)
                 if self._shutdown:
                     return False
-            data = self.data or {}
+            data = report if report is not None else (self.data or {})
             tasks = data.get("scheduled_tasks")
             echoes = data.get("scheduled_task_echo")
             if not isinstance(tasks, list) or not isinstance(echoes, dict):
@@ -1874,7 +1878,7 @@ class SetCommandsMixin(_Base):
             sent = await self._async_send_stream_task(
                 payload,
                 f"stream_ac5000_{kind}_task_enabled",
-                _StreamChargeWrite(slot, enabled, members) if members else None,
+                _StreamChargeWrite(slot, enabled, members, echo) if members else None,
             )
             if sent and not self._shutdown:
                 return True
@@ -2035,10 +2039,10 @@ class SetCommandsMixin(_Base):
             # number is seconds away, and a removal must not name a guess.
             raise DeviceValueNotReported(f"scheduled_{kind}_task_slot")
         if kind == "charge":
-            echo = self._stream_ac5000_charge_echo(data, slot)
+            task = self._stream_ac5000_charge_task(data, slot)
             if (
-                echo is None
-                or "charge_members" in echo
+                task is None
+                or "charge_members" in task[1]
                 or slot in self._stream_charge_writes
             ):
                 return None
@@ -2057,46 +2061,57 @@ class SetCommandsMixin(_Base):
                     sibling._stream_charge_writes[write.slot] = write
         return await self.async_send_proto_set_command(payload, label=label)
 
-    async def _async_wait_for_stream_charge_write(self, slot: int) -> None:
+    async def _async_wait_for_stream_charge_write(
+        self, slot: int
+    ) -> dict[str, Any] | None:
+        """Settle a pending update and return the report safe to build on."""
         write = self._stream_charge_writes.get(slot)
         if write is None:
-            return
+            return None
 
-        def matches() -> bool:
-            data = self.data or {}
-            echoes = data.get("scheduled_task_echo")
-            echo = echoes.get(slot) if isinstance(echoes, dict) else None
-            members = echo.get("charge_members", ()) if isinstance(echo, dict) else ()
-            tasks = data.get("scheduled_tasks")
+        def matches(data: dict[str, Any]) -> bool:
+            task = self._stream_ac5000_charge_task(data, slot)
+            if task is None:
+                return False
+            entry, echo = task
             return (
-                set(members) == set(write.members)
-                and isinstance(tasks, list)
-                and any(
-                    task["slot"] == slot
-                    and task["kind"] == "charge"
-                    and task["enabled"] is write.enabled
-                    for task in tasks
+                entry["enabled"] is write.enabled
+                and set(echo.get("charge_members", ())) == set(write.members)
+                and all(
+                    echo.get(key) == value
+                    for key, value in write.echo.items()
+                    if key != "charge_members"
                 )
             )
 
-        if not matches():
+        report = self.data or {}
+        if self._stream_charge_report_at < write.sent_at or not matches(report):
             client = self._mqtt_client
             if client is None or not client.is_connected():
                 raise DeviceValueNotReported("scheduled charge task readback")
-            fresh_report = asyncio.Event()
+            fresh_report: asyncio.Future[dict[str, Any]] = (
+                self.hass.loop.create_future()
+            )
+            correlated_report: dict[str, Any] | None = None
 
             def on_report() -> None:
+                nonlocal correlated_report
                 data = self.data or {}
                 if (
-                    "scheduled_task_echo" in self.last_applied_keys
-                    and isinstance(data.get("scheduled_tasks"), list)
-                    and (
-                        matches()
-                        or self._stream_charge_reply_seq
-                        == self._stream_charge_request_seq
-                    )
+                    "scheduled_task_echo" not in self.last_applied_keys
+                    or not isinstance(data.get("scheduled_tasks"), list)
                 ):
-                    fresh_report.set()
+                    return
+                if (
+                    correlated_report is None
+                    and self._stream_charge_request_seq is not None
+                    and self._stream_charge_reply_seq == self._stream_charge_request_seq
+                ):
+                    correlated_report = dict(data)
+                if not fresh_report.done() and (
+                    correlated_report is not None or matches(data)
+                ):
+                    fresh_report.set_result(dict(data))
 
             remove_listener = self.async_add_listener(on_report)
             try:
@@ -2105,7 +2120,6 @@ class SetCommandsMixin(_Base):
                 # explicit request may settle a different reported value.
                 async with asyncio.timeout(2 * STREAM_AC5000_TASK_ENABLED_HOLD_S):
                     while True:
-                        fresh_report.clear()
                         seq = secrets.randbelow(0x7FFFFFFE) + 1
                         self._stream_charge_request_seq = seq
                         requested_at = time.monotonic()
@@ -2115,18 +2129,27 @@ class SetCommandsMixin(_Base):
                             raise DeviceValueNotReported(
                                 "scheduled charge task readback"
                             )
-                        await fresh_report.wait()
-                        if matches():
+                        report = await fresh_report
+                        # The requested reply may arrive behind a matching
+                        # push before the waiter resumes. Use its own data.
+                        if correlated_report is not None:
+                            report = correlated_report
+                        if matches(report):
                             break
-                        if (
-                            self._stream_charge_reply_seq == seq
-                            and requested_at - write.sent_at
-                            >= STREAM_AC5000_TASK_ENABLED_HOLD_S
+                        if requested_at - write.sent_at >= (
+                            STREAM_AC5000_TASK_ENABLED_HOLD_S
                         ):
-                            echo = self._stream_ac5000_charge_echo(
-                                self.data or {}, slot
-                            )
-                            members = echo.get("charge_members", ()) if echo else ()
+                            charge_slots = {
+                                task["slot"]
+                                for task in report["scheduled_tasks"]
+                                if task["kind"] == "charge"
+                            }
+                            if slot not in charge_slots and None not in charge_slots:
+                                # A complete answer confirms the old charge
+                                # slot is gone, so a new task can be added.
+                                break
+                            task = self._stream_ac5000_charge_task(report, slot)
+                            members = task[1].get("charge_members", ()) if task else ()
                             if {member.serial for member in members} != {
                                 member.serial for member in write.members
                             }:
@@ -2142,19 +2165,20 @@ class SetCommandsMixin(_Base):
                                 - time.monotonic(),
                             )
                         )
-                        if matches():
-                            break
+                        correlated_report = None
+                        fresh_report = self.hass.loop.create_future()
             except TimeoutError:
                 raise DeviceValueNotReported("scheduled charge task readback") from None
             finally:
                 self._stream_charge_request_seq = None
                 remove_listener()
         self._stream_charge_writes.pop(slot, None)
+        return report
 
     @staticmethod
-    def _stream_ac5000_charge_echo(
+    def _stream_ac5000_charge_task(
         data: dict[str, Any], slot: int
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         echoes = data.get("scheduled_task_echo")
         tasks = data.get("scheduled_tasks")
         if not isinstance(echoes, dict) or not isinstance(tasks, list):
@@ -2166,7 +2190,7 @@ class SetCommandsMixin(_Base):
             and listed[0].get("kind") == "charge"
             and isinstance(echo, dict)
         ):
-            return echo
+            return listed[0], echo
         return None
 
     def _stream_ac5000_charge_members(
@@ -2232,12 +2256,19 @@ class SetCommandsMixin(_Base):
         time_param = as_known_int(data.get(f"{prefix}time_param"))
         self._warn_unless_custom_mode(kind, data)
         soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
-        members: tuple[ChargeTaskMember, ...] = ()
+        write = None
         if kind == "charge":
-            echo = self._stream_ac5000_charge_echo(data, slot)
-            if echo is None:
+            task = self._stream_ac5000_charge_task(data, slot)
+            if task is None:
                 raise DeviceValueNotReported("scheduled charge task members")
+            entry, echo = task
             members = self._stream_ac5000_charge_members(echo, power_w)
+            if members:
+                # The flat enabled value can still hold an optimistic toggle.
+                enabled = entry["enabled"]
+                if not isinstance(enabled, bool):
+                    raise DeviceValueNotReported(f"{prefix}enabled")
+                write = _StreamChargeWrite(slot, enabled, members, echo)
         payload = build_task_payload(
             kind,
             start,
@@ -2250,9 +2281,9 @@ class SetCommandsMixin(_Base):
             task_slot=slot,
             time_mode=time_mode,
             time_param=0 if time_param is None else time_param,
-            charge_members=members,
+            charge_members=write.members if write is not None else (),
         )
-        return payload, _StreamChargeWrite(slot, enabled, members) if members else None
+        return payload, write
 
     async def async_send_proto_set_command(
         self,

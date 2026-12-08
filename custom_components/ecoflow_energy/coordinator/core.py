@@ -448,6 +448,7 @@ class EcoFlowDeviceCoordinator(
         self._stream_charge_writes: dict[int, _StreamChargeWrite] = {}
         self._stream_charge_request_seq: int | None = None
         self._stream_charge_reply_seq: int | None = None
+        self._stream_charge_report_at = 0.0
         # One device write (PowerPulse 2 start/stop and settings, ADR-009;
         # PowerGlow, PLAN-190): serializes the check-and-publish so a second
         # press cannot slip past the in-progress check before the first one's

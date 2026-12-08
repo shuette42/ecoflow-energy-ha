@@ -54,8 +54,12 @@ def _readback(
         + encode_field_bytes(7, encode_varint((end << 16) | start))
         + encode_field_bytes(8, charge)
     )
+    return _task_reply(encode_field_bytes(1, task), seq)
+
+
+def _task_reply(tasks: bytes, seq: int) -> bytes:
     header = (
-        encode_field_bytes(1, encode_field_bytes(40, encode_field_bytes(1, task)))
+        encode_field_bytes(1, encode_field_bytes(40, tasks))
         + encode_field_varint(8, 254)
         + encode_field_varint(9, 39)
         + encode_field_varint(14, seq)
@@ -264,6 +268,94 @@ async def test_a_reply_that_lost_a_member_cannot_enable_a_single_member_write(
     assert err.value.translation_key == "set_command_not_ready"
     assert SLOT in second._stream_charge_writes
     _sender(second).assert_not_awaited()
+
+
+async def test_cached_peer_state_cannot_confirm_a_write_with_new_hours(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback(enabled=True))
+    start, end = 1380, 420
+    _apply(first, _readback(enabled=True, start=start, end=end))
+    switch = EcoFlowStreamTaskSwitch(first, SLOT, "charge")
+    switch.async_write_ha_state = MagicMock()  # type: ignore[misc]
+    await switch.async_turn_on()
+    second._mqtt_client = MagicMock()
+
+    def report_current_schedule(seq: int) -> bool:
+        reply = _readback(enabled=True, start=start, end=end, seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, second, reply)
+        return True
+
+    second._mqtt_client.send_get_all.side_effect = report_current_schedule
+    await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+    fields, members = _write(second)
+    assert fields[7] == encode_varint((end << 16) | start)
+    assert members == _settings((MEMBERS[0], (UNIT_B, 82, 1400)))
+    second._mqtt_client.send_get_all.assert_called_once()
+
+
+@pytest.mark.parametrize("push_first", [False, True])
+async def test_a_correlated_reply_is_kept_with_its_task_snapshot(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, push_first: bool
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    second._stream_charge_writes[SLOT] = replace(
+        second._stream_charge_writes[SLOT], sent_at=0.0
+    )
+    client = MagicMock()
+    second._mqtt_client = client
+    reported = ((UNIT_A, 95, 1300), MEMBERS[1])
+    start, end = 1380, 420
+
+    def deliver_reports(seq: int) -> None:
+        if push_first:
+            _apply(second, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+        _apply(second, _readback(True, reported, start=start, end=end, seq=seq))
+        if not push_first:
+            _apply(second, _readback())
+        second._apply_data({"batt_w": 100.0})
+
+    def report_current_schedule(seq: int) -> bool:
+        if client.send_get_all.call_count > 1:
+            return False
+        hass.loop.call_soon_threadsafe(deliver_reports, seq)
+        return True
+
+    client.send_get_all.side_effect = report_current_schedule
+    await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+    client.send_get_all.assert_called_once()
+    fields, members = _write(second)
+    assert fields[3] == 1
+    assert fields[7] == encode_varint((end << 16) | start)
+    assert members == _settings((reported[0], (UNIT_B, 82, 1400)))
+
+
+async def test_confirmed_deletion_allows_a_replacement_charge_task(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, _second = _pair(hass, enhanced_config_entry, _readback())
+    number = _number(first, "scheduled_charge_power_w")
+    await number.async_set_native_value(1200)
+    _sender(first).reset_mock()
+    first._stream_charge_writes[SLOT] = replace(
+        first._stream_charge_writes[SLOT], sent_at=0.0
+    )
+    _apply(first, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+    _apply(first, _task_reply(b"", seq=1))
+    first._mqtt_client = MagicMock()
+
+    def report_empty_schedule(seq: int) -> bool:
+        hass.loop.call_soon_threadsafe(_apply, first, _task_reply(b"", seq))
+        return True
+
+    first._mqtt_client.send_get_all.side_effect = report_empty_schedule
+    await number.async_set_native_value(1400)
+    first._mqtt_client.send_get_all.assert_called_once()
+    assert SLOT not in first._stream_charge_writes
+    fields, members = _write(first)
+    assert fields[1] == 1  # Add, using the now-empty task list.
+    assert members == _settings(((UNIT_A, 100, 1400),))
 
 
 @pytest.mark.parametrize("members", [(MEMBERS[1],), (MEMBERS[0], MEMBERS[0])])
