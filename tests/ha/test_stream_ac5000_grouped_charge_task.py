@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -25,6 +26,7 @@ from .test_stream_ac5000_entities import ES22_DEVICE
 
 UNIT_A = "ES21TEST00000001"
 UNIT_B = "ES21TEST00000002"
+UNIT_C = "ES21TEST00000003"
 SLOT = 1
 DAY = 1037584
 MEMBERS = ((UNIT_A, 95, 1500), (UNIT_B, 82, 1700))
@@ -32,7 +34,7 @@ MEMBERS = ((UNIT_A, 95, 1500), (UNIT_B, 82, 1700))
 
 def _readback(
     enabled: bool = False,
-    members: tuple[tuple[str, int, int], ...] = MEMBERS,
+    members: tuple[tuple[str, int | None, int], ...] = MEMBERS,
     *,
     start: int = 1320,
     end: int = 360,
@@ -41,7 +43,9 @@ def _readback(
 ) -> bytes:
     charge = encode_field_varint(1, 1)
     for serial, soc, power in members:
-        block = encode_field_bytes(1, serial.encode()) + encode_field_varint(2, soc)
+        block = encode_field_bytes(1, serial.encode())
+        if soc is not None:
+            block += encode_field_varint(2, soc)
         if power:
             block += encode_field_varint(3, power)
         charge += encode_field_bytes(3, block)
@@ -67,8 +71,12 @@ def _task_reply(tasks: bytes, seq: int) -> bytes:
     return encode_field_bytes(1, header)
 
 
-def _apply(coordinator: EcoFlowDeviceCoordinator, payload: bytes) -> None:
-    parsed = coordinator._parse_message("/thing/property/get_reply", payload)
+def _apply(
+    coordinator: EcoFlowDeviceCoordinator,
+    payload: bytes,
+    topic: str = "/thing/property/get_reply",
+) -> None:
+    parsed = coordinator._parse_message(topic, payload)
     assert parsed is not None
     coordinator._apply_data(parsed)
 
@@ -247,7 +255,41 @@ async def test_an_uncorrelated_old_report_cannot_settle_a_grouped_write(
     assert _write(second)[1] == _settings((MEMBERS[0], (UNIT_B, 82, 1400)))
 
 
-async def test_a_reply_that_lost_a_member_cannot_enable_a_single_member_write(
+@pytest.mark.parametrize("peer_members", [(), ((UNIT_C, 88, 600),)])
+async def test_a_replacement_at_the_same_slot_can_be_edited_on_retry(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    peer_members: tuple[tuple[str, int, int], ...],
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    second._stream_charge_writes[SLOT] = replace(
+        second._stream_charge_writes[SLOT], sent_at=0.0
+    )
+    client = MagicMock()
+    second._mqtt_client = client
+    replacement = (MEMBERS[1], *peer_members)
+
+    def report_replacement(seq: int) -> bool:
+        reply = _readback(members=replacement, seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, second, reply)
+        return True
+
+    client.send_get_all.side_effect = report_replacement
+    number = _number(second, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1400)
+    assert err.value.translation_key == "set_command_not_ready"
+    _sender(second).assert_not_awaited()
+
+    # A delayed report for the old group must not become the base of the retry.
+    _apply(second, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+    await number.async_set_native_value(1400)
+    assert client.send_get_all.call_count == 2
+    assert _write(second)[1] == _settings(((UNIT_B, 82, 1400), *peer_members))
+
+
+async def test_incomplete_replacement_does_not_clear_the_old_group_guard(
     hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
@@ -257,17 +299,97 @@ async def test_a_reply_that_lost_a_member_cannot_enable_a_single_member_write(
     )
     second._mqtt_client = MagicMock()
 
-    def report_reduced_schedule(seq: int) -> bool:
-        reply = _readback(members=(MEMBERS[1],), seq=seq)
+    def report_incomplete(seq: int) -> bool:
+        reply = _readback(members=((UNIT_B, None, 1700),), seq=seq)
         hass.loop.call_soon_threadsafe(_apply, second, reply)
         return True
 
-    second._mqtt_client.send_get_all.side_effect = report_reduced_schedule
-    with pytest.raises(HomeAssistantError) as err:
-        await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
-    assert err.value.translation_key == "set_command_not_ready"
-    assert SLOT in second._stream_charge_writes
+    second._mqtt_client.send_get_all.side_effect = report_incomplete
+    number = _number(second, "scheduled_charge_power_w")
+    for _ in range(2):
+        with pytest.raises(HomeAssistantError) as err:
+            await number.async_set_native_value(1400)
+        assert err.value.translation_key == "set_command_not_ready"
     _sender(second).assert_not_awaited()
+
+
+async def test_old_group_cannot_return_after_editing_a_singleton_replacement(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    second._stream_charge_writes[SLOT] = replace(
+        second._stream_charge_writes[SLOT], sent_at=0.0
+    )
+    client = MagicMock()
+    second._mqtt_client = client
+    power = 1700
+
+    def deliver(seq: int) -> None:
+        _apply(second, _readback(members=((UNIT_B, 82, power),), seq=seq))
+        _apply(second, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+
+    def report_replacement(seq: int) -> bool:
+        hass.loop.call_soon_threadsafe(deliver, seq)
+        return True
+
+    client.send_get_all.side_effect = report_replacement
+    number = _number(second, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1400)
+    assert err.value.translation_key == "set_command_not_ready"
+    await number.async_set_native_value(1400)
+    assert _write(second)[1] == _settings(((UNIT_B, 82, 1400),))
+
+    _sender(second).reset_mock()
+    power = 1400
+    await number.async_set_native_value(1300)
+    assert _write(second)[1] == _settings(((UNIT_B, 82, 1300),))
+    assert client.send_get_all.call_count == 3
+
+
+@pytest.mark.parametrize("peer_members", [(), ((UNIT_C, 88, 600),)])
+@pytest.mark.parametrize("observer_survives", [True, False])
+async def test_a_replacement_invalidates_the_old_members_cached_confirmation(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    observer_survives: bool,
+    peer_members: tuple[tuple[str, int, int], ...],
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    pending = replace(first._stream_charge_writes[SLOT], sent_at=0.0)
+    first._stream_charge_writes[SLOT] = second._stream_charge_writes[SLOT] = pending
+    _sender(first).reset_mock()
+    observer, peer = (second, first) if observer_survives else (first, second)
+    _apply(peer, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+
+    client = MagicMock()
+    first._mqtt_client = second._mqtt_client = client
+    coordinator = observer
+
+    def report_replacement(seq: int) -> bool:
+        reply = _readback(members=(MEMBERS[1], *peer_members), seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, coordinator, reply)
+        return True
+
+    client.send_get_all.side_effect = report_replacement
+    with pytest.raises(HomeAssistantError) as err:
+        await _number(observer, "scheduled_charge_power_w").async_set_native_value(1400)
+    assert err.value.translation_key == "set_command_not_ready"
+    _sender(observer).assert_not_awaited()
+
+    coordinator = peer
+    number = _number(peer, "scheduled_charge_power_w")
+    if observer_survives:
+        with pytest.raises(HomeAssistantError) as err:
+            await number.async_set_native_value(1400)
+        assert err.value.translation_key == "set_command_not_ready"
+        _sender(peer).assert_not_awaited()
+    else:
+        await number.async_set_native_value(1400)
+        assert _write(peer)[1] == _settings(((UNIT_B, 82, 1400), *peer_members))
+    assert client.send_get_all.call_count == 2
 
 
 async def test_cached_peer_state_cannot_confirm_a_write_with_new_hours(
@@ -329,6 +451,44 @@ async def test_a_correlated_reply_is_kept_with_its_task_snapshot(
     assert fields[3] == 1
     assert fields[7] == encode_varint((end << 16) | start)
     assert members == _settings((reported[0], (UNIT_B, 82, 1400)))
+
+
+async def test_matching_push_cannot_finish_an_explicit_read(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    second._stream_charge_writes[SLOT] = replace(
+        second._stream_charge_writes[SLOT], sent_at=0.0
+    )
+    client = MagicMock()
+    client.send_get_all.return_value = True
+    second._mqtt_client = client
+    requested: asyncio.Future[int] = hass.loop.create_future()
+
+    async def publish(func: Callable[[int], bool], seq: int) -> bool:
+        assert func(seq)
+        requested.set_result(seq)
+        return True
+
+    members = ((UNIT_A, 95, 1200), MEMBERS[1])
+    start, end = 1380, 420
+    with patch.object(hass, "async_add_executor_job", side_effect=publish):
+        edit = asyncio.create_task(
+            _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+        )
+        seq = await requested
+        _apply(second, _readback(members=members), f"/app/device/property/{UNIT_B}")
+        await asyncio.sleep(0)
+        published_early = _sender(second).await_count
+        _apply(second, _readback(members=members, start=start, end=end, seq=seq))
+        await edit
+
+    fields, blocks = _write(second)
+    assert fields[7] == encode_varint((end << 16) | start)
+    assert blocks == _settings((members[0], (UNIT_B, 82, 1400)))
+    assert published_early == 0
+    client.send_get_all.assert_called_once()
 
 
 async def test_confirmed_deletion_allows_a_replacement_charge_task(

@@ -904,14 +904,23 @@ def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
             _walk(
                 blocks[0], _TASK_TREE[8][3], task, seen, f"{_TASK_CHARGE_MEMBER_PATH}."
             )
-            member_serial = next(
-                (
-                    _serial_text(raw)
-                    for field, wire_type, raw in _iter_fields(blocks[0])
-                    if (field, wire_type) == (1, 2)
-                ),
-                None,
+            member = _decode_charge_member(blocks[0])
+            member_serial = (
+                member.serial
+                if member is not None
+                else next(
+                    (
+                        _serial_text(raw)
+                        for field, wire_type, raw in _iter_fields(blocks[0])
+                        if (field, wire_type) == (1, 2)
+                    ),
+                    None,
+                )
             )
+            if member is not None and device_sn is not None:
+                # The complete block identifies a replacement even if the
+                # report reaches a unit that was removed from the task.
+                task["_charge_member"] = member
             if device_sn is not None and member_serial not in (None, device_sn):
                 # This task names another unit. A local write must never
                 # replace that unit's block with ours.
@@ -1129,6 +1138,8 @@ def _task_echo(task: dict[str, Any]) -> dict[str, Any]:
     }
     if "_charge_members" in task:
         echo["charge_members"] = task["_charge_members"]
+    if "_charge_member" in task:
+        echo["charge_member"] = task["_charge_member"]
     return echo
 
 
