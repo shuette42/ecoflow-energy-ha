@@ -85,6 +85,7 @@ class _StreamChargeWrite:
     members: tuple[ChargeTaskMember, ...]
     echo: dict[str, Any]
     sent_at: float = field(default_factory=time.monotonic)
+    # An empty set disallows a cached match until a complete task is reported.
     replacement_members: frozenset[str] | None = None
 
 
@@ -2060,11 +2061,13 @@ class SetCommandsMixin(_Base):
     async def _async_send_stream_task(
         self, payload: bytes, label: str, write: _StreamChargeWrite | None
     ) -> bool:
+        if not await self.async_send_proto_set_command(payload, label=label):
+            return False
         if write is not None:
             # A sibling may still hold the old list when it gets the next
             # command. The MQTT publish result alone does not settle the slot.
             self._remember_stream_charge_write(write)
-        return await self.async_send_proto_set_command(payload, label=label)
+        return True
 
     def _remember_stream_charge_write(
         self, write: _StreamChargeWrite, *, previous: _StreamChargeWrite | None = None
@@ -2165,21 +2168,24 @@ class SetCommandsMixin(_Base):
                                 member.serial
                                 for member in self._stream_reported_charge_members(echo)
                             )
-                            written_members = frozenset(
-                                member.serial for member in write.members
-                            )
-                            if members == (
-                                write.replacement_members or written_members
-                            ):
+                            expected_members = write.replacement_members
+                            if expected_members is None:
+                                expected_members = frozenset(
+                                    member.serial for member in write.members
+                                )
+                            if members and members == expected_members:
                                 break
-                            if members & written_members:
-                                # Refuse the action that saw the change.
-                                # The old group shares the evidence, including
-                                # when a removed unit got the reply first.
+                            if members or write.replacement_members is None:
+                                # An incomplete or unnumbered task cannot
+                                # identify a replacement, but still rules out
+                                # accepting a cached match on either unit.
                                 self._remember_stream_charge_write(
                                     replace(write, replacement_members=members),
                                     previous=write,
                                 )
+                            if members and not expected_members:
+                                # A complete read can settle the ambiguity.
+                                break
                             raise DeviceValueNotReported(
                                 "scheduled charge task members"
                             )

@@ -40,6 +40,7 @@ def _readback(
     end: int = 360,
     repeat: int = 4,
     seq: int = 1,
+    slot: int | None = SLOT,
 ) -> bytes:
     charge = encode_field_varint(1, 1)
     for serial, soc, power in members:
@@ -51,7 +52,7 @@ def _readback(
         charge += encode_field_bytes(3, block)
     task = (
         encode_field_varint(1, 2)
-        + encode_field_varint(2, SLOT)
+        + (encode_field_varint(2, slot) if slot is not None else b"")
         + (encode_field_varint(3, 1) if enabled else b"")
         + encode_field_varint(5, repeat)
         + (encode_field_varint(6, DAY) if repeat == 4 else b"")
@@ -180,31 +181,15 @@ async def test_peer_edit_waits_for_the_first_update_to_be_read_back(
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
     publishing, finish = asyncio.Event(), asyncio.Event()
+    client = MagicMock()
+    client.is_connected.return_value = True
+    second._mqtt_client = client
+    reported = ((UNIT_A, 95, 1200), MEMBERS[1])
 
     async def hold_first_publish(*_args, **_kwargs) -> bool:
         publishing.set()
         await finish.wait()
         return True
-
-    _sender(first).side_effect = hold_first_publish
-    first_edit = asyncio.create_task(
-        first.async_set_stream_ac5000_task_power("charge", 1200)
-    )
-    await publishing.wait()
-    second_edit = asyncio.create_task(
-        _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
-    )
-    await asyncio.sleep(0)
-    _sender(second).assert_not_awaited()
-    finish.set()
-    assert await first_edit
-    with pytest.raises(HomeAssistantError) as err:
-        await second_edit
-    assert err.value.translation_key == "set_command_not_ready"
-    _sender(second).assert_not_awaited()
-
-    reported = ((UNIT_A, 95, 1200), MEMBERS[1])
-    second._mqtt_client = MagicMock()
 
     def report_update(seq: int) -> bool:
         # A coincident second copy in this bundle must not replace the answer.
@@ -212,9 +197,42 @@ async def test_peer_edit_waits_for_the_first_update_to_be_read_back(
         hass.loop.call_soon_threadsafe(_apply, second, reply)
         return True
 
-    second._mqtt_client.send_get_all.side_effect = report_update
-    await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+    async def publish(func: Callable[[int], bool], seq: int) -> bool:
+        return func(seq)
+
+    client.send_get_all.side_effect = report_update
+    _sender(first).side_effect = hold_first_publish
+    with patch.object(hass, "async_add_executor_job", side_effect=publish):
+        first_edit = asyncio.create_task(
+            first.async_set_stream_ac5000_task_power("charge", 1200)
+        )
+        await publishing.wait()
+        second_edit = asyncio.create_task(
+            _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+        )
+        await asyncio.sleep(0)
+        requested_early = client.send_get_all.call_count
+        published_early = _sender(second).await_count
+        finish.set()
+        assert await first_edit
+        await second_edit
+
+    assert requested_early == published_early == 0
+    client.send_get_all.assert_called_once()
     assert _write(second)[1] == _settings((reported[0], (UNIT_B, 82, 1400)))
+
+
+async def test_failed_group_publish_does_not_make_the_peer_wait_for_readback(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    _sender(first).return_value = False
+    assert not await first.async_set_stream_ac5000_task_power("charge", 1200)
+    assert SLOT not in first._stream_charge_writes
+    assert SLOT not in second._stream_charge_writes
+
+    await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+    assert _write(second)[1] == _settings((MEMBERS[0], (UNIT_B, 82, 1400)))
 
 
 async def test_an_uncorrelated_old_report_cannot_settle_a_grouped_write(
@@ -289,28 +307,99 @@ async def test_a_replacement_at_the_same_slot_can_be_edited_on_retry(
     assert _write(second)[1] == _settings(((UNIT_B, 82, 1400), *peer_members))
 
 
-async def test_incomplete_replacement_does_not_clear_the_old_group_guard(
-    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+@pytest.mark.parametrize(("slot", "resolved_slot"), [(SLOT, SLOT), (None, SLOT + 1)])
+async def test_ambiguous_replacement_waits_for_complete_identified_task(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    slot: int | None,
+    resolved_slot: int,
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
     assert await first.async_set_stream_ac5000_task_power("charge", 1200)
     second._stream_charge_writes[SLOT] = replace(
         second._stream_charge_writes[SLOT], sent_at=0.0
     )
-    second._mqtt_client = MagicMock()
+    client = MagicMock()
+    second._mqtt_client = client
+    replacement: tuple[tuple[str, int | None, int], ...] = (
+        (UNIT_B, None if slot == SLOT else 82, 1700),
+    )
 
     def report_incomplete(seq: int) -> bool:
-        reply = _readback(members=((UNIT_B, None, 1700),), seq=seq)
+        reply = _readback(members=replacement, slot=slot, seq=seq)
         hass.loop.call_soon_threadsafe(_apply, second, reply)
         return True
 
-    second._mqtt_client.send_get_all.side_effect = report_incomplete
+    client.send_get_all.side_effect = report_incomplete
     number = _number(second, "scheduled_charge_power_w")
     for _ in range(2):
         with pytest.raises(HomeAssistantError) as err:
             await number.async_set_native_value(1400)
         assert err.value.translation_key == "set_command_not_ready"
     _sender(second).assert_not_awaited()
+
+    # A complete answer can recover, even after a delayed old-group report.
+    # The unnumbered report does not prove that the old slot was deleted.
+    _apply(second, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+    slot = resolved_slot
+    replacement = (MEMBERS[1],)
+    await number.async_set_native_value(1400)
+    assert client.send_get_all.call_count == 3
+    fields, members = _write(second)
+    assert fields[2] == resolved_slot
+    assert members == _settings(((UNIT_B, 82, 1400),))
+
+
+@pytest.mark.parametrize("ambiguous_first", [False, True])
+async def test_disjoint_replacement_invalidates_the_old_group(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, ambiguous_first: bool
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    pending = replace(first._stream_charge_writes[SLOT], sent_at=0.0)
+    first._stream_charge_writes[SLOT] = second._stream_charge_writes[SLOT] = pending
+    _sender(first).reset_mock()
+    _apply(first, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+    client = MagicMock()
+    first._mqtt_client = second._mqtt_client = client
+    coordinator = second
+    replacement: tuple[tuple[str, int | None, int], ...] = ((UNIT_C, 88, 600),)
+
+    def report_replacement(seq: int) -> bool:
+        reply = _readback(members=replacement, seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, coordinator, reply)
+        return True
+
+    client.send_get_all.side_effect = report_replacement
+    second_number = _number(second, "scheduled_charge_power_w")
+    if ambiguous_first:
+        replacement = ((UNIT_C, None, 600),)
+        with pytest.raises(HomeAssistantError) as err:
+            await second_number.async_set_native_value(1400)
+        assert err.value.translation_key == "set_command_not_ready"
+        assert first._stream_charge_writes[SLOT].replacement_members == frozenset()
+        replacement = ((UNIT_C, 88, 600),)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await second_number.async_set_native_value(1400)
+    assert err.value.translation_key == "set_command_not_ready"
+    assert first._stream_charge_writes[SLOT].replacement_members == frozenset({UNIT_C})
+
+    coordinator = first
+    number = _number(first, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1400)
+    assert err.value.translation_key == "set_command_not_ready"
+    assert client.send_get_all.call_count == (3 if ambiguous_first else 2)
+    _sender(first).assert_not_awaited()
+    _sender(second).assert_not_awaited()
+
+    replacement = (MEMBERS[0],)
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1400)
+    assert err.value.translation_key == "set_command_not_ready"
+    await number.async_set_native_value(1400)
+    assert _write(first)[1] == _settings(((UNIT_A, 95, 1400),))
 
 
 async def test_old_group_cannot_return_after_editing_a_singleton_replacement(
