@@ -87,6 +87,7 @@ class _StreamChargeWrite:
     sent_at: float = field(default_factory=time.monotonic)
     # An empty set disallows a cached match until a complete task is reported.
     replacement_members: frozenset[str] | None = None
+    deleted: bool = False
 
 
 # Ocean 2 read-back (Backup Reserve, PLAN-151; Storm Guard, PLAN-192). The read
@@ -1656,6 +1657,7 @@ class SetCommandsMixin(_Base):
             if self._shutdown:
                 return False
             data = self.data or {}
+            settled_charge_slot = None
             if kind == "charge":
                 while self._stream_charge_writes:
                     slot = as_known_int(data.get("scheduled_charge_task_slot"))
@@ -1673,6 +1675,29 @@ class SetCommandsMixin(_Base):
                         # The replacement is safe to edit, but still needs
                         # a guard against delayed reports for the old group.
                         break
+            elif as_known_int(data.get("scheduled_discharge_task_count")) == 0:
+                charge_slot = as_known_int(data.get("scheduled_charge_task_slot"))
+                charge_write = next(
+                    (
+                        write
+                        for write in self._stream_charge_writes.values()
+                        if charge_slot in (None, write.slot)
+                        and len(write.members) == 1
+                        and write.echo.get("charge_source") == 1
+                        and write.echo.get("start_min") == 0
+                        and write.echo.get("end_min") == MINUTES_PER_DAY - 1
+                    ),
+                    None,
+                )
+                if charge_write is not None:
+                    report = await self._async_wait_for_stream_charge_write(
+                        charge_write.slot
+                    )
+                    if self._shutdown:
+                        return False
+                    if report is not None:
+                        data = report
+                        settled_charge_slot = charge_write.slot
             task_count = as_known_int(data.get(f"scheduled_{kind}_task_count"))
             settable = as_known_int(data.get(f"scheduled_{kind}_settable_count"))
             if task_count is None or settable is None:
@@ -1684,7 +1709,9 @@ class SetCommandsMixin(_Base):
             if other_count is None:
                 raise DeviceValueNotReported(f"scheduled_{other}_task_count")
             other_slot = (
-                self._stream_ac5000_whole_day_slot(other, data)
+                self._stream_ac5000_whole_day_slot(
+                    other, data, settled_charge_slot=settled_charge_slot
+                )
                 if other_count == 1
                 else None
             )
@@ -2026,7 +2053,7 @@ class SetCommandsMixin(_Base):
             )
 
     def _stream_ac5000_whole_day_slot(
-        self, kind: str, data: dict[str, Any]
+        self, kind: str, data: dict[str, Any], *, settled_charge_slot: int | None
     ) -> int | None:
         """The number of the kind's task when it is a whole-day task, else None.
 
@@ -2050,12 +2077,18 @@ class SetCommandsMixin(_Base):
             raise DeviceValueNotReported(f"scheduled_{kind}_task_slot")
         if kind == "charge":
             task = self._stream_ac5000_charge_task(data, slot)
-            if (
-                task is None
-                or "charge_members" in task[1]
-                or slot in self._stream_charge_writes
-            ):
+            if task is None or "charge_members" in task[1]:
                 return None
+            if slot in self._stream_charge_writes:
+                # The readback can settle this action without dropping the
+                # guard that protects later actions from delayed group reports.
+                members = self._stream_reported_charge_members(task[1])
+                if (
+                    slot != settled_charge_slot
+                    or len(members) != 1
+                    or members[0].serial != self.device_sn
+                ):
+                    return None
         return slot
 
     async def _async_send_stream_task(
@@ -2159,8 +2192,19 @@ class SetCommandsMixin(_Base):
                             }
                             if slot not in charge_slots and None not in charge_slots:
                                 # A complete answer confirms the old charge
-                                # slot is gone, so a new task can be added.
-                                keep_guard = False
+                                # slot is gone. Peers must fetch a new list
+                                # before using this slot from their own cache.
+                                self._remember_stream_charge_write(
+                                    replace(
+                                        write,
+                                        replacement_members=frozenset(),
+                                        deleted=True,
+                                    ),
+                                    previous=write,
+                                )
+                                keep_guard = (self.data or {}).get(
+                                    "scheduled_tasks"
+                                ) != report["scheduled_tasks"]
                                 break
                             task = self._stream_ac5000_charge_task(report, slot)
                             echo = task[1] if task else {}
@@ -2180,11 +2224,16 @@ class SetCommandsMixin(_Base):
                                 # identify a replacement, but still rules out
                                 # accepting a cached match on either unit.
                                 self._remember_stream_charge_write(
-                                    replace(write, replacement_members=members),
+                                    replace(
+                                        write,
+                                        replacement_members=members,
+                                        deleted=write.deleted and not members,
+                                    ),
                                     previous=write,
                                 )
-                            if members and not expected_members:
-                                # A complete read can settle the ambiguity.
+                            if members and not expected_members and not write.deleted:
+                                # A complete read settles ambiguity. Reusing
+                                # a deleted slot needs a separately confirmed retry.
                                 break
                             raise DeviceValueNotReported(
                                 "scheduled charge task members"
