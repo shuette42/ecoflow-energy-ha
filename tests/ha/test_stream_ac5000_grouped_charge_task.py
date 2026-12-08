@@ -683,7 +683,7 @@ async def test_cancelled_set_still_protects_the_next_edit_until_its_worker_finis
     hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
-    worker_ready, worker_done = asyncio.Event(), asyncio.Event()
+    worker_ready = asyncio.Event()
     release = Event()
     frames: list[bytes] = []
     first_client = MagicMock()
@@ -693,14 +693,11 @@ async def test_cancelled_set_still_protects_the_next_edit_until_its_worker_finis
         payload: bytes, *, wait: bool, on_queued: Callable[[Callable[[], bool]], None]
     ) -> bool:
         hass.loop.call_soon_threadsafe(worker_ready.set)
-        try:
-            if not release.wait(timeout=5):
-                return False
-            on_queued(lambda: False)
-            frames.append(payload)
-            return True
-        finally:
-            hass.loop.call_soon_threadsafe(worker_done.set)
+        if not release.wait(timeout=5):
+            return False
+        on_queued(lambda: False)
+        frames.append(payload)
+        return True
 
     first_client.send_proto_set.side_effect = send
     _sender(
@@ -713,7 +710,12 @@ async def test_cancelled_set_still_protects_the_next_edit_until_its_worker_finis
     number = _number(second, "scheduled_charge_power_w")
 
     # The Home Assistant fixture normally runs executor jobs synchronously.
+    publish_job: asyncio.Task[bool] | None = None
+
     def run_in_worker(target, *args):
+        nonlocal publish_job
+        if publish_job is None:
+            publish_job = asyncio.current_task()
         return hass.loop.run_in_executor(None, target, *args)
 
     with patch.object(hass, "async_add_executor_job", side_effect=run_in_worker):
@@ -733,12 +735,14 @@ async def test_cancelled_set_still_protects_the_next_edit_until_its_worker_finis
             client.send_get_all.assert_not_called()
         finally:
             release.set()
-            await asyncio.wait_for(worker_done.wait(), timeout=2)
+            # The worker may return before asyncio delivers its result to the
+            # shielded publication task. Wait for the task that owns the write.
+            assert publish_job is not None
+            assert await asyncio.wait_for(asyncio.shield(publish_job), timeout=2)
 
         (sent,) = _sender(first).await_args_list
         assert frames == [sent.args[0]]
         assert _write(first)[1] == _settings(((UNIT_A, 95, 1200), MEMBERS[1]))
-        await hass.async_block_till_done()
         reported = ((UNIT_A, 95, 1200), MEMBERS[1])
         await number.async_set_native_value(1400)
 
