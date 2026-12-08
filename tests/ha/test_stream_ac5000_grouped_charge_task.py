@@ -41,6 +41,7 @@ def _readback(
     repeat: int = 4,
     seq: int = 1,
     slot: int | None = SLOT,
+    discharge_slot: int | None = None,
 ) -> bytes:
     charge = encode_field_varint(1, 1)
     for serial, soc, power in members:
@@ -59,7 +60,18 @@ def _readback(
         + encode_field_bytes(7, encode_varint((end << 16) | start))
         + encode_field_bytes(8, charge)
     )
-    return _task_reply(encode_field_bytes(1, task), seq)
+    tasks = encode_field_bytes(1, task)
+    if discharge_slot is not None:
+        discharge = (
+            encode_field_varint(1, 2)
+            + encode_field_varint(2, discharge_slot)
+            + encode_field_varint(3, 1)
+            + encode_field_varint(5, 1)
+            + encode_field_bytes(7, encode_varint(1439 << 16))
+            + encode_field_bytes(9, encode_field_varint(1, 600))
+        )
+        tasks += encode_field_bytes(1, discharge)
+    return _task_reply(tasks, seq)
 
 
 def _task_reply(tasks: bytes, seq: int) -> bytes:
@@ -222,17 +234,68 @@ async def test_peer_edit_waits_for_the_first_update_to_be_read_back(
     assert _write(second)[1] == _settings((reported[0], (UNIT_B, 82, 1400)))
 
 
+@pytest.mark.parametrize("stale_report", [False, True])
 async def test_failed_group_publish_does_not_make_the_peer_wait_for_readback(
-    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, stale_report: bool
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
-    _sender(first).return_value = False
+
+    async def publish_and_time_out(_payload: bytes, *, label: str) -> bool:
+        if stale_report:
+            _apply(first, _readback(), f"/app/device/property/{UNIT_A}")
+        return False
+
+    _sender(first).side_effect = publish_and_time_out
     assert not await first.async_set_stream_ac5000_task_power("charge", 1200)
     assert SLOT not in first._stream_charge_writes
     assert SLOT not in second._stream_charge_writes
 
     await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
     assert _write(second)[1] == _settings((MEMBERS[0], (UNIT_B, 82, 1400)))
+
+
+@pytest.mark.parametrize("edit", ["power", "toggle"])
+async def test_device_confirmed_group_edit_survives_publish_timeout(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, edit: str
+) -> None:
+    old_group = _readback()
+    first, second = _pair(hass, enhanced_config_entry, old_group)
+    enabled = edit == "toggle"
+    confirmed_members = MEMBERS if enabled else ((UNIT_A, 95, 1200), MEMBERS[1])
+
+    async def publish_and_time_out(_payload: bytes, *, label: str) -> bool:
+        _apply(
+            first,
+            _readback(enabled, confirmed_members),
+            f"/app/device/property/{UNIT_A}",
+        )
+        # A delayed report during the same wait must not erase the confirmation.
+        _apply(first, old_group, f"/app/device/property/{UNIT_A}")
+        return False
+
+    _sender(first).side_effect = publish_and_time_out
+    if enabled:
+        accepted = await first.async_set_stream_ac5000_task_enabled(
+            SLOT, "charge", True
+        )
+    else:
+        accepted = await first.async_set_stream_ac5000_task_power("charge", 1200)
+
+    client = MagicMock()
+    second._mqtt_client = client
+
+    def report_confirmed_group(seq: int) -> bool:
+        reply = _readback(enabled, confirmed_members, seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, second, reply)
+        return True
+
+    client.send_get_all.side_effect = report_confirmed_group
+    await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+    fields, members = _write(second)
+    assert members == _settings((confirmed_members[0], (UNIT_B, 82, 1400)))
+    assert fields[3] == int(enabled)
+    assert accepted
+    client.send_get_all.assert_called_once()
 
 
 @pytest.mark.parametrize("confirmation", ["cached", "requested", "newer-settings"])
@@ -653,6 +716,7 @@ async def test_matching_push_cannot_finish_an_explicit_read(
         (SLOT + 1, "empty"),
         (SLOT + 1, "unnumbered"),
         (SLOT + 1, "incomplete"),
+        (SLOT + 1, "publish-timeout"),
     ],
 )
 async def test_confirmed_deletion_allows_a_replacement_charge_task(
@@ -668,7 +732,8 @@ async def test_confirmed_deletion_allows_a_replacement_charge_task(
     first._stream_charge_writes[SLOT] = replace(
         first._stream_charge_writes[SLOT], sent_at=0.0
     )
-    _apply(first, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+    old_group = _readback(members=((UNIT_A, 95, 1200), MEMBERS[1]))
+    _apply(first, old_group)
     _apply(first, _task_reply(b"", seq=1))
     client = MagicMock()
     first._mqtt_client = client
@@ -677,8 +742,30 @@ async def test_confirmed_deletion_allows_a_replacement_charge_task(
         hass.loop.call_soon_threadsafe(_apply, first, _task_reply(b"", seq))
         return True
 
+    def replacement(seq: int, power: int) -> bytes:
+        return _readback(
+            True,
+            ((UNIT_A, 100, power),),
+            start=0,
+            end=1439,
+            repeat=1,
+            seq=seq,
+            slot=reported_slot,
+        )
+
+    if first_reply == "publish-timeout":
+
+        async def confirm_add_then_time_out(_payload: bytes, *, label: str) -> bool:
+            topic = f"/app/device/property/{UNIT_A}"
+            _apply(first, replacement(1, 1400), topic)
+            _apply(first, old_group, topic)
+            return False
+
+        _sender(first).side_effect = confirm_add_then_time_out
+
     client.send_get_all.side_effect = report_empty_schedule
     await number.async_set_native_value(1400)
+    _sender(first).side_effect = None
     client.send_get_all.assert_called_once()
     fields, members = _write(first)
     assert fields[1] == 1  # Add, using the now-empty task list.
@@ -712,15 +799,7 @@ async def test_confirmed_deletion_allows_a_replacement_charge_task(
         _sender(first).assert_not_awaited()
 
     def report_replacement(seq: int) -> bool:
-        reply = _readback(
-            True,
-            ((UNIT_A, 100, replacement_power),),
-            start=0,
-            end=1439,
-            repeat=1,
-            seq=seq,
-            slot=reported_slot,
-        )
+        reply = replacement(seq, replacement_power)
         if (
             first_reply == "empty"
             and replacement_power == 1400
@@ -733,7 +812,6 @@ async def test_confirmed_deletion_allows_a_replacement_charge_task(
     _sender(first).reset_mock()
     client.send_get_all.reset_mock()
     client.send_get_all.side_effect = report_replacement
-    old_group = _readback(members=((UNIT_A, 95, 1200), MEMBERS[1]))
     _apply(first, old_group)
     with patch(
         "custom_components.ecoflow_energy.coordinator.set_commands.asyncio.sleep"
@@ -860,10 +938,22 @@ async def test_confirmed_deletion_invalidates_the_peers_cached_confirmation(
 
 
 @pytest.mark.parametrize(
-    "confirmation", ["cached", "requested", "group", "empty-cache"]
+    ("confirmation", "existing_discharge"),
+    [
+        ("cached", False),
+        ("requested", False),
+        ("group", False),
+        ("empty-cache", False),
+        ("cached", True),
+        ("requested", True),
+        ("group", True),
+    ],
 )
 async def test_discharge_revalidates_a_pending_singleton_before_removal(
-    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, confirmation: str
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    confirmation: str,
+    existing_discharge: bool,
 ) -> None:
     group = _readback(start=0, end=1439, repeat=1)
     first, second = _pair(hass, enhanced_config_entry, group)
@@ -874,9 +964,17 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
     client = MagicMock()
     second._mqtt_client = client
     members: tuple[tuple[str, int, int], ...] = (MEMBERS[1],)
+    discharge_slot = None
 
     def report_task(seq: int) -> bool:
-        reply = _readback(members=members, start=0, end=1439, repeat=1, seq=seq)
+        reply = _readback(
+            members=members,
+            start=0,
+            end=1439,
+            repeat=1,
+            seq=seq,
+            discharge_slot=discharge_slot,
+        )
         hass.loop.call_soon_threadsafe(_apply, second, reply)
         return True
 
@@ -892,12 +990,25 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
     client.send_get_all.reset_mock()
 
     members = ((UNIT_B, 82, 1400),)
+    discharge_slot = SLOT + 1 if existing_discharge else None
     if confirmation == "cached":
-        _apply(second, _readback(members=members, start=0, end=1439, repeat=1))
+        _apply(
+            second,
+            _readback(
+                members=members,
+                start=0,
+                end=1439,
+                repeat=1,
+                discharge_slot=discharge_slot,
+            ),
+        )
     elif confirmation == "empty-cache":
         _apply(second, _task_reply(b"", seq=1))
     else:
-        _apply(second, group)
+        _apply(
+            second,
+            _readback(start=0, end=1439, repeat=1, discharge_slot=discharge_slot),
+        )
     discharge = _number(second, "scheduled_discharge_power_w")
     if confirmation == "group":
         members = MEMBERS
@@ -913,9 +1024,10 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
 
     await discharge.async_set_native_value(500)
     assert client.send_get_all.call_count == (0 if confirmation == "cached" else 1)
-    removed, added = _sender(second).call_args_list
+    removed, written = _sender(second).call_args_list
     assert bytes([0x08, 3, 0x10, SLOT]) in _pdata_of(removed)
-    assert bytes([0x08, 1, 0x10, SLOT + 1]) in _pdata_of(added)
+    operation = 2 if existing_discharge else 1
+    assert bytes([0x08, operation, 0x10, SLOT + 1]) in _pdata_of(written)
 
     # The pre-remove singleton must not authorize a subsequent charge toggle.
     _apply(second, _readback(members=members, start=0, end=1439, repeat=1))
@@ -935,6 +1047,54 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
     assert err.value.translation_key == "set_command_gone"
     client.send_get_all.assert_called_once()
     _sender(second).assert_not_awaited()
+
+
+async def test_discharge_update_removes_a_guarded_charge_at_its_reported_slot(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    group = _readback(start=0, end=1439, repeat=1)
+    first, _second = _pair(hass, enhanced_config_entry, group)
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    first._stream_charge_writes[SLOT] = replace(
+        first._stream_charge_writes[SLOT], sent_at=0.0
+    )
+    client = MagicMock()
+    first._mqtt_client = client
+    _apply(first, _task_reply(b"", seq=1))
+    _sender(first).reset_mock()
+
+    def report_empty_schedule(seq: int) -> bool:
+        hass.loop.call_soon_threadsafe(_apply, first, _task_reply(b"", seq))
+        return True
+
+    client.send_get_all.side_effect = report_empty_schedule
+    assert await first.async_set_stream_ac5000_task_power("charge", 1400)
+    assert _write(first)[0][1] == 1
+    charge_slot, discharge_slot = SLOT + 1, SLOT + 2
+    _apply(first, _readback(start=0, end=1439, repeat=1, discharge_slot=discharge_slot))
+    client.send_get_all.reset_mock()
+    _sender(first).reset_mock()
+
+    def report_assigned_charge_slot(seq: int) -> bool:
+        reply = _readback(
+            True,
+            ((UNIT_A, 100, 1400),),
+            start=0,
+            end=1439,
+            repeat=1,
+            seq=seq,
+            slot=charge_slot,
+            discharge_slot=discharge_slot,
+        )
+        hass.loop.call_soon_threadsafe(_apply, first, reply)
+        return True
+
+    client.send_get_all.side_effect = report_assigned_charge_slot
+    assert await first.async_set_stream_ac5000_task_power("discharge", 500)
+    client.send_get_all.assert_called_once()
+    removed, updated = _sender(first).call_args_list
+    assert bytes([0x08, 3, 0x10, charge_slot]) in _pdata_of(removed)
+    assert bytes([0x08, 2, 0x10, discharge_slot]) in _pdata_of(updated)
 
 
 @pytest.mark.parametrize("members", [(MEMBERS[1],), (MEMBERS[0], MEMBERS[0])])
