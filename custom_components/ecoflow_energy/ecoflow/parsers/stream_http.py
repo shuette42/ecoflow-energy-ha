@@ -150,10 +150,14 @@ STREAM_FEED_IN_MODE_KEY = "feedGridMode"
 STREAM_FEED_IN_STATE_KEY = "feed_in_control_enabled"
 _FEED_IN_MODE_TO_ENABLED: dict[int, bool] = {2: True, 1: False}
 
-# A STREAM Max reported `PANEL_GRID_IN` in 249 pushes (#702).
-# Unrecognized values are reported as unknown.
+# `gridConnectionSta` arrives as the state name in Standard Mode pushes (#702:
+# `PANEL_GRID_IN` on a STREAM Max; `PANEL_FEED_GRID` on a STREAM Max and a
+# `BK02` Stream Micro). Unrecognized values are reported as unknown.
 STREAM_GRID_STATE_KEY = "gridConnectionSta"
-_GRID_STATE_NAMES: dict[str, str] = {"PANEL_GRID_IN": "grid_in"}
+_GRID_STATE_NAMES: dict[str, str] = {
+    "PANEL_GRID_IN": "grid_in",
+    "PANEL_FEED_GRID": "feed_grid",
+}
 
 
 # Every quota key `parse_stream_quota` reads. Anything else in a push is

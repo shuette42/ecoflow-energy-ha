@@ -74,7 +74,7 @@ Full list of all entities created for Stream devices.
 | AC Voltage | V | - | enabled | AC line voltage |
 | AC Current | A | - | enabled | AC line current |
 | AC Frequency | Hz | - | enabled | AC line frequency |
-| Grid Connection State | - | diagnostic | enabled | `feed_grid`, `grid_in`, `not_online` or `invalid`. In Standard Mode, only `grid_in` is recognized so far. Any other reported state shows as unknown. |
+| Grid Connection State | - | diagnostic | enabled | `feed_grid`, `grid_in`, `not_online` or `invalid`. In Standard Mode, `grid_in` and `feed_grid` are recognized so far. Any other reported state shows as unknown. |
 | Feed-in Power Limit | W | diagnostic | enabled | The feed-in cap configured in the EcoFlow app (read-only here) |
 | AC Outlet 1 Power | W | diagnostic | disabled | Power drawn by outlet 1 |
 | AC Outlet 2 Power | W | diagnostic | disabled | Power drawn by outlet 2 |
@@ -163,7 +163,7 @@ The LED control reproduces the app ConfigWrite field `384` with its `from="ios"`
 - Home, grid and total solar values depend on an EcoFlow-compatible meter being paired in the app. Without one they may be absent or misleading, so they ship as disabled diagnostics.
 - The Standard Mode values are read as plain watts. If a power reading looks off by a constant factor compared to the EcoFlow app, please report it with a diagnostics download so the scaling can be corrected.
 - In Standard Mode, AC Grid Connection Power and the AC Outlet 1 State and AC Outlet 2 State sensors come from the regular poll. AC Voltage, AC Current, AC Frequency and AC Outlet 2 Power are filled only when the unit sends them, which the regular poll of a Stream AC Pro, Ultra and Ultra X has not been seen to do. On a STREAM Ultra and a STREAM AC Pro in Standard Mode, an owner still saw AC Voltage and AC Frequency with values on both units and AC Outlet 2 Power on the Ultra, while AC Current stayed unknown on both. AC Grid Connection Power is the unit's own figure in Standard Mode, so on the leading unit of linked units it can differ from what Enhanced Mode shows.
-- In Standard Mode, Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity, Design Capacity, Battery Cycles, Cell Voltage (Max), Cell Voltage (Min), Cell Temp (Max) and Cell Temp (Min) are filled when the device sends readings for pack 0. Feed-in Power Limit is filled whenever the device reports it. Grid Connection State shows `grid_in` when the unit reports `PANEL_GRID_IN`. These updates were observed in Developer API pushes from a STREAM Max (`BK41`). MOSFET Temp (Max), Battery Charge Capacity and Battery Discharge Capacity are filled in Enhanced Mode only.
+- In Standard Mode, Battery Temp, Battery Voltage, Remaining Capacity, Full Capacity, Design Capacity, Battery Cycles, Cell Voltage (Max), Cell Voltage (Min), Cell Temp (Max) and Cell Temp (Min) are filled when the device sends readings for pack 0. Feed-in Power Limit is filled whenever the device reports it. Grid Connection State shows `grid_in` when the unit reports `PANEL_GRID_IN` and `feed_grid` when it reports `PANEL_FEED_GRID`. These updates were observed in Developer API pushes from a STREAM Max (`BK41`), and `PANEL_FEED_GRID` was also observed on a Stream Micro (`BK02`). MOSFET Temp (Max), Battery Charge Capacity and Battery Discharge Capacity are filled in Enhanced Mode only.
 - Linked System Role is read in Enhanced Mode only. Standard Mode never reports it. `Main` and `Secondary` are the unit's own report. A reported 0 is shown as `Not leading`. That reading is an assumption: the value has been seen only on a chained Stream AC Pro. A value outside these three shows as unknown. When the connection to the broker ends, the role shows as unknown until the unit reports it again. After ten minutes without telemetry the sensor shows as unavailable, like every other entity of the unit, and once data flows again the role stays unknown until the unit reports it. After unlinking without a reconnect, the old role can remain until the next disconnect.
 - Switching a device between Standard and Enhanced Mode does not duplicate entities, since both paths produce the same entity keys.
 
@@ -194,7 +194,7 @@ The Stream Micro is a grid-tie solar inverter: two solar strings, one single-pha
 | AC Frequency | Hz | - | enabled | AC line frequency |
 | AC Grid Connection Power | W | - | enabled | Signed grid connection ("Netz-Anschluss": negative = input, positive = output/feed-in) |
 | Grid Connection Power | W | diagnostic | disabled | Raw grid connection reading |
-| Grid Connection State | - | diagnostic | enabled | `feed_grid`, `grid_in`, `not_online` or `invalid`. In Standard Mode, only `grid_in` is recognized so far. Any other reported state shows as unknown. |
+| Grid Connection State | - | diagnostic | enabled | `feed_grid`, `grid_in`, `not_online` or `invalid`. In Standard Mode, `grid_in` and `feed_grid` are recognized so far. Any other reported state shows as unknown. |
 | Feed-in Power Limit | W | diagnostic | enabled | The feed-in cap configured in the EcoFlow app (read-only here) |
 | WiFi Signal | dBm | diagnostic | disabled | Signal strength of the device's WiFi module (negative, closer to zero is better) |
 | LED Brightness | % | diagnostic | disabled | Current LED brightness |
