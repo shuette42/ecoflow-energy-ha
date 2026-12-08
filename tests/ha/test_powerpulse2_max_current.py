@@ -284,7 +284,7 @@ async def test_a_report_during_the_publish_confirms_even_if_the_ack_fails(
         _apply_frame(wallbox, _fixture_frame_hex(0))  # ev_max_current_a -> 11.0
         return False
 
-    oceans[0].async_send_proto_set_command = _report_then_ack_timeout
+    oceans[0].async_send_proto_set_command = _report_then_ack_timeout  # type: ignore[assignment]
 
     await wallbox.async_set_powerpulse_max_current(11)
 
@@ -445,7 +445,7 @@ async def test_a_future_cancelled_at_shutdown_is_not_a_confirmation(
         wallbox._pending_write = None
         return False
 
-    oceans[0].async_send_proto_set_command = _cancelled_at_shutdown
+    oceans[0].async_send_proto_set_command = _cancelled_at_shutdown  # type: ignore[assignment]
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await wallbox.async_set_powerpulse_max_current(11)

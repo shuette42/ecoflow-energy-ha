@@ -818,7 +818,7 @@ async def test_a_report_during_the_publish_confirms_even_if_the_ack_fails(
         _apply_frame(wallbox, _fixture_frame("2026-09-13T22:49:14"))  # solar
         return False
 
-    oceans[0].async_send_proto_set_command = _report_then_ack_timeout
+    oceans[0].async_send_proto_set_command = _report_then_ack_timeout  # type: ignore[assignment]
 
     await wallbox.async_set_powerpulse_charge_mode("solar")
 

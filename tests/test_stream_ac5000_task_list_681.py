@@ -276,6 +276,51 @@ class TestEmptyAndUnreadable:
 
 
 class TestChargeMembership:
+    @pytest.mark.parametrize(
+        ("source_field", "label", "value"),
+        [
+            (b"", "solar_only", 0),
+            (encode_field_varint(1, 0), "solar_only", 0),
+            (encode_field_varint(1, 1), "grid", 1),
+            (_sub(1, b"\x01"), None, None),
+            (b"\x0d\x00\x00\x80\x3f", None, None),
+            (_sub(1, b"\x01") + encode_field_varint(1, 1), None, None),
+            (encode_field_varint(1, 1) + _sub(1, b"\x01"), None, None),
+        ],
+        ids=[
+            "omitted",
+            "solar-only",
+            "grid",
+            "wrong-wire-bytes",
+            "wrong-wire-fixed32",
+            "malformed-then-valid",
+            "valid-then-malformed",
+        ],
+    )
+    def test_only_a_valid_charge_source_can_be_echoed(
+        self, source_field: bytes, label: str | None, value: int | None
+    ) -> None:
+        members = (("ES22TEST00000001", 90, 1500), ("ES21TEST00000002", 75, 500))
+        charge = source_field + b"".join(
+            _sub(
+                3,
+                _sub(1, serial.encode())
+                + encode_field_varint(2, soc)
+                + encode_field_varint(3, power),
+            )
+            for serial, soc, power in members
+        )
+        task = encode_field_varint(2, 1) + _sub(8, charge)
+        result = parse_stream_ac5000_message(
+            _frame(_sub(40, _sub(1, task))), device_sn=members[0][0]
+        )
+        assert result is not None
+        assert result[LIST_KEY][0]["source"] == label
+        assert result[LIST_KEY][0]["power_w"] == (1500 if value == 1 else None)
+        assert result["scheduled_charge_settable_count"] == (1 if value == 1 else 0)
+        assert result[ECHO_KEY][1]["charge_source"] == value
+        assert result[ECHO_KEY][1]["charge_members"] == members
+
     def test_explicit_zero_soc_and_omitted_watts_are_complete(self) -> None:
         local = _sub(1, b"ES22TEST00000001") + encode_field_varint(2, 0)
         sibling = (

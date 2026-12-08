@@ -843,6 +843,13 @@ def _walk(
             continue
 
         sensor_key, scalar_type, scale = child
+        if sensor_key == "_task_charge_source_raw":
+            # Only an omitted source means Solar only. Keep an invalid
+            # occurrence unknown even if another copy decodes as a varint.
+            if wire_type != 0:
+                result[sensor_key] = None
+            if result.get(sensor_key, 0) is None:
+                continue
         value = _decode_scalar(wire_type, raw, scalar_type)
         if value is None:
             continue
@@ -1112,7 +1119,10 @@ def _task_entry(task: dict[str, Any], kind: str) -> dict[str, Any]:
     power = task.get(f"_task_{kind}_power_w")
     if kind == "charge":
         grid = _task_is_settable(task, kind)
-        entry["source"] = "grid" if grid else "solar_only"
+        source = None
+        if task.get("_task_charge_source_raw") is not None:
+            source = "grid" if grid else "solar_only"
+        entry["source"] = source
         entry["power_w"] = power if grid and isinstance(power, int) else None
         soc_target = task.get("_task_charge_soc_target")
         entry["soc_target"] = soc_target if isinstance(soc_target, int) else None

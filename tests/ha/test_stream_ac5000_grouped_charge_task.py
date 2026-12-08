@@ -47,8 +47,9 @@ def _readback(
     seq: int = 1,
     slot: int | None = SLOT,
     discharge_slot: int | None = None,
+    source_field: bytes = encode_field_varint(1, 1),
 ) -> bytes:
-    charge = encode_field_varint(1, 1)
+    charge = source_field
     for serial, soc, power in members:
         block = encode_field_bytes(1, serial.encode())
         if soc is not None:
@@ -549,6 +550,306 @@ async def test_corrupt_member_cannot_be_sent_as_a_singleton_then_recovers(
     fields, members = _write(first)
     assert (fields[1], fields[2]) == (2, SLOT)
     assert members == _settings(((UNIT_A, 95, 1200), MEMBERS[1]))
+
+
+async def test_wrong_wire_charge_source_blocks_group_toggle_until_a_valid_report(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, _ = _pair(
+        hass,
+        enhanced_config_entry,
+        _readback(source_field=encode_field_bytes(1, b"\x01")),
+    )
+    switch = EcoFlowStreamTaskSwitch(first, SLOT, "charge")
+    switch.async_write_ha_state = MagicMock()  # type: ignore[misc]
+    with pytest.raises(HomeAssistantError) as err:
+        await switch.async_turn_on()
+    assert err.value.translation_key == "set_value_rejected"
+    _sender(first).assert_not_awaited()
+
+    _apply(first, _readback())
+    await switch.async_turn_on()
+    fields, members = _write(first)
+    assert (fields[1], fields[2], fields[3], fields[5], fields[7]) == (
+        2,
+        SLOT,
+        1,
+        4,
+        encode_varint((360 << 16) | 1320),
+    )
+    assert members == _settings(MEMBERS)
+
+
+async def _prepare_charge_removal(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> tuple[EcoFlowDeviceCoordinator, EcoFlowDeviceCoordinator, MagicMock]:
+    first, second = _pair(hass, entry, _readback(start=0, end=1439, repeat=1))
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    _age_write(first, second)
+    member = MEMBERS[0]
+
+    def local_charge(seq: int) -> bytes:
+        return _readback(members=(member,), start=0, end=1439, repeat=1, seq=seq)
+
+    client = _get_reports(first, local_charge)
+    number = _number(first, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1450)
+    assert err.value.translation_key == "set_command_not_ready"
+    await number.async_set_native_value(1450)
+    member = (UNIT_A, 95, 1450)
+    _apply(first, local_charge(1))
+    _sender(first).reset_mock()
+    return first, second, client
+
+
+def _acknowledge(paho: mqtt.Client, mid: int) -> None:
+    paho._in_packet["remaining_length"] = 2
+    paho._in_packet["packet"] = bytearray(struct.pack("!H", mid))
+    assert paho._handle_pubackcomp("PUBACK") == MQTT_ERR_SUCCESS
+
+
+@pytest.mark.parametrize("disconnected", [False, True], ids=["ack-timeout", "no-conn"])
+async def test_unsettled_remove_blocks_a_regrouped_peers_write_until_puback(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, disconnected: bool
+) -> None:
+    first, second, first_reports = await _prepare_charge_removal(
+        hass, enhanced_config_entry
+    )
+    broker = EcoFlowMQTTClient(
+        "account", "password", UNIT_A, MagicMock(), user_id="uid"
+    )
+    paho = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    broker.client, broker.connected = paho, True
+    first._mqtt_client = broker
+    _sender(
+        first
+    ).side_effect = EcoFlowDeviceCoordinator._async_publish_proto_set_command.__get__(
+        first
+    )
+    filler_mid = None
+    if not disconnected:
+        paho.max_inflight_messages_set(1)
+        with patch.object(paho, "_send_publish", return_value=MQTT_ERR_SUCCESS):
+            filler_mid = paho.publish("/test/filler", b"test", qos=1).mid
+
+    with (
+        patch.object(
+            broker, "send_get_all", side_effect=first_reports.send_get_all.side_effect
+        ),
+        patch.object(paho, "is_connected", return_value=True),
+        patch(
+            "custom_components.ecoflow_energy.ecoflow.cloud_mqtt.PUBLISH_ACK_TIMEOUT_S",
+            0.001,
+        ),
+    ):
+        assert not await first.async_set_stream_ac5000_task_power("discharge", 500)
+    (remove,) = _sender(first).await_args_list
+    removal = _task_set_fields(_pdata_of(remove))
+    assert (removal[1], removal[2]) == (3, SLOT)
+    (pending,) = (
+        message for mid, message in paho._out_messages.items() if mid != filler_mid
+    )
+    assert pending.payload == remove.args[0]
+    assert pending.info.rc == (MQTT_ERR_NO_CONN if disconnected else MQTT_ERR_SUCCESS)
+
+    # A peer knows the group again, but the earlier REMOVE can still reach it.
+    regrouped = ((UNIT_A, 93, 1300), MEMBERS[1])
+
+    def report(seq: int) -> bytes:
+        return _readback(members=regrouped, start=0, end=1439, repeat=1, seq=seq)
+
+    _apply(second, report(1))
+    peer = _get_reports(second, report)
+    number = _number(second, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1600)
+    assert err.value.translation_key == "set_command_not_ready"
+    _sender(second).assert_not_awaited()
+
+    with patch.object(
+        paho, "_send_publish", return_value=MQTT_ERR_SUCCESS
+    ) as socket_send:
+        if filler_mid is None:
+            paho._in_packet["remaining_length"] = 2
+            paho._in_packet["packet"] = bytearray(2)
+            assert paho._handle_connack() == MQTT_ERR_SUCCESS
+        else:
+            _acknowledge(paho, filler_mid)
+        assert any(
+            call.args[2] == pending.payload for call in socket_send.call_args_list
+        )
+        with pytest.raises(HomeAssistantError) as err:
+            await number.async_set_native_value(1600)
+        assert err.value.translation_key == "set_command_not_ready"
+        _sender(second).assert_not_awaited()
+        _acknowledge(paho, pending.mid)
+    assert not paho._out_messages
+
+    # The app's replacement remains; the complete reply can now authorize it.
+    peer.send_get_all.reset_mock()
+    with patch(
+        "custom_components.ecoflow_energy.coordinator.set_commands.STREAM_AC5000_TASK_ENABLED_HOLD_S",
+        0.05,
+    ):
+        await number.async_set_native_value(1600)
+    assert peer.send_get_all.called
+    fields, members = _write(second)
+    assert (fields[1], fields[2], fields[5], fields[7]) == (
+        2,
+        SLOT,
+        1,
+        encode_varint(1439 << 16),
+    )
+    assert members == _settings((regrouped[0], (UNIT_B, 82, 1600)))
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["retained", "removed"])
+async def test_cancelled_remove_blocks_the_next_edit_until_publication_finishes(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, removed: bool
+) -> None:
+    first, _, client = await _prepare_charge_removal(hass, enhanced_config_entry)
+    _sender(
+        first
+    ).side_effect = EcoFlowDeviceCoordinator._async_publish_proto_set_command.__get__(
+        first
+    )
+    worker_ready = asyncio.Event()
+    release = Event()
+    frames: list[bytes] = []
+    publish_job: asyncio.Task[bool] | None = None
+
+    def send(
+        payload: bytes,
+        *,
+        wait: bool,
+        on_queued: Callable[[Callable[[], bool]], None] | None = None,
+    ) -> bool:
+        if not worker_ready.is_set():
+            hass.loop.call_soon_threadsafe(worker_ready.set)
+            if not release.wait(timeout=5):
+                return False
+        if on_queued is not None:
+            on_queued(lambda: False)
+        frames.append(payload)
+        return True
+
+    def run_in_worker(target, *args):
+        nonlocal publish_job
+        # The first executor call reads the schedule. The blocked worker
+        # belongs to the removal's publication task.
+        if (
+            publish_job is None
+            and getattr(target, "func", None) is client.send_proto_set
+        ):
+            publish_job = asyncio.current_task()
+        return hass.loop.run_in_executor(None, target, *args)
+
+    client.send_proto_set.side_effect = send
+    switch = EcoFlowStreamTaskSwitch(first, SLOT, "charge")
+    switch.async_write_ha_state = MagicMock()  # type: ignore[misc]
+    with patch.object(hass, "async_add_executor_job", side_effect=run_in_worker):
+        removal = asyncio.create_task(
+            first.async_set_stream_ac5000_task_power("discharge", 500)
+        )
+        try:
+            await asyncio.wait_for(worker_ready.wait(), timeout=2)
+            removal.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(removal, timeout=2)
+            with pytest.raises(HomeAssistantError) as err:
+                await switch.async_turn_on()
+            assert err.value.translation_key == "set_command_not_ready"
+            assert not frames
+        finally:
+            release.set()
+            assert publish_job is not None
+            assert await asyncio.wait_for(asyncio.shield(publish_job), timeout=2)
+
+        (remove,) = _sender(first).await_args_list
+        assert frames == [remove.args[0]]
+        fields = _task_set_fields(_pdata_of(remove))
+        assert (fields[1], fields[2]) == (3, SLOT)
+
+        _sender(first).reset_mock()
+        if removed:
+
+            def empty_after_remove(seq: int) -> bool:
+                hass.loop.call_soon_threadsafe(_apply, first, _task_reply(b"", seq))
+                return True
+
+            client.send_get_all.side_effect = empty_after_remove
+
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.set_commands.STREAM_AC5000_TASK_ENABLED_HOLD_S",
+            0.05,
+        ):
+            if removed:
+                with pytest.raises(HomeAssistantError) as err:
+                    await switch.async_turn_on()
+                assert err.value.translation_key == "set_command_gone"
+                _sender(first).assert_not_awaited()
+                await _number(first, "scheduled_charge_power_w").async_set_native_value(
+                    1350
+                )
+            else:
+                await switch.async_turn_on()
+
+    assert len(frames) == 2
+    fields, members = _write(first)
+    assert (fields[1], fields[2], fields[3]) == (1 if removed else 2, SLOT, 1)
+    expected = (UNIT_A, 100, 1350) if removed else (UNIT_A, 95, 1450)
+    assert members == _settings((expected,))
+
+
+async def test_peer_receiving_an_old_group_during_remove_reads_before_its_next_edit(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    local = _readback(members=(MEMBERS[0],), start=0, end=1439, repeat=1)
+    first, second = _pair(hass, enhanced_config_entry, local)
+    _apply(second, _task_reply(b"", 1))
+    removed = False
+
+    def first_reply(seq: int) -> bytes:
+        return _task_reply(b"" if removed else _task_blocks(local), seq)
+
+    async def publish(
+        _payload: bytes,
+        *,
+        label: str,
+        on_queued: Callable[[Callable[[], bool]], None] | None = None,
+    ) -> bool:
+        nonlocal removed
+        if label == "stream_ac5000_charge_task_remove":
+            removed = True
+            _apply(second, _readback(start=0, end=1439, repeat=1))
+        return True
+
+    _get_reports(first, first_reply)
+    _sender(first).side_effect = publish
+    await _number(first, "scheduled_discharge_power_w").async_set_native_value(500)
+    removed_call, added_call = _sender(first).await_args_list
+    removal = _task_set_fields(_pdata_of(removed_call))
+    assert (removal[1], removal[2]) == (3, SLOT)
+    _assert_discharge(_task_set_fields(_pdata_of(added_call)), 1, SLOT + 1, 500)
+
+    peer = _get_reports(second, lambda seq: _task_reply(b"", seq))
+    switch = EcoFlowStreamTaskSwitch(second, SLOT, "charge")
+    switch.async_write_ha_state = MagicMock()  # type: ignore[misc]
+    with pytest.raises(HomeAssistantError) as err:
+        await switch.async_turn_on()
+    assert err.value.translation_key == "set_command_gone"
+    _sender(second).assert_not_awaited()
+    peer.send_get_all.assert_called_once()
+
+    # A different valid task can still be edited on the peer after the GET.
+    new_slot = SLOT + 2
+    new_members = ((UNIT_A, 92, 1300), (UNIT_B, 79, 1600))
+    _apply(second, _readback(members=new_members, slot=new_slot))
+    await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+    fields, members = _write(second)
+    assert (fields[1], fields[2]) == (2, new_slot)
+    assert members == _settings((new_members[0], (UNIT_B, 79, 1400)))
 
 
 async def test_timed_out_inflight_set_cannot_overtake_a_peers_next_edit(
@@ -1956,7 +2257,12 @@ async def test_discharge_add_rechecks_tasks_after_removal_and_on_retry(
         hass.loop.call_soon_threadsafe(deliver)
         return True
 
-    async def write(_payload: bytes, *, label: str) -> bool:
+    async def write(
+        _payload: bytes,
+        *,
+        label: str,
+        on_queued: Callable[[Callable[[], bool]], None] | None = None,
+    ) -> bool:
         nonlocal removed
         if label == "stream_ac5000_charge_task_remove":
             removed = True

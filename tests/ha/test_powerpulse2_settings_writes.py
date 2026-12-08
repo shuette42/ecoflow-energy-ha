@@ -645,7 +645,7 @@ async def test_a_report_during_the_publish_confirms_even_if_the_ack_fails(
         _apply_frame(wallbox, _REPORT_CONTINUOUS_OFF)  # switchBits 2 confirms
         return False
 
-    oceans[0].async_send_proto_set_command = _report_then_ack_timeout
+    oceans[0].async_send_proto_set_command = _report_then_ack_timeout  # type: ignore[assignment]
 
     await _set_continuous(wallbox, False)
 

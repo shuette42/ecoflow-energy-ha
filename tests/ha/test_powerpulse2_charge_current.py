@@ -241,7 +241,7 @@ async def test_a_report_during_the_publish_confirms_even_if_the_ack_fails(
         _apply_frame(wallbox, _heartbeat_frame_with_charge_current(3, 60))  # 6.0 A
         return False
 
-    wallbox.async_send_proto_set_command = _report_then_ack_timeout
+    wallbox.async_send_proto_set_command = _report_then_ack_timeout  # type: ignore[assignment]
 
     await wallbox.async_set_powerpulse_charge_current(6)
 

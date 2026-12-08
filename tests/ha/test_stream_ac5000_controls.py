@@ -194,7 +194,7 @@ def _suspending_sender(coordinator: EcoFlowDeviceCoordinator) -> list[bytes]:
         await asyncio.sleep(0)
         return True
 
-    coordinator.async_send_proto_set_command = send
+    coordinator.async_send_proto_set_command = send  # type: ignore[assignment]
     return sent
 
 

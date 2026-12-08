@@ -8,7 +8,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -64,6 +64,7 @@ _LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..ecoflow.cloud_mqtt import PublishPending
+    from .core import EcoFlowDeviceCoordinator
 
 # Marks a value that was absent from the store rather than present and None.
 # The accessory platforms read a present key as a reading the device has sent,
@@ -94,6 +95,7 @@ class _StreamChargeWrite:
     awaiting_add: bool = False
     unsettled_publish: _StreamChargePublish | None = None
     require_readback: bool = False
+    removal_origin: str | None = None
 
 
 @dataclass
@@ -1698,6 +1700,26 @@ class SetCommandsMixin(_Base):
             if self._shutdown:
                 return False
             data = self.data or {}
+            if as_known_int(data.get(f"scheduled_{kind}_task_count")) == 0:
+                # The device can assign any free slot to an ADD.
+                removals = self._stream_charge_removals()
+            elif kind == "discharge":
+                discharge_slot = as_known_int(data.get("scheduled_discharge_task_slot"))
+                removals = (
+                    self._stream_charge_removals(discharge_slot)
+                    if discharge_slot is not None
+                    else []
+                )
+            else:
+                removals = []
+            fresh_removal_read = False
+            for owner, removal in removals:
+                if owner._stream_charge_writes.get(removal.slot) is not removal:
+                    continue
+                data = await self._async_settle_stream_charge_removal(owner, removal)
+                fresh_removal_read = True
+                if self._shutdown:
+                    return False
             settled_charge_slot = None
             pending_add_slot = self._stream_pending_charge_add_slot()
             charge_slot = as_known_int(data.get("scheduled_charge_task_slot"))
@@ -1716,7 +1738,11 @@ class SetCommandsMixin(_Base):
                 slot = pending_add_slot
                 if (
                     slot is None
-                    and charge_slot in self._stream_charge_writes
+                    and charge_slot is not None
+                    and (
+                        charge_slot in self._stream_charge_writes
+                        or self._stream_charge_removals(charge_slot)
+                    )
                     and self._stream_ac5000_whole_day_slot(
                         "charge", data, settled_charge_slot=charge_slot
                     )
@@ -1751,12 +1777,17 @@ class SetCommandsMixin(_Base):
                     )
 
             if check_discharge_add and slot is None:
-                data = await self._async_read_stream_task_list()
-                if self._shutdown:
-                    return False
+                if not fresh_removal_read:
+                    data = await self._async_read_stream_task_list()
+                    if self._shutdown:
+                        return False
                 reported_slot = as_known_int(data.get("scheduled_charge_task_slot"))
                 if (
-                    reported_slot in self._stream_charge_writes
+                    reported_slot is not None
+                    and (
+                        reported_slot in self._stream_charge_writes
+                        or self._stream_charge_removals(reported_slot)
+                    )
                     and self._stream_ac5000_whole_day_slot(
                         "charge", data, settled_charge_slot=reported_slot
                     )
@@ -1765,7 +1796,7 @@ class SetCommandsMixin(_Base):
                     slot = reported_slot
 
             checked_slots: set[int] = set()
-            while slot is not None and slot in self._stream_charge_writes:
+            while slot is not None:
                 if slot in checked_slots:
                     raise DeviceValueNotReported("scheduled charge task slot")
                 checked_slots.add(slot)
@@ -1781,7 +1812,28 @@ class SetCommandsMixin(_Base):
                 reported_slot = as_known_int(data.get("scheduled_charge_task_slot"))
                 if reported_slot in (None, slot):
                     break
+                if (
+                    check_discharge_add
+                    and self._stream_ac5000_whole_day_slot(
+                        "charge", data, settled_charge_slot=reported_slot
+                    )
+                    is None
+                ):
+                    # The complete list already rules out making room for
+                    # an ADD by removing the task it reports.
+                    break
                 slot = reported_slot
+            if kind == "charge":
+                target_slot = as_known_int(data.get("scheduled_charge_task_slot"))
+                if target_slot is not None:
+                    for owner, removal in self._stream_charge_removals(
+                        target_slot, data=data
+                    ):
+                        data = await self._async_settle_stream_charge_removal(
+                            owner, removal
+                        )
+                        if self._shutdown:
+                            return False
             if (
                 kind == "discharge"
                 and (check_discharge_add or settled_charge_slot is not None)
@@ -1821,14 +1873,14 @@ class SetCommandsMixin(_Base):
             unsettled_charge_publish = any(
                 write.unsettled_publish is not None
                 for write in self._stream_charge_writes.values()
-            )
+            ) or (update is None and bool(self._stream_charge_removals()))
             if other_slot is not None and (
                 update is None or update[1] is None or len(update[1].members) == 1
             ):
                 if unsettled_charge_publish:
                     raise DeviceValueNotReported("scheduled charge task publish")
                 report_at = self._stream_charge_report_at
-                if not await self._remove_stream_ac5000_task(other, other_slot):
+                if not await self._remove_stream_ac5000_task(other, other_slot, data):
                     return False
                 if self._shutdown:
                     return False
@@ -1991,9 +2043,21 @@ class SetCommandsMixin(_Base):
                 target_report = await self._async_wait_for_stream_charge_write(slot)
                 if target_report is not None:
                     report = target_report
-                if self._shutdown:
-                    return False
+            else:
+                for owner, removal in self._stream_charge_removals(slot):
+                    report = await self._async_settle_stream_charge_removal(
+                        owner, removal
+                    )
+            if self._shutdown:
+                return False
             data = report if report is not None else (self.data or {})
+            if kind == "charge":
+                for owner, removal in self._stream_charge_removals(slot, data=data):
+                    data = await self._async_settle_stream_charge_removal(
+                        owner, removal
+                    )
+                    if self._shutdown:
+                        return False
             tasks = data.get("scheduled_tasks")
             echoes = data.get("scheduled_task_echo")
             if not isinstance(tasks, list) or not isinstance(echoes, dict):
@@ -2199,7 +2263,9 @@ class SetCommandsMixin(_Base):
             **{f"scheduled_{kind}_task_count": 0, f"scheduled_{kind}_settable_count": 0}
         )
 
-    async def _remove_stream_ac5000_task(self, kind: str, slot: int) -> bool:
+    async def _remove_stream_ac5000_task(
+        self, kind: str, slot: int, data: dict[str, Any] | None = None
+    ) -> bool:
         """Remove the kind's task by the number the device reported.
 
         On failure the task may well still be there, so the caller must not
@@ -2212,8 +2278,23 @@ class SetCommandsMixin(_Base):
         )
 
         report_at = self._stream_charge_report_at
-        sent_at = time.monotonic()
-        if not await self.async_send_proto_set_command(
+        previous = self._stream_charge_writes.get(slot) if kind == "charge" else None
+        removal = None
+        if kind == "charge":
+            task = self._stream_ac5000_charge_task(
+                data if data is not None else self.data or {}, slot
+            )
+            if task is None:
+                raise DeviceValueNotReported("scheduled charge task slot")
+            entry, echo = task
+            removal = _StreamChargeWrite(
+                slot,
+                entry.get("enabled") is True,
+                self._stream_reported_charge_members(echo),
+                echo,
+                removal_origin=self.device_sn,
+            )
+        if not await self._async_send_stream_task(
             build_task_payload(
                 kind,
                 0,
@@ -2223,20 +2304,11 @@ class SetCommandsMixin(_Base):
                 operation=TASK_REMOVE,
                 task_slot=slot,
             ),
-            label=f"stream_ac5000_{kind}_task_remove",
+            f"stream_ac5000_{kind}_task_remove",
+            removal,
+            previous=previous,
         ):
             return False
-        if kind == "charge" and (write := self._stream_charge_writes.get(slot)):
-            self._remember_stream_charge_write(
-                replace(
-                    write,
-                    sent_at=sent_at,
-                    replacement_members=frozenset(),
-                    deleted=True,
-                    awaiting_add=False,
-                ),
-                previous=write,
-            )
         if self._stream_charge_report_at == report_at:
             self._clear_stream_ac5000_task(kind, slot)
         return True
@@ -2294,7 +2366,12 @@ class SetCommandsMixin(_Base):
         return slot
 
     async def _async_send_stream_task(
-        self, payload: bytes, label: str, write: _StreamChargeWrite | None
+        self,
+        payload: bytes,
+        label: str,
+        write: _StreamChargeWrite | None,
+        *,
+        previous: _StreamChargeWrite | None = None,
     ) -> bool:
         if write is None:
             return await self.async_send_proto_set_command(payload, label=label)
@@ -2312,7 +2389,7 @@ class SetCommandsMixin(_Base):
         cancelled = False
         try:
             publish_job = asyncio.create_task(
-                self._async_publish_proto_set_command(
+                self.async_send_proto_set_command(
                     payload, label=label, on_queued=publication.note_queued
                 )
             )
@@ -2325,13 +2402,18 @@ class SetCommandsMixin(_Base):
         finally:
             remove_listener()
             if sent:
-                self._remember_stream_charge_write(write)
+                published = (
+                    replace(write, sent_at=time.monotonic())
+                    if write.removal_origin is not None
+                    else write
+                )
+                self._remember_stream_charge_write(published, previous=previous)
             elif cancelled or publication.queued is not None:
                 # The shielded worker can still enqueue the packet after
                 # cancellation. A report can confirm state, but it does not
                 # remove a packet still eligible for delivery or replay.
                 self._remember_stream_charge_write(
-                    replace(write, unsettled_publish=publication)
+                    replace(write, unsettled_publish=publication), previous=previous
                 )
         return sent or (confirmed and publication.queued is not None)
 
@@ -2341,6 +2423,19 @@ class SetCommandsMixin(_Base):
         self._stream_charge_writes[write.slot] = write
         prior_members = {member.serial for member in write.members}
         if previous is not None:
+            if write.removal_origin is not None:
+                prior_members.update(member.serial for member in previous.members)
+            if previous.removal_origin is not None:
+                prior_members.update(
+                    coordinator.device_sn
+                    for coordinator in self._stream_task_coordinators()
+                    if (
+                        coordinator._stream_charge_writes.get(write.slot) is previous
+                        or coordinator._stream_charge_remove_applies(
+                            previous.removal_origin, write.slot
+                        )
+                    )
+                )
             prior_members.update(previous.replacement_members or ())
         replacement_members = write.replacement_members or frozenset()
         for serial in prior_members | replacement_members:
@@ -2375,6 +2470,28 @@ class SetCommandsMixin(_Base):
                 sibling._remember_stream_charge_write(
                     replace(existing, require_readback=True), previous=existing
                 )
+            if previous is not None and previous.removal_origin is not None:
+                # Peers need their own list after the removal settles. Keep any
+                # independent queued write intact, including a newer generation.
+                sibling._require_stream_charge_slot_readback(write)
+        if write.removal_origin == self.device_sn:
+            for peer in self._stream_task_coordinators():
+                if peer is self or not peer._stream_charge_remove_applies(
+                    self.device_sn, write.slot
+                ):
+                    continue
+                existing = peer._stream_charge_writes.get(write.slot)
+                if existing is None:
+                    peer._stream_charge_writes[write.slot] = write
+                elif existing is not write:
+                    peer._require_stream_charge_slot_readback(existing)
+
+    def _require_stream_charge_slot_readback(self, write: _StreamChargeWrite) -> None:
+        existing = self._stream_charge_writes.get(write.slot)
+        if existing is None or not existing.require_readback:
+            self._stream_charge_writes[write.slot] = replace(
+                existing or write, require_readback=True
+            )
 
     def _mark_stream_charge_slot_deleted(
         self, write: _StreamChargeWrite, *, readback_after: float
@@ -2388,6 +2505,7 @@ class SetCommandsMixin(_Base):
                 awaiting_add=False,
                 unsettled_publish=None,
                 require_readback=False,
+                removal_origin=None,
             ),
             previous=write,
         )
@@ -2406,7 +2524,7 @@ class SetCommandsMixin(_Base):
     def _stream_charge_write_matches(
         self, write: _StreamChargeWrite, data: dict[str, Any]
     ) -> bool:
-        if write.replacement_members is not None:
+        if write.replacement_members is not None or write.removal_origin is not None:
             return False
         reported_slot = (
             as_known_int(data.get("scheduled_charge_task_slot"))
@@ -2435,6 +2553,124 @@ class SetCommandsMixin(_Base):
             current.get(key) != report.get(key)
             for key in ("scheduled_tasks", "scheduled_task_echo")
         )
+
+    def _stream_task_coordinators(self) -> Iterable[SetCommandsMixin]:
+        coordinators: dict[str, EcoFlowDeviceCoordinator] = self.hass.data.get(
+            DOMAIN, {}
+        ).get(self._entry.entry_id, {})
+        return (
+            coordinators.values()
+            if coordinators.get(self.device_sn) is self
+            else (self,)
+        )
+
+    def _stream_charge_remove_applies(
+        self, serial: str, slot: int, data: dict[str, Any] | None = None
+    ) -> bool:
+        if serial == self.device_sn:
+            return True
+        known = self._stream_charge_writes.get(slot)
+        if known is not None and (
+            serial == known.removal_origin
+            or serial in (known.replacement_members or ())
+            or any(member.serial == serial for member in known.members)
+        ):
+            return True
+        task = self._stream_ac5000_charge_task(
+            data if data is not None else (self.data or {}), slot
+        )
+        return task is not None and any(
+            member.serial == serial
+            for member in self._stream_reported_charge_members(task[1])
+        )
+
+    def _stream_charge_removals(
+        self, slot: int | None = None, *, data: dict[str, Any] | None = None
+    ) -> list[tuple[SetCommandsMixin, _StreamChargeWrite]]:
+        """Find outstanding removals of this unit or a known task member."""
+        return [
+            (owner, write)
+            for owner in self._stream_task_coordinators()
+            for write in owner._stream_charge_writes.values()
+            if write.removal_origin == owner.device_sn
+            and (slot is None or slot == write.slot)
+            and self._stream_charge_remove_applies(owner.device_sn, write.slot, data)
+        ]
+
+    async def _async_settle_stream_charge_removal(
+        self, owner: SetCommandsMixin, removal: _StreamChargeWrite
+    ) -> dict[str, Any]:
+        """Confirm the slot through this unit after the REMOVE can no longer replay."""
+        readback_after = removal.sent_at
+        if removal.unsettled_publish is not None:
+            settled_at = removal.unsettled_publish.readback_after()
+            if settled_at is None:
+                raise DeviceValueNotReported("scheduled charge task publish")
+            readback_after = settled_at
+
+        try:
+            async with asyncio.timeout(2 * STREAM_AC5000_TASK_ENABLED_HOLD_S):
+                while True:
+                    requested_at = time.monotonic()
+                    report = await self._async_read_stream_task_list(
+                        settling_slot=removal.slot
+                    )
+                    if self._stream_task_list_changed(report):
+                        raise DeviceValueNotReported(
+                            "scheduled tasks changed during readback"
+                        )
+                    charge_slots = {
+                        task["slot"]
+                        for task in report["scheduled_tasks"]
+                        if task["kind"] == "charge"
+                    }
+                    if removal.slot not in charge_slots and None not in charge_slots:
+                        owner._mark_stream_charge_slot_deleted(
+                            removal, readback_after=readback_after
+                        )
+                        return report
+                    if (
+                        requested_at - readback_after
+                        >= STREAM_AC5000_TASK_ENABLED_HOLD_S
+                    ):
+                        break
+                    await asyncio.sleep(
+                        max(
+                            0,
+                            readback_after
+                            + STREAM_AC5000_TASK_ENABLED_HOLD_S
+                            - time.monotonic(),
+                        )
+                    )
+        except TimeoutError:
+            raise DeviceValueNotReported("scheduled charge task readback") from None
+
+        task = self._stream_ac5000_charge_task(report, removal.slot)
+        if task is None:
+            raise DeviceValueNotReported("scheduled charge task slot")
+        entry, echo = task
+        members = self._stream_reported_charge_members(echo)
+        if not members:
+            if owner is self and not removal.members and "charge_members" not in echo:
+                # This ungrouped device has never reported an identified
+                # member. The local read can still confirm its retained task.
+                owner._stream_charge_writes.pop(removal.slot)
+                return report
+            raise DeviceValueNotReported("scheduled charge task members")
+        owner._remember_stream_charge_write(
+            replace(
+                removal,
+                enabled=entry["enabled"],
+                members=members,
+                echo=echo,
+                sent_at=readback_after,
+                unsettled_publish=None,
+                require_readback=owner is not self,
+                removal_origin=None,
+            ),
+            previous=removal,
+        )
+        return report
 
     async def _async_read_stream_task_list(
         self, *, settling_slot: int | None = None
@@ -2482,6 +2718,10 @@ class SetCommandsMixin(_Base):
                     or write.slot in charge_slots
                     or write.awaiting_add
                     or write.deleted
+                    or (
+                        write.removal_origin is not None
+                        and write.unsettled_publish is not None
+                    )
                 ):
                     continue
                 readback_after = (
@@ -2489,9 +2729,12 @@ class SetCommandsMixin(_Base):
                     if write.unsettled_publish is None
                     else write.unsettled_publish.readback_after()
                 )
-                if (
-                    readback_after is not None
-                    and requested_at - readback_after
+                if readback_after is not None and (
+                    (
+                        write.removal_origin is not None
+                        and requested_at >= readback_after
+                    )
+                    or requested_at - readback_after
                     >= STREAM_AC5000_TASK_ENABLED_HOLD_S
                 ):
                     self._mark_stream_charge_slot_deleted(
@@ -2504,6 +2747,19 @@ class SetCommandsMixin(_Base):
     ) -> dict[str, Any] | None:
         """Settle a pending update and return the report safe to build on."""
         write = self._stream_charge_writes.get(slot)
+        removal_report = None
+        for owner, removal in self._stream_charge_removals(slot):
+            removal_report = await self._async_settle_stream_charge_removal(
+                owner, removal
+            )
+        if removal_report is not None:
+            if (
+                write is None
+                or write.removal_origin is not None
+                or (write.unsettled_publish is None and not write.awaiting_add)
+            ):
+                return removal_report
+            force_read = True
         if write is None:
             return None
 
@@ -2534,6 +2790,17 @@ class SetCommandsMixin(_Base):
                         )
                         if self._stream_charge_write_matches(write, report):
                             break
+                        charge_slots = {
+                            task["slot"]
+                            for task in report["scheduled_tasks"]
+                            if task["kind"] == "charge"
+                        }
+                        if (
+                            write.deleted
+                            and slot not in charge_slots
+                            and None not in charge_slots
+                        ):
+                            break
                         if requested_at - readback_after >= (
                             STREAM_AC5000_TASK_ENABLED_HOLD_S
                         ):
@@ -2563,11 +2830,6 @@ class SetCommandsMixin(_Base):
                                         "scheduled charge task members"
                                     )
                                 break
-                            charge_slots = {
-                                task["slot"]
-                                for task in report["scheduled_tasks"]
-                                if task["kind"] == "charge"
-                            }
                             if write.awaiting_add and None in charge_slots:
                                 raise DeviceValueNotReported(
                                     "scheduled charge task slot"
@@ -2582,6 +2844,18 @@ class SetCommandsMixin(_Base):
                                 break
                             task = self._stream_ac5000_charge_task(report, slot)
                             echo = task[1] if task else {}
+                            if (
+                                task is not None
+                                and write.deleted
+                                and not write.members
+                                and "charge_members" not in echo
+                                and "charge_member" not in echo
+                            ):
+                                # A first local removal can leave a tombstone
+                                # for an older device that omits its member.
+                                # This fresh list identifies its reused slot.
+                                self._stream_charge_writes.pop(slot)
+                                break
                             members = frozenset(
                                 member.serial
                                 for member in self._stream_reported_charge_members(echo)
@@ -2824,8 +3098,14 @@ class SetCommandsMixin(_Base):
         self,
         payload: bytes,
         label: str,
+        *,
+        on_queued: Callable[[PublishPending], None] | None = None,
     ) -> bool:
         """Send a protobuf SET command via WSS MQTT."""
+        if on_queued is not None:
+            return await self._async_publish_proto_set_command(
+                payload, label, on_queued=on_queued
+            )
         return await self._async_publish_proto_set_command(payload, label)
 
     async def _async_publish_proto_set_command(
