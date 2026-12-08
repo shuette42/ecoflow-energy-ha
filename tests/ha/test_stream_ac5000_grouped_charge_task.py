@@ -64,16 +64,20 @@ def _readback(
     )
     tasks = encode_field_bytes(1, task)
     if discharge_slot is not None:
-        discharge = (
-            encode_field_varint(1, 2)
-            + encode_field_varint(2, discharge_slot)
-            + encode_field_varint(3, 1)
-            + encode_field_varint(5, 1)
-            + encode_field_bytes(7, encode_varint(1439 << 16))
-            + encode_field_bytes(9, encode_field_varint(1, 600))
-        )
-        tasks += encode_field_bytes(1, discharge)
+        tasks += _discharge_task(discharge_slot)
     return _task_reply(tasks, seq)
+
+
+def _discharge_task(slot: int, repeat: int = 1) -> bytes:
+    return encode_field_bytes(
+        1,
+        encode_field_varint(1, 2)
+        + encode_field_varint(2, slot)
+        + encode_field_varint(3, 1)
+        + encode_field_varint(5, repeat)
+        + encode_field_bytes(7, encode_varint(1439 << 16))
+        + encode_field_bytes(9, encode_field_varint(1, 600)),
+    )
 
 
 def _task_reply(tasks: bytes, seq: int) -> bytes:
@@ -1037,14 +1041,20 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
     discharge_slot = None
 
     def report_task(seq: int) -> bool:
-        reply = _readback(
-            members=members,
-            start=0,
-            end=1439,
-            repeat=1,
-            seq=seq,
-            discharge_slot=discharge_slot,
-        )
+        sent = _sender(second).call_args_list
+        if not existing_discharge and any(
+            call.kwargs["label"] == "stream_ac5000_charge_task_remove" for call in sent
+        ):
+            reply = _task_reply(b"", seq)
+        else:
+            reply = _readback(
+                members=members,
+                start=0,
+                end=1439,
+                repeat=1,
+                seq=seq,
+                discharge_slot=discharge_slot,
+            )
         hass.loop.call_soon_threadsafe(_apply, second, reply)
         return True
 
@@ -1093,7 +1103,8 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
         return
 
     await discharge.async_set_native_value(500)
-    assert client.send_get_all.call_count == (0 if confirmation == "cached" else 1)
+    expected_reads = (0 if confirmation == "cached" else 1) if existing_discharge else 2
+    assert client.send_get_all.call_count == expected_reads
     removed, written = _sender(second).call_args_list
     assert bytes([0x08, 3, 0x10, SLOT]) in _pdata_of(removed)
     operation = 2 if existing_discharge else 1
@@ -1192,6 +1203,15 @@ async def test_discharge_number_cannot_remove_a_grouped_whole_day_charge(
     first, _second = _pair(
         hass, enhanced_config_entry, _readback(start=0, end=1439, repeat=1)
     )
+    client = MagicMock()
+    first._mqtt_client = client
+
+    def report_group(seq: int) -> bool:
+        reply = _readback(start=0, end=1439, repeat=1, seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, first, reply)
+        return True
+
+    client.send_get_all.side_effect = report_group
     with pytest.raises(HomeAssistantError) as err:
         await _number(first, "scheduled_discharge_power_w").async_set_native_value(500)
     assert err.value.translation_key == "set_command_schedule_conflict"
@@ -1253,3 +1273,120 @@ async def test_empty_cache_requires_a_fresh_list_before_adding_discharge(
         _sender(second).assert_not_awaited()
     client.send_get_all.assert_called_once()
     assert not command_sent_before_read
+
+
+@pytest.mark.parametrize(
+    "after_remove",
+    ["group", "unavailable", "add-rejected", "existing-discharge", "changed-echo"],
+)
+async def test_discharge_add_rechecks_tasks_after_removal_and_on_retry(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, after_remove: str
+) -> None:
+    first, second = _pair(
+        hass, enhanced_config_entry, _readback(start=0, end=1439, repeat=1)
+    )
+    assert await first.async_set_stream_ac5000_task_power("charge", 1200)
+    singleton_slot = SLOT + 1
+    discharge_slot = SLOT + 3
+    updated_group = ((UNIT_A, 95, 1200), MEMBERS[1])
+    client = MagicMock()
+    second._mqtt_client = client
+    operations: list[str] = []
+    removed = False
+    retry = False
+
+    def report_schedule(seq: int) -> bool:
+        operations.append("GET")
+        if retry or (removed and after_remove == "group"):
+            reply = _readback(
+                members=updated_group, start=0, end=1439, repeat=1, seq=seq
+            )
+        elif removed and after_remove == "unavailable":
+            return False
+        elif removed and after_remove in ("existing-discharge", "changed-echo"):
+            reply = _task_reply(_discharge_task(discharge_slot), seq)
+        elif removed:
+            reply = _task_reply(b"", seq)
+        else:
+            reply = _readback(
+                members=(MEMBERS[1],),
+                start=0,
+                end=1439,
+                repeat=1,
+                seq=seq,
+                slot=singleton_slot,
+            )
+
+        def deliver() -> None:
+            _apply(second, reply)
+            if removed and not retry and after_remove == "changed-echo":
+                # The public task row stays the same, but its repeat changes.
+                _apply(
+                    second, _task_reply(_discharge_task(discharge_slot, repeat=4), 1)
+                )
+
+        hass.loop.call_soon_threadsafe(deliver)
+        return True
+
+    async def write(_payload: bytes, *, label: str) -> bool:
+        nonlocal removed
+        if label == "stream_ac5000_charge_task_remove":
+            removed = True
+            operations.append("REMOVE")
+            # The full replacement list arrives before the REMOVE returns.
+            _apply(
+                second, _readback(members=updated_group, start=0, end=1439, repeat=1)
+            )
+            return True
+        if after_remove == "existing-discharge":
+            operations.append("UPDATE")
+            return True
+        operations.append("ADD")
+        return False
+
+    _apply(
+        second,
+        _readback(
+            members=(MEMBERS[1],), start=0, end=1439, repeat=1, slot=singleton_slot
+        ),
+    )
+    client.send_get_all.side_effect = report_schedule
+    _sender(second).side_effect = write
+    discharge = _number(second, "scheduled_discharge_power_w")
+    if after_remove == "existing-discharge":
+        await discharge.async_set_native_value(500)
+        assert operations[operations.index("REMOVE") :] == ["REMOVE", "GET", "UPDATE"]
+        assert bytes([0x08, 2, 0x10, discharge_slot]) in _pdata_of(
+            _sender(second).await_args
+        )
+        return
+
+    with pytest.raises(HomeAssistantError) as err:
+        await discharge.async_set_native_value(500)
+    after_remove_ops = operations[operations.index("REMOVE") :]
+    expected_ops = ["REMOVE", "GET"]
+    if after_remove == "add-rejected":
+        expected_ops.append("ADD")
+    assert after_remove_ops == expected_ops
+    explicitly_present = after_remove in ("group", "unavailable")
+    assert second.data["scheduled_charge_task_count"] == int(explicitly_present)
+    expected_slots = [SLOT] if explicitly_present else []
+    if after_remove == "changed-echo":
+        expected_slots = [discharge_slot]
+    assert [task["slot"] for task in second.data["scheduled_tasks"]] == expected_slots
+    if after_remove == "group":
+        assert err.value.translation_key == "set_command_schedule_conflict"
+    elif after_remove in ("unavailable", "changed-echo"):
+        assert err.value.translation_key == "set_command_not_ready"
+
+    retry = True
+    operations.clear()
+    _sender(second).reset_mock()
+    if after_remove == "changed-echo":
+        # A retry for ADD begins once this externally changed task is removed.
+        _apply(second, _task_reply(b"", 1))
+    with pytest.raises(HomeAssistantError) as err:
+        await discharge.async_set_native_value(500)
+    assert err.value.translation_key == "set_command_schedule_conflict"
+    assert operations == ["GET"]
+    _sender(second).assert_not_awaited()

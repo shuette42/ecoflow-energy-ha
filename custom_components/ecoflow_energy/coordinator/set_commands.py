@@ -1663,6 +1663,7 @@ class SetCommandsMixin(_Base):
             pending_add_slot = self._stream_pending_charge_add_slot()
             charge_slot = as_known_int(data.get("scheduled_charge_task_slot"))
             discharge_count = as_known_int(data.get("scheduled_discharge_task_count"))
+            check_discharge_add = kind == "discharge" and discharge_count == 0
             slot = None
             if kind == "charge":
                 slot = pending_add_slot if pending_add_slot is not None else charge_slot
@@ -1705,7 +1706,9 @@ class SetCommandsMixin(_Base):
                 if slot in checked_slots:
                     raise DeviceValueNotReported("scheduled charge task slot")
                 checked_slots.add(slot)
-                report = await self._async_wait_for_stream_charge_write(slot)
+                report = await self._async_wait_for_stream_charge_write(
+                    slot, force_read=check_discharge_add
+                )
                 if self._shutdown:
                     return False
                 if report is None:
@@ -1716,6 +1719,12 @@ class SetCommandsMixin(_Base):
                 if reported_slot in (None, slot):
                     break
                 slot = reported_slot
+            if check_discharge_add and not checked_slots:
+                data = await self._async_read_stream_task_list()
+                if self._shutdown:
+                    return False
+            if check_discharge_add and self._stream_task_list_changed(data):
+                raise DeviceValueNotReported("scheduled tasks changed during readback")
             task_count = as_known_int(data.get(f"scheduled_{kind}_task_count"))
             settable = as_known_int(data.get(f"scheduled_{kind}_settable_count"))
             if task_count is None or settable is None:
@@ -1734,16 +1743,59 @@ class SetCommandsMixin(_Base):
                 else None
             )
 
+            update = None
+            slot_max = as_known_int(data.get("scheduled_task_slot_max"))
             if settable == 1:
-                payload, write = self._build_stream_ac5000_task_update(
-                    kind, power_w, data
-                )
-                if (
-                    (write is None or len(write.members) == 1)
-                    and other_slot is not None
-                    and not await self._remove_stream_ac5000_task(other, other_slot)
-                ):
+                update = self._build_stream_ac5000_task_update(kind, power_w, data)
+            elif task_count or (other_count and other_slot is None):
+                raise ScheduleTaskConflict(kind)
+            elif slot_max is None:
+                raise DeviceValueNotReported("scheduled_task_slot_max")
+
+            if other_slot is not None and (
+                update is None or update[1] is None or len(update[1].members) == 1
+            ):
+                report_at = self._stream_charge_report_at
+                if not await self._remove_stream_ac5000_task(other, other_slot):
                     return False
+                if self._shutdown:
+                    return False
+                if kind == "discharge" and (
+                    update is None or self._stream_charge_report_at != report_at
+                ):
+                    # The broker can acknowledge REMOVE before the device has
+                    # removed it, or another task can appear during the wait.
+                    data = await self._async_read_stream_task_list()
+                    if self._shutdown:
+                        return False
+                    if self._stream_task_list_changed(data):
+                        raise DeviceValueNotReported(
+                            "scheduled tasks changed during readback"
+                        )
+                    remaining_charge = as_known_int(
+                        data.get("scheduled_charge_task_count")
+                    )
+                    remaining_discharge = as_known_int(
+                        data.get("scheduled_discharge_task_count")
+                    )
+                    if remaining_charge is None or remaining_discharge is None:
+                        raise DeviceValueNotReported("scheduled tasks")
+                    if remaining_charge or remaining_discharge > 1:
+                        raise ScheduleTaskConflict(kind)
+                    update = (
+                        self._build_stream_ac5000_task_update(kind, power_w, data)
+                        if remaining_discharge == 1
+                        else None
+                    )
+                    reported_max = as_known_int(data.get("scheduled_task_slot_max"))
+                    slot_max = (
+                        None
+                        if reported_max is None
+                        else max(reported_max, slot_max or 0)
+                    )
+
+            if update is not None:
+                payload, write = update
                 if not await self._async_send_stream_task(
                     payload, f"stream_ac5000_{kind}_power", write
                 ):
@@ -1751,15 +1803,10 @@ class SetCommandsMixin(_Base):
                 self._seed_device_values(**{f"scheduled_{kind}_power_w": power_w})
                 return True
 
-            if task_count or (other_count and other_slot is None):
-                raise ScheduleTaskConflict(kind)
-            slot_max = as_known_int(data.get("scheduled_task_slot_max"))
             if slot_max is None:
                 raise DeviceValueNotReported("scheduled_task_slot_max")
-            if other_slot is not None and not await self._remove_stream_ac5000_task(
-                other, other_slot
-            ):
-                return False
+            if kind == "discharge" and self._stream_task_list_changed(data):
+                raise DeviceValueNotReported("scheduled tasks changed during readback")
 
             self._warn_unless_custom_mode(kind, data)
             soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
@@ -2021,7 +2068,7 @@ class SetCommandsMixin(_Base):
             if self.data is not None:
                 self.data[key] = value
 
-    def _clear_stream_ac5000_task(self, kind: str) -> None:
+    def _clear_stream_ac5000_task(self, kind: str, slot: int) -> None:
         """Forget a task this integration has just removed.
 
         The next task list would retract these values too, but it arrives
@@ -2033,6 +2080,33 @@ class SetCommandsMixin(_Base):
         reads it back instead of charging to 100%. The next list without a
         charge task clears it, as it clears every key of a kind it lacks.
         """
+        # A switch write's hold belongs to the task just removed.
+        self.clear_schedule_armed_latch(f"scheduled_{kind}_enabled")
+        data = self.data or {}
+        tasks = data.get("scheduled_tasks")
+        echo = data.get("scheduled_task_echo")
+        if isinstance(tasks, list):
+            remaining = [
+                task for task in tasks if (task["kind"], task["slot"]) != (kind, slot)
+            ]
+            if any(task["kind"] == kind for task in remaining):
+                # Only a sole task of this kind can be cleared optimistically.
+                return
+            remaining_slots = {
+                task_slot
+                for task in remaining
+                if (task_slot := as_known_int(task["slot"])) is not None
+            }
+            self._seed_device_values(
+                scheduled_tasks=remaining,
+                scheduled_task_slot_max=max(remaining_slots, default=0),
+            )
+            if isinstance(echo, dict) and slot not in remaining_slots:
+                self._seed_device_values(
+                    scheduled_task_echo={
+                        key: value for key, value in echo.items() if key != slot
+                    }
+                )
         for suffix in (
             "power_w",
             "enabled",
@@ -2046,8 +2120,6 @@ class SetCommandsMixin(_Base):
             self.set_device_value(state_key, None)
             if self.data is not None:
                 self.data[state_key] = None
-        # A switch write's hold belongs to the task just removed.
-        self.clear_schedule_armed_latch(f"scheduled_{kind}_enabled")
         # The kind's only task is gone, which is a known zero, not an unknown.
         self._seed_device_values(
             **{f"scheduled_{kind}_task_count": 0, f"scheduled_{kind}_settable_count": 0}
@@ -2065,6 +2137,7 @@ class SetCommandsMixin(_Base):
             build_task_payload,
         )
 
+        report_at = self._stream_charge_report_at
         sent_at = time.monotonic()
         if not await self.async_send_proto_set_command(
             build_task_payload(
@@ -2090,7 +2163,8 @@ class SetCommandsMixin(_Base):
                 ),
                 previous=write,
             )
-        self._clear_stream_ac5000_task(kind)
+        if self._stream_charge_report_at == report_at:
+            self._clear_stream_ac5000_task(kind, slot)
         return True
 
     def _warn_unless_custom_mode(self, kind: str, data: dict[str, Any]) -> None:
@@ -2228,8 +2302,46 @@ class SetCommandsMixin(_Base):
             )
         )
 
+    def _stream_task_list_changed(self, report: dict[str, Any]) -> bool:
+        current = self.data or {}
+        return any(
+            current.get(key) != report.get(key)
+            for key in ("scheduled_tasks", "scheduled_task_echo")
+        )
+
+    async def _async_read_stream_task_list(self) -> dict[str, Any]:
+        """Request a complete list and keep the snapshot of its own reply."""
+        client = self._mqtt_client
+        if client is None or not client.is_connected():
+            raise DeviceValueNotReported("scheduled task readback")
+        fresh_report: asyncio.Future[dict[str, Any]] = self.hass.loop.create_future()
+        seq = secrets.randbelow(0x7FFFFFFE) + 1
+
+        def on_report() -> None:
+            data = self.data or {}
+            if (
+                not fresh_report.done()
+                and self._stream_charge_reply_seq == seq
+                and "scheduled_task_echo" in self.last_applied_keys
+                and isinstance(data.get("scheduled_tasks"), list)
+            ):
+                fresh_report.set_result(dict(data))
+
+        remove_listener = self.async_add_listener(on_report)
+        self._stream_charge_request_seq = seq
+        try:
+            async with asyncio.timeout(2 * STREAM_AC5000_TASK_ENABLED_HOLD_S):
+                if not await self.hass.async_add_executor_job(client.send_get_all, seq):
+                    raise DeviceValueNotReported("scheduled task readback")
+                return await fresh_report
+        except TimeoutError:
+            raise DeviceValueNotReported("scheduled task readback") from None
+        finally:
+            self._stream_charge_request_seq = None
+            remove_listener()
+
     async def _async_wait_for_stream_charge_write(
-        self, slot: int
+        self, slot: int, *, force_read: bool = False
     ) -> dict[str, Any] | None:
         """Settle a pending update and return the report safe to build on."""
         write = self._stream_charge_writes.get(slot)
@@ -2238,44 +2350,18 @@ class SetCommandsMixin(_Base):
 
         report = self.data or {}
         if (
-            self._stream_charge_report_at < write.sent_at
+            force_read
+            or self._stream_charge_report_at < write.sent_at
             or not self._stream_charge_write_matches(write, report)
         ):
-            client = self._mqtt_client
-            if client is None or not client.is_connected():
-                raise DeviceValueNotReported("scheduled charge task readback")
-            fresh_report: asyncio.Future[dict[str, Any]] = (
-                self.hass.loop.create_future()
-            )
-
-            def on_report() -> None:
-                data = self.data or {}
-                if (
-                    not fresh_report.done()
-                    and self._stream_charge_reply_seq is not None
-                    and self._stream_charge_reply_seq == self._stream_charge_request_seq
-                    and "scheduled_task_echo" in self.last_applied_keys
-                    and isinstance(data.get("scheduled_tasks"), list)
-                ):
-                    fresh_report.set_result(dict(data))
-
-            remove_listener = self.async_add_listener(on_report)
             try:
                 # A matching push can be old (#681). Once we request a list,
                 # wait for its own reply. If it differs too early, ask again
                 # once the stale-report window has passed.
                 async with asyncio.timeout(2 * STREAM_AC5000_TASK_ENABLED_HOLD_S):
                     while True:
-                        seq = secrets.randbelow(0x7FFFFFFE) + 1
-                        self._stream_charge_request_seq = seq
                         requested_at = time.monotonic()
-                        if not await self.hass.async_add_executor_job(
-                            client.send_get_all, seq
-                        ):
-                            raise DeviceValueNotReported(
-                                "scheduled charge task readback"
-                            )
-                        report = await fresh_report
+                        report = await self._async_read_stream_task_list()
                         if self._stream_charge_write_matches(write, report):
                             break
                         if requested_at - write.sent_at >= (
@@ -2392,12 +2478,8 @@ class SetCommandsMixin(_Base):
                                 - time.monotonic(),
                             )
                         )
-                        fresh_report = self.hass.loop.create_future()
             except TimeoutError:
                 raise DeviceValueNotReported("scheduled charge task readback") from None
-            finally:
-                self._stream_charge_request_seq = None
-                remove_listener()
         if self._stream_charge_writes.get(slot) is write and write.awaiting_add:
             confirmed_slot = as_known_int(report.get("scheduled_charge_task_slot"))
             if confirmed_slot is None:
