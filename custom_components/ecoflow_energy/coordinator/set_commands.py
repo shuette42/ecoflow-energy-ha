@@ -2141,15 +2141,13 @@ class SetCommandsMixin(_Base):
             )
 
         report = self.data or {}
+        keep_guard = write.replacement_members is not None or len(write.members) == 1
         if self._stream_charge_report_at < write.sent_at or not matches(report):
             client = self._mqtt_client
             if client is None or not client.is_connected():
                 raise DeviceValueNotReported("scheduled charge task readback")
             fresh_report: asyncio.Future[dict[str, Any]] = (
                 self.hass.loop.create_future()
-            )
-            keep_guard = (
-                write.replacement_members is not None or len(write.members) == 1
             )
 
             def on_report() -> None:
@@ -2252,11 +2250,10 @@ class SetCommandsMixin(_Base):
             finally:
                 self._stream_charge_request_seq = None
                 remove_listener()
-            if keep_guard:
-                # The reply can already be followed by a stale cached list.
-                # Carry the guard into the next write, even for one member.
-                return report
-        self._stream_charge_writes.pop(slot, None)
+        # A delayed group report can follow either confirmation path. Keep
+        # the guard available to track the next singleton write.
+        if not keep_guard:
+            self._stream_charge_writes.pop(slot, None)
         return report
 
     @staticmethod

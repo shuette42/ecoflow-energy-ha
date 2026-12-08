@@ -402,8 +402,11 @@ async def test_disjoint_replacement_invalidates_the_old_group(
     assert _write(first)[1] == _settings(((UNIT_A, 95, 1400),))
 
 
+@pytest.mark.parametrize("cached_confirmation", [False, True])
 async def test_old_group_cannot_return_after_editing_a_singleton_replacement(
-    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    cached_confirmation: bool,
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
     assert await first.async_set_stream_ac5000_task_power("charge", 1200)
@@ -413,10 +416,11 @@ async def test_old_group_cannot_return_after_editing_a_singleton_replacement(
     client = MagicMock()
     second._mqtt_client = client
     power = 1700
+    delayed_group = _readback(members=((UNIT_A, 95, 1200), MEMBERS[1]))
 
     def deliver(seq: int) -> None:
         _apply(second, _readback(members=((UNIT_B, 82, power),), seq=seq))
-        _apply(second, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
+        _apply(second, delayed_group)
 
     def report_replacement(seq: int) -> bool:
         hass.loop.call_soon_threadsafe(deliver, seq)
@@ -432,8 +436,19 @@ async def test_old_group_cannot_return_after_editing_a_singleton_replacement(
 
     _sender(second).reset_mock()
     power = 1400
+    if cached_confirmation:
+        _apply(second, _readback(members=((UNIT_B, 82, power),)))
     await number.async_set_native_value(1300)
     assert _write(second)[1] == _settings(((UNIT_B, 82, 1300),))
+
+    if cached_confirmation:
+        assert client.send_get_all.call_count == 2
+        _sender(second).reset_mock()
+        power = 1300
+        _apply(second, delayed_group)
+        await number.async_set_native_value(1500)
+        assert _write(second)[1] == _settings(((UNIT_B, 82, 1500),))
+
     assert client.send_get_all.call_count == 3
 
 
