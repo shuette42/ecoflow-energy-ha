@@ -866,6 +866,8 @@ class EcoFlowMQTTClient:
         payload: str | bytes,
         qos: int = 1,
         wait: bool = False,
+        *,
+        on_queued: Callable[[], None] | None = None,
     ) -> bool:
         """Publish a message to the EcoFlow cloud broker.
 
@@ -873,6 +875,8 @@ class EcoFlowMQTTClient:
         the return value then means the broker acknowledged the message
         rather than that paho queued it locally. Never set it on a call
         made from a paho callback - see PUBLISH_ACK_TIMEOUT_S.
+        ``on_queued`` reports a QoS publish accepted into paho's queue before
+        the broker acknowledgement. A later false result may leave it queued.
         """
         if self._listen_only:
             # Single choke point: whatever path got here, nothing leaves.
@@ -893,6 +897,17 @@ class EcoFlowMQTTClient:
             return False
         try:
             result = client.publish(topic, payload, qos=qos)
+            if (
+                on_queued is not None
+                and qos > 0
+                and result.rc
+                in (
+                    mqtt.MQTT_ERR_SUCCESS,
+                    mqtt.MQTT_ERR_NO_CONN,
+                )
+            ):
+                # QoS messages stay queued for reconnect on MQTT_ERR_NO_CONN.
+                on_queued()
             if result.rc != 0:
                 return False
             self._note_own_publish(payload)
@@ -916,7 +931,13 @@ class EcoFlowMQTTClient:
             _LOGGER.error("Publish failed (%s): %s", self.mask_topic(topic), exc)
             return False
 
-    def send_proto_set(self, payload: bytes, wait: bool = False) -> bool:
+    def send_proto_set(
+        self,
+        payload: bytes,
+        wait: bool = False,
+        *,
+        on_queued: Callable[[], None] | None = None,
+    ) -> bool:
         """Send a binary protobuf SET command to the device (WSS only).
 
         Publishes to /app/{user_id}/{sn}/thing/property/set.
@@ -925,7 +946,9 @@ class EcoFlowMQTTClient:
         if not self._wss_mode or not self.is_connected() or not self._user_id:
             return False
         topic = f"/app/{self._user_id}/{self._device_sn}/thing/property/set"
-        return self.publish(topic, payload, qos=1, wait=wait)
+        if on_queued is None:
+            return self.publish(topic, payload, qos=1, wait=wait)
+        return self.publish(topic, payload, qos=1, wait=wait, on_queued=on_queued)
 
     def send_energy_stream_switch(self) -> bool:
         """Send EnergyStreamSwitch to keep energy_stream_report alive (WSS only)."""

@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
+from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from homeassistant.exceptions import HomeAssistantError
@@ -1661,17 +1662,30 @@ class SetCommandsMixin(_Base):
             settled_charge_slot = None
             pending_add_slot = self._stream_pending_charge_add_slot()
             charge_slot = as_known_int(data.get("scheduled_charge_task_slot"))
+            discharge_count = as_known_int(data.get("scheduled_discharge_task_count"))
             slot = None
             if kind == "charge":
                 slot = pending_add_slot if pending_add_slot is not None else charge_slot
                 if slot is None and self._stream_charge_writes:
                     slot = next(iter(self._stream_charge_writes))
             elif (
-                as_known_int(data.get("scheduled_discharge_task_count")) == 0
+                discharge_count == 0
                 or as_known_int(data.get("scheduled_discharge_settable_count")) == 1
             ):
                 # Both discharge paths can remove a whole-day charge task.
                 slot = pending_add_slot
+                if (
+                    slot is None
+                    and discharge_count == 0
+                    and as_known_int(data.get("scheduled_charge_task_count")) == 0
+                    and self._stream_charge_writes
+                ):
+                    # The cache can look empty while a charge write is still
+                    # pending. Validate the list against the newest write.
+                    slot = max(
+                        self._stream_charge_writes.values(),
+                        key=lambda write: write.sent_at,
+                    ).slot
                 if slot is None:
                     slot = next(
                         (
@@ -2137,6 +2151,7 @@ class SetCommandsMixin(_Base):
         if write is None:
             return await self.async_send_proto_set_command(payload, label=label)
 
+        queued = Event()
         confirmed = False
 
         def on_report() -> None:
@@ -2147,13 +2162,21 @@ class SetCommandsMixin(_Base):
         remove_listener = self.async_add_listener(on_report)
         sent = False
         try:
-            sent = await self.async_send_proto_set_command(payload, label=label)
+            sent = await self._async_publish_proto_set_command(
+                payload, label=label, on_queued=queued.set
+            )
         finally:
             remove_listener()
             # A device report can confirm the write while the broker ack is
             # still pending. Preserve that evidence even if the publish fails.
             if sent or confirmed:
                 self._remember_stream_charge_write(write)
+            elif queued.is_set():
+                # The command may still reach the device. Force peers to
+                # verify their next edit, with a stale window from this point.
+                self._remember_stream_charge_write(
+                    replace(write, sent_at=time.monotonic())
+                )
         return sent or confirmed
 
     def _remember_stream_charge_write(
@@ -2533,6 +2556,15 @@ class SetCommandsMixin(_Base):
         label: str,
     ) -> bool:
         """Send a protobuf SET command via WSS MQTT."""
+        return await self._async_publish_proto_set_command(payload, label)
+
+    async def _async_publish_proto_set_command(
+        self,
+        payload: bytes,
+        label: str,
+        *,
+        on_queued: Callable[[], None] | None = None,
+    ) -> bool:
         if self._mqtt_client is None or not self._mqtt_client.is_connected():
             _LOGGER.debug(
                 "Cannot send proto SET (%s) - MQTT not connected (%s)",
@@ -2541,9 +2573,10 @@ class SetCommandsMixin(_Base):
             )
             return False
 
-        ok = await self.hass.async_add_executor_job(
-            partial(self._mqtt_client.send_proto_set, payload, wait=True),
-        )
+        send = partial(self._mqtt_client.send_proto_set, payload, wait=True)
+        if on_queued is not None:
+            send = partial(send, on_queued=on_queued)
+        ok = await self.hass.async_add_executor_job(send)
         if ok:
             _LOGGER.debug("Proto SET sent: %s (%s)", label, self.device_tag)
             self._log_event(f"proto_set_{label}", "ok")
