@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from ecoflow_energy.ecoflow.cloud_mqtt import EcoFlowMQTTClient
 from ecoflow_energy.ecoflow.const import device_log_tag
+from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
 
 
 def _make_client(**kwargs) -> EcoFlowMQTTClient:
@@ -329,6 +330,26 @@ class TestPublishDelivery:
         assert client.send_get_all() is True
         assert client.send_latest_quotas() is True
         info.wait_for_publish.assert_not_called()
+
+    def test_get_all_publishes_the_requested_sequence(self) -> None:
+        info = MagicMock()
+        info.rc = 0
+        client = self._connected_client(info)
+        client._wss_mode = True
+        client._user_id = "user123"
+        seq = 0x123456
+
+        with patch("ecoflow_energy.ecoflow.energy_stream.time") as clock:
+            clock.time.return_value = 1000.0
+            assert client.send_get_all(seq) is True
+
+        publish = client.client.publish
+        publish.assert_called_once()
+        topic, payload = publish.call_args.args
+        assert topic == "/app/user123/TEST1234SN/thing/property/get"
+        assert isinstance(payload, bytes)
+        headers, _ = decode_header_message(payload)
+        assert [header["seq"] for header in headers] == [seq]
 
     def test_proto_set_waits_when_asked(self):
         """Entity-initiated proto writes report their outcome, so they wait."""

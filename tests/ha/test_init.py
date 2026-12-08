@@ -38,6 +38,7 @@ from custom_components.ecoflow_energy.const import (
     RAW_CAPTURE_DURATION_S,
     RAW_FRAME_PER_KEY_MAX,
 )
+from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
 from custom_components.ecoflow_energy.ecoflow.const import device_log_tag
 
 from .conftest import MOCK_POWEROCEAN_DEVICE
@@ -122,6 +123,45 @@ class TestSetupEntry:
         coordinators = hass.data[DOMAIN][enhanced_config_entry.entry_id]
         coordinator = list(coordinators.values())[0]
         assert coordinator.enhanced_mode is True
+
+    async def test_setup_shares_the_stream_task_lock_within_an_entry(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """The entry setup wires both real coordinators to the same lock."""
+        first_sn, second_sn = "ES21TEST00000001", "ES21TEST00000002"
+        entry = enhanced_config_entry
+        entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_DEVICES: [
+                    {"sn": sn, "product_name": "STREAM AC 5000", "online": 1}
+                    for sn in (first_sn, second_sn)
+                ],
+            },
+        )
+
+        with (
+            patch.object(
+                EcoFlowDeviceCoordinator, "async_setup", new_callable=AsyncMock
+            ),
+            patch.object(
+                EcoFlowDeviceCoordinator,
+                "async_config_entry_first_refresh",
+                new_callable=AsyncMock,
+            ),
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id) is True
+            await hass.async_block_till_done()
+
+        coordinators = hass.data[DOMAIN][entry.entry_id]
+        assert set(coordinators) == {first_sn, second_sn}
+        first, second = coordinators[first_sn], coordinators[second_sn]
+        assert first is not second
+        assert first._stream_task_lock is second._stream_task_lock
 
 
 class TestSetupRetiresStreamReserveNumber:
