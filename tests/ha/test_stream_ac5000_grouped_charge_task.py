@@ -235,6 +235,55 @@ async def test_failed_group_publish_does_not_make_the_peer_wait_for_readback(
     assert _write(second)[1] == _settings((MEMBERS[0], (UNIT_B, 82, 1400)))
 
 
+@pytest.mark.parametrize("confirmation", ["cached", "requested", "newer-settings"])
+@pytest.mark.parametrize("failed_edit", ["power", "toggle"])
+async def test_failed_group_edit_preserves_the_previous_peer_write_on_retry(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    confirmation: str,
+    failed_edit: str,
+) -> None:
+    old_group = _readback()
+    first, second = _pair(hass, enhanced_config_entry, old_group)
+    assert await second.async_set_stream_ac5000_task_power("charge", 1400)
+    confirmed_members = (MEMBERS[0], (UNIT_B, 82, 1400))
+    if confirmation == "newer-settings":
+        # A requested list can settle a later edit with the same membership.
+        old_group = _readback(members=confirmed_members)
+        confirmed_members = (MEMBERS[0], (UNIT_B, 82, 1450))
+        pending = replace(first._stream_charge_writes[SLOT], sent_at=0.0)
+        first._stream_charge_writes[SLOT] = second._stream_charge_writes[SLOT] = pending
+    client = MagicMock()
+    first._mqtt_client = client
+
+    def report_confirmed_group(seq: int) -> bool:
+        reply = _readback(members=confirmed_members, seq=seq)
+        hass.loop.call_soon_threadsafe(_apply, first, reply)
+        return True
+
+    client.send_get_all.side_effect = report_confirmed_group
+    if confirmation == "cached":
+        _apply(first, _readback(members=confirmed_members))
+    _sender(first).return_value = False
+    if failed_edit == "toggle":
+        assert not await first.async_set_stream_ac5000_task_enabled(
+            SLOT, "charge", True
+        )
+        assert _write(first)[1] == _settings(confirmed_members)
+    else:
+        assert not await first.async_set_stream_ac5000_task_power("charge", 1200)
+        assert _write(first)[1] == _settings(((UNIT_A, 95, 1200), confirmed_members[1]))
+    assert client.send_get_all.call_count == (0 if confirmation == "cached" else 1)
+
+    client.send_get_all.reset_mock()
+    _sender(first).reset_mock()
+    _sender(first).return_value = True
+    _apply(first, old_group)
+    assert await first.async_set_stream_ac5000_task_power("charge", 1300)
+    assert _write(first)[1] == _settings(((UNIT_A, 95, 1300), confirmed_members[1]))
+    client.send_get_all.assert_called_once()
+
+
 async def test_an_uncorrelated_old_report_cannot_settle_a_grouped_write(
     hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
 ) -> None:
@@ -595,8 +644,22 @@ async def test_matching_push_cannot_finish_an_explicit_read(
     client.send_get_all.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("reported_slot", "first_reply"),
+    [
+        (SLOT, "matching"),
+        (SLOT, "empty"),
+        (SLOT + 1, "matching"),
+        (SLOT + 1, "empty"),
+        (SLOT + 1, "unnumbered"),
+        (SLOT + 1, "incomplete"),
+    ],
+)
 async def test_confirmed_deletion_allows_a_replacement_charge_task(
-    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    reported_slot: int,
+    first_reply: str,
 ) -> None:
     first, _second = _pair(hass, enhanced_config_entry, _readback())
     number = _number(first, "scheduled_charge_power_w")
@@ -607,19 +670,121 @@ async def test_confirmed_deletion_allows_a_replacement_charge_task(
     )
     _apply(first, _readback(members=((UNIT_A, 95, 1200), MEMBERS[1])))
     _apply(first, _task_reply(b"", seq=1))
-    first._mqtt_client = MagicMock()
+    client = MagicMock()
+    first._mqtt_client = client
 
     def report_empty_schedule(seq: int) -> bool:
         hass.loop.call_soon_threadsafe(_apply, first, _task_reply(b"", seq))
         return True
 
-    first._mqtt_client.send_get_all.side_effect = report_empty_schedule
+    client.send_get_all.side_effect = report_empty_schedule
     await number.async_set_native_value(1400)
-    first._mqtt_client.send_get_all.assert_called_once()
-    assert SLOT not in first._stream_charge_writes
+    client.send_get_all.assert_called_once()
     fields, members = _write(first)
     assert fields[1] == 1  # Add, using the now-empty task list.
     assert members == _settings(((UNIT_A, 100, 1400),))
+
+    replacement_power = 1450 if first_reply == "incomplete" else 1400
+
+    if first_reply in ("unnumbered", "incomplete"):
+        first._stream_charge_writes[SLOT] = replace(
+            first._stream_charge_writes[SLOT], sent_at=0.0
+        )
+
+        def report_uncertain_task(seq: int) -> bool:
+            reply = _readback(
+                True,
+                ((UNIT_A, None if first_reply == "incomplete" else 100, 1400),),
+                start=0,
+                end=1439,
+                repeat=1,
+                seq=seq,
+                slot=None if first_reply == "unnumbered" else SLOT,
+            )
+            hass.loop.call_soon_threadsafe(_apply, first, reply)
+            return True
+
+        _sender(first).reset_mock()
+        client.send_get_all.side_effect = report_uncertain_task
+        with pytest.raises(HomeAssistantError) as err:
+            await number.async_set_native_value(1550)
+        assert err.value.translation_key == "set_command_not_ready"
+        _sender(first).assert_not_awaited()
+
+    def report_replacement(seq: int) -> bool:
+        reply = _readback(
+            True,
+            ((UNIT_A, 100, replacement_power),),
+            start=0,
+            end=1439,
+            repeat=1,
+            seq=seq,
+            slot=reported_slot,
+        )
+        if (
+            first_reply == "empty"
+            and replacement_power == 1400
+            and client.send_get_all.call_count == 1
+        ):
+            reply = _task_reply(b"", seq)
+        hass.loop.call_soon_threadsafe(_apply, first, reply)
+        return True
+
+    _sender(first).reset_mock()
+    client.send_get_all.reset_mock()
+    client.send_get_all.side_effect = report_replacement
+    old_group = _readback(members=((UNIT_A, 95, 1200), MEMBERS[1]))
+    _apply(first, old_group)
+    with patch(
+        "custom_components.ecoflow_energy.coordinator.set_commands.asyncio.sleep"
+    ):
+        await number.async_set_native_value(1550)
+    fields, members = _write(first)
+    assert members == _settings(((UNIT_A, 100, 1550),))
+    assert (fields[1], fields[2], fields[5], fields[7]) == (
+        2,
+        reported_slot,
+        1,
+        encode_varint(1439 << 16),
+    )
+    assert client.send_get_all.call_count == (2 if first_reply == "empty" else 1)
+
+    # A second delayed report, including one for the former slot, must not
+    # redirect a later edit after the replacement has been confirmed.
+    if reported_slot != SLOT:
+        first._stream_charge_writes[SLOT] = replace(
+            first._stream_charge_writes[SLOT], sent_at=0.0
+        )
+    replacement_power = 1550
+    client.send_get_all.reset_mock()
+    _sender(first).reset_mock()
+    _apply(first, old_group)
+    await number.async_set_native_value(1600)
+    fields, members = _write(first)
+    assert (fields[1], fields[2]) == (2, reported_slot)
+    assert members == _settings(((UNIT_A, 100, 1600),))
+    client.send_get_all.assert_called_once()
+
+    if reported_slot != SLOT:
+        # The move must protect the assigned slot too. A pre-edit report for
+        # that slot requires a new read even if there is only one device.
+        _apply(
+            first,
+            _readback(
+                True,
+                ((UNIT_A, 100, 1400),),
+                start=0,
+                end=1439,
+                repeat=1,
+                slot=reported_slot,
+            ),
+        )
+        replacement_power = 1600
+        client.send_get_all.reset_mock()
+        _sender(first).reset_mock()
+        await number.async_set_native_value(1650)
+        assert _write(first)[1] == _settings(((UNIT_A, 100, 1650),))
+        client.send_get_all.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -679,12 +844,9 @@ async def test_confirmed_deletion_invalidates_the_peers_cached_confirmation(
         first_client.send_get_all.side_effect = report_local_replacement
         _sender(first).reset_mock()
         number = _number(first, "scheduled_charge_power_w")
-        with pytest.raises(HomeAssistantError) as err:
-            await number.async_set_native_value(1550)
-        assert err.value.translation_key == "set_command_not_ready"
-        _sender(first).assert_not_awaited()
         await number.async_set_native_value(1550)
         assert _write(first)[1] == _settings(((UNIT_A, 100, 1550),))
+        assert first_client.send_get_all.call_count == 2
 
     peer_attempts = 2 if delivery == "stale-peer-reply" else 1
     for _ in range(peer_attempts):
@@ -754,6 +916,25 @@ async def test_discharge_revalidates_a_pending_singleton_before_removal(
     removed, added = _sender(second).call_args_list
     assert bytes([0x08, 3, 0x10, SLOT]) in _pdata_of(removed)
     assert bytes([0x08, 1, 0x10, SLOT + 1]) in _pdata_of(added)
+
+    # The pre-remove singleton must not authorize a subsequent charge toggle.
+    _apply(second, _readback(members=members, start=0, end=1439, repeat=1))
+    _sender(second).reset_mock()
+    client.send_get_all.reset_mock()
+    second._stream_charge_writes[SLOT] = replace(
+        second._stream_charge_writes[SLOT], sent_at=0.0
+    )
+
+    def report_empty_schedule(seq: int) -> bool:
+        hass.loop.call_soon_threadsafe(_apply, second, _task_reply(b"", seq))
+        return True
+
+    client.send_get_all.side_effect = report_empty_schedule
+    with pytest.raises(HomeAssistantError) as err:
+        await EcoFlowStreamTaskSwitch(second, SLOT, "charge").async_turn_on()
+    assert err.value.translation_key == "set_command_gone"
+    client.send_get_all.assert_called_once()
+    _sender(second).assert_not_awaited()
 
 
 @pytest.mark.parametrize("members", [(MEMBERS[1],), (MEMBERS[0], MEMBERS[0])])

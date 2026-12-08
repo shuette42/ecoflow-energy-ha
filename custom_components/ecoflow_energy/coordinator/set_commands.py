@@ -78,7 +78,7 @@ STREAM_AC5000_TASK_ENABLED_HOLD_S = 5.0
 
 @dataclass(frozen=True)
 class _StreamChargeWrite:
-    """A grouped write, optionally superseded by a reported replacement."""
+    """A guarded charge write, optionally superseded by a reported replacement."""
 
     slot: int
     enabled: bool
@@ -88,6 +88,7 @@ class _StreamChargeWrite:
     # An empty set disallows a cached match until a complete task is reported.
     replacement_members: frozenset[str] | None = None
     deleted: bool = False
+    awaiting_add: bool = False
 
 
 # Ocean 2 read-back (Backup Reserve, PLAN-151; Storm Guard, PLAN-192). The read
@@ -1658,36 +1659,45 @@ class SetCommandsMixin(_Base):
                 return False
             data = self.data or {}
             settled_charge_slot = None
+            pending_add_slot = self._stream_pending_charge_add_slot()
             if kind == "charge":
-                while self._stream_charge_writes:
+                slot = pending_add_slot
+                if slot is None and self._stream_charge_writes:
                     slot = as_known_int(data.get("scheduled_charge_task_slot"))
                     if slot is None:
                         slot = next(iter(self._stream_charge_writes))
+                checked_slots: set[int] = set()
+                while slot is not None and slot in self._stream_charge_writes:
+                    if slot in checked_slots:
+                        raise DeviceValueNotReported("scheduled charge task slot")
+                    checked_slots.add(slot)
                     report = await self._async_wait_for_stream_charge_write(slot)
                     if self._shutdown:
                         return False
                     if report is None:
                         break
                     data = report
-                    if slot in self._stream_charge_writes and as_known_int(
-                        data.get("scheduled_charge_task_slot")
-                    ) in (None, slot):
-                        # The replacement is safe to edit, but still needs
-                        # a guard against delayed reports for the old group.
+                    reported_slot = as_known_int(data.get("scheduled_charge_task_slot"))
+                    if reported_slot in (None, slot):
                         break
+                    slot = reported_slot
             elif as_known_int(data.get("scheduled_discharge_task_count")) == 0:
                 charge_slot = as_known_int(data.get("scheduled_charge_task_slot"))
-                charge_write = next(
-                    (
-                        write
-                        for write in self._stream_charge_writes.values()
-                        if charge_slot in (None, write.slot)
-                        and len(write.members) == 1
-                        and write.echo.get("charge_source") == 1
-                        and write.echo.get("start_min") == 0
-                        and write.echo.get("end_min") == MINUTES_PER_DAY - 1
-                    ),
-                    None,
+                charge_write = (
+                    self._stream_charge_writes[pending_add_slot]
+                    if pending_add_slot is not None
+                    else next(
+                        (
+                            write
+                            for write in self._stream_charge_writes.values()
+                            if charge_slot in (None, write.slot)
+                            and len(write.members) == 1
+                            and write.echo.get("charge_source") == 1
+                            and write.echo.get("start_min") == 0
+                            and write.echo.get("end_min") == MINUTES_PER_DAY - 1
+                        ),
+                        None,
+                    )
                 )
                 if charge_write is not None:
                     report = await self._async_wait_for_stream_charge_write(
@@ -1745,9 +1755,25 @@ class SetCommandsMixin(_Base):
 
             self._warn_unless_custom_mode(kind, data)
             soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
+            charge_limit = 100 if soc_target is None else soc_target
             # The next free number, the way the app numbered its own add.
             new_slot = slot_max + 1
-            if not await self.async_send_proto_set_command(
+            write = None
+            if kind == "charge" and self._stream_charge_writes:
+                write = _StreamChargeWrite(
+                    new_slot,
+                    True,
+                    (ChargeTaskMember(self.device_sn, charge_limit, power_w),),
+                    {
+                        "charge_source": 1,
+                        "start_min": 0,
+                        "end_min": MINUTES_PER_DAY - 1,
+                        "time_mode": 1,
+                        "time_param": 0,
+                    },
+                    awaiting_add=True,
+                )
+            if not await self._async_send_stream_task(
                 build_task_payload(
                     kind,
                     0,
@@ -1756,10 +1782,11 @@ class SetCommandsMixin(_Base):
                     self.device_sn,
                     enabled=True,
                     operation=TASK_ADD,
-                    charge_soc_target=100 if soc_target is None else soc_target,
+                    charge_soc_target=charge_limit,
                     task_slot=new_slot,
                 ),
-                label=f"stream_ac5000_{kind}_power",
+                f"stream_ac5000_{kind}_power",
+                write,
             ):
                 return False
             # Seeded so a second write before the readback updates this task
@@ -1827,7 +1854,14 @@ class SetCommandsMixin(_Base):
                 return False
             report = None
             if kind == "charge":
-                report = await self._async_wait_for_stream_charge_write(slot)
+                pending_add_slot = self._stream_pending_charge_add_slot()
+                if pending_add_slot is not None and pending_add_slot != slot:
+                    report = await self._async_wait_for_stream_charge_write(
+                        pending_add_slot
+                    )
+                target_report = await self._async_wait_for_stream_charge_write(slot)
+                if target_report is not None:
+                    report = target_report
                 if self._shutdown:
                     return False
             data = report if report is not None else (self.data or {})
@@ -2023,6 +2057,7 @@ class SetCommandsMixin(_Base):
             build_task_payload,
         )
 
+        sent_at = time.monotonic()
         if not await self.async_send_proto_set_command(
             build_task_payload(
                 kind,
@@ -2036,6 +2071,17 @@ class SetCommandsMixin(_Base):
             label=f"stream_ac5000_{kind}_task_remove",
         ):
             return False
+        if kind == "charge" and (write := self._stream_charge_writes.get(slot)):
+            self._remember_stream_charge_write(
+                replace(
+                    write,
+                    sent_at=sent_at,
+                    replacement_members=frozenset(),
+                    deleted=True,
+                    awaiting_add=False,
+                ),
+                previous=write,
+            )
         self._clear_stream_ac5000_task(kind)
         return True
 
@@ -2114,6 +2160,17 @@ class SetCommandsMixin(_Base):
             ):
                 sibling._stream_charge_writes[write.slot] = write
 
+    def _stream_pending_charge_add_slot(self) -> int | None:
+        # A guarded add may not appear in the cache yet, or may land elsewhere.
+        return next(
+            (
+                write.slot
+                for write in self._stream_charge_writes.values()
+                if write.awaiting_add
+            ),
+            None,
+        )
+
     async def _async_wait_for_stream_charge_write(
         self, slot: int
     ) -> dict[str, Any] | None:
@@ -2125,7 +2182,14 @@ class SetCommandsMixin(_Base):
         def matches(data: dict[str, Any]) -> bool:
             if write.replacement_members is not None:
                 return False
-            task = self._stream_ac5000_charge_task(data, slot)
+            reported_slot = (
+                as_known_int(data.get("scheduled_charge_task_slot"))
+                if write.awaiting_add
+                else slot
+            )
+            if reported_slot is None:
+                return False
+            task = self._stream_ac5000_charge_task(data, reported_slot)
             if task is None:
                 return False
             entry, echo = task
@@ -2141,7 +2205,6 @@ class SetCommandsMixin(_Base):
             )
 
         report = self.data or {}
-        keep_guard = write.replacement_members is not None or len(write.members) == 1
         if self._stream_charge_report_at < write.sent_at or not matches(report):
             client = self._mqtt_client
             if client is None or not client.is_connected():
@@ -2183,11 +2246,41 @@ class SetCommandsMixin(_Base):
                         if requested_at - write.sent_at >= (
                             STREAM_AC5000_TASK_ENABLED_HOLD_S
                         ):
+                            reported_slot = as_known_int(
+                                report.get("scheduled_charge_task_slot")
+                            )
+                            if (
+                                write.awaiting_add
+                                and reported_slot is not None
+                                and reported_slot != slot
+                            ):
+                                added = self._stream_ac5000_charge_task(
+                                    report, reported_slot
+                                )
+                                if added is None:
+                                    raise DeviceValueNotReported(
+                                        "scheduled charge task slot"
+                                    )
+                                added_members = self._stream_reported_charge_members(
+                                    added[1]
+                                )
+                                if (
+                                    len(added_members) != 1
+                                    or added_members[0].serial != self.device_sn
+                                ):
+                                    raise DeviceValueNotReported(
+                                        "scheduled charge task members"
+                                    )
+                                break
                             charge_slots = {
                                 task["slot"]
                                 for task in report["scheduled_tasks"]
                                 if task["kind"] == "charge"
                             }
+                            if write.awaiting_add and None in charge_slots:
+                                raise DeviceValueNotReported(
+                                    "scheduled charge task slot"
+                                )
                             if slot not in charge_slots and None not in charge_slots:
                                 # A complete answer confirms the old charge
                                 # slot is gone. Peers must fetch a new list
@@ -2197,12 +2290,10 @@ class SetCommandsMixin(_Base):
                                         write,
                                         replacement_members=frozenset(),
                                         deleted=True,
+                                        awaiting_add=False,
                                     ),
                                     previous=write,
                                 )
-                                keep_guard = (self.data or {}).get(
-                                    "scheduled_tasks"
-                                ) != report["scheduled_tasks"]
                                 break
                             task = self._stream_ac5000_charge_task(report, slot)
                             echo = task[1] if task else {}
@@ -2216,8 +2307,29 @@ class SetCommandsMixin(_Base):
                                     member.serial for member in write.members
                                 )
                             if members and members == expected_members:
+                                if (
+                                    task is not None
+                                    and write.replacement_members is None
+                                ):
+                                    # A fresh list can settle a rejected write or
+                                    # an app edit. Protect the values it confirmed.
+                                    self._remember_stream_charge_write(
+                                        replace(
+                                            write,
+                                            enabled=task[0]["enabled"],
+                                            members=self._stream_reported_charge_members(
+                                                echo
+                                            ),
+                                            echo=echo,
+                                            awaiting_add=False,
+                                        ),
+                                        previous=write,
+                                    )
                                 break
-                            if members or write.replacement_members is None:
+                            if members or (
+                                write.replacement_members is None
+                                and not write.awaiting_add
+                            ):
                                 # An incomplete or unnumbered task cannot
                                 # identify a replacement, but still rules out
                                 # accepting a cached match on either unit.
@@ -2226,6 +2338,7 @@ class SetCommandsMixin(_Base):
                                         write,
                                         replacement_members=members,
                                         deleted=write.deleted and not members,
+                                        awaiting_add=False,
                                     ),
                                     previous=write,
                                 )
@@ -2250,10 +2363,36 @@ class SetCommandsMixin(_Base):
             finally:
                 self._stream_charge_request_seq = None
                 remove_listener()
-        # A delayed group report can follow either confirmation path. Keep
-        # the guard available to track the next singleton write.
-        if not keep_guard:
-            self._stream_charge_writes.pop(slot, None)
+        if self._stream_charge_writes.get(slot) is write and write.awaiting_add:
+            confirmed_slot = as_known_int(report.get("scheduled_charge_task_slot"))
+            if confirmed_slot is None:
+                raise DeviceValueNotReported("scheduled charge task slot")
+            task = self._stream_ac5000_charge_task(report, confirmed_slot)
+            if task is None:
+                raise DeviceValueNotReported("scheduled charge task slot")
+            if confirmed_slot != slot:
+                self._stream_charge_writes[slot] = replace(
+                    write,
+                    replacement_members=frozenset(),
+                    deleted=True,
+                    awaiting_add=False,
+                )
+            if (
+                confirmed_slot == slot
+                or confirmed_slot not in self._stream_charge_writes
+            ):
+                self._remember_stream_charge_write(
+                    replace(
+                        write,
+                        slot=confirmed_slot,
+                        enabled=task[0]["enabled"],
+                        members=self._stream_reported_charge_members(task[1]),
+                        echo=task[1],
+                        awaiting_add=False,
+                    )
+                )
+        # A settled guard still protects commands that fail before they can
+        # replace it and later commands that receive a delayed report.
         return report
 
     @staticmethod
