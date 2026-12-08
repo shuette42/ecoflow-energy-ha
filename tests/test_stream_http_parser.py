@@ -504,12 +504,19 @@ class TestGridConnectionAndSockets:
     onto the same sensor key, so both modes feed one entity.
     """
 
+    @pytest.mark.parametrize(
+        ("raw_state", "expected"),
+        [
+            ("PANEL_GRID_IN", "grid_in"),
+            ("PANEL_FEED_GRID", "feed_grid"),
+        ],
+    )
     @pytest.mark.parametrize("pack", [{}, {"num": 1}])
     def test_grid_connection_state_does_not_require_pack_zero(
-        self, pack: dict[str, int]
+        self, pack: dict[str, int], raw_state: str, expected: str
     ) -> None:
-        assert parse_stream_quota({**pack, "gridConnectionSta": "PANEL_GRID_IN"}) == {
-            "grid_connection_state": "grid_in",
+        assert parse_stream_quota({**pack, "gridConnectionSta": raw_state}) == {
+            "grid_connection_state": expected,
         }
 
     @pytest.mark.parametrize("state", ["PANEL_GRID_NOT_ONLINE", 1, None])
@@ -522,12 +529,13 @@ class TestGridConnectionAndSockets:
 
     def test_grid_connection_state_requires_a_standard_mode_report(self) -> None:
         assert "grid_connection_state" not in parse_stream_quota({"num": 0})
-        assert (
-            parse_stream_quota(
-                {"gridConnectionSta": "PANEL_GRID_IN"}, proto_readings=False
+        for raw_state in ("PANEL_GRID_IN", "PANEL_FEED_GRID"):
+            assert (
+                parse_stream_quota(
+                    {"gridConnectionSta": raw_state}, proto_readings=False
+                )
+                == {}
             )
-            == {}
-        )
 
     def test_grid_connection_states_are_sensor_options(self) -> None:
         from ecoflow_energy.ecoflow.parsers.stream_http import _GRID_STATE_NAMES
