@@ -42,6 +42,8 @@ from .energy_stream import build_energy_stream_activate_payload
 
 _LOGGER = logging.getLogger(__name__)
 
+type PublishPending = Callable[[], bool]
+
 # How long a payload we published stays recognisable as our own echo. The
 # broker returns it within milliseconds; a minute is generous and bounds the
 # window in which an unrelated frame could collide with the same digest.
@@ -867,7 +869,7 @@ class EcoFlowMQTTClient:
         qos: int = 1,
         wait: bool = False,
         *,
-        on_queued: Callable[[], None] | None = None,
+        on_queued: Callable[[PublishPending], None] | None = None,
     ) -> bool:
         """Publish a message to the EcoFlow cloud broker.
 
@@ -875,8 +877,8 @@ class EcoFlowMQTTClient:
         the return value then means the broker acknowledged the message
         rather than that paho queued it locally. Never set it on a call
         made from a paho callback - see PUBLISH_ACK_TIMEOUT_S.
-        ``on_queued`` reports a QoS publish accepted into paho's queue before
-        the broker acknowledgement. A later false result may leave it queued.
+        ``on_queued`` reports a QoS publish that may still leave this client.
+        Its callback returns whether the packet can still be sent or replayed.
         """
         if self._listen_only:
             # Single choke point: whatever path got here, nothing leaves.
@@ -895,19 +897,34 @@ class EcoFlowMQTTClient:
         client = self.client
         if client is None:
             return False
+        result: mqtt.MQTTMessageInfo | None = None
+
+        def publish_pending() -> bool:
+            if self.client is not client:
+                # The wrapper stops the old network loop before retiring it.
+                return False
+            if result is not None:
+                try:
+                    return not result.is_published()
+                except RuntimeError:
+                    # HA pins Paho 2.1.0, whose original NO_CONN still raises
+                    # after a resend. PUBACK removes the queued MID before
+                    # setting this flag on the same MQTTMessageInfo.
+                    if result.rc == mqtt.MQTT_ERR_NO_CONN:
+                        return getattr(result, "_published", False) is not True
+            return True
+
         try:
-            result = client.publish(topic, payload, qos=qos)
-            if (
-                on_queued is not None
-                and qos > 0
-                and result.rc
-                in (
-                    mqtt.MQTT_ERR_SUCCESS,
-                    mqtt.MQTT_ERR_NO_CONN,
-                )
-            ):
-                # QoS messages stay queued for reconnect on MQTT_ERR_NO_CONN.
-                on_queued()
+            try:
+                result = client.publish(topic, payload, qos=qos)
+            finally:
+                if (
+                    on_queued is not None
+                    and qos > 0
+                    and (result is None or result.rc != mqtt.MQTT_ERR_QUEUE_SIZE)
+                ):
+                    # A send error can occur after Paho inserted the packet.
+                    on_queued(publish_pending)
             if result.rc != 0:
                 return False
             self._note_own_publish(payload)
@@ -936,7 +953,7 @@ class EcoFlowMQTTClient:
         payload: bytes,
         wait: bool = False,
         *,
-        on_queued: Callable[[], None] | None = None,
+        on_queued: Callable[[PublishPending], None] | None = None,
     ) -> bool:
         """Send a binary protobuf SET command to the device (WSS only).
 

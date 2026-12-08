@@ -592,8 +592,14 @@ _TASK_ZERO_FILL_PATHS: tuple[str, ...] = (
 # entry per unit, and decoded flat the last one wins. On the #401 frames that
 # was the neighbour's, so unit 0166 published 0085's four strings and its
 # total, and 0085, whose own connection carries the block empty, got none.
+_TASK_LIST_PATH = "40"
+_TASK_CHARGE_MEMBER_PATH = "40.1.8.3"
 _REPEATED_GROUPS: dict[tuple[int, int], dict[str, str]] = {
-    (254, 39): {"38.1": "_pack_blocks", "40.1": "_task_blocks", "50.1": "_pv_blocks"},
+    (254, 39): {
+        "38.1": "_pack_blocks",
+        _TASK_LIST_PATH: "_task_lists",
+        "50.1": "_pv_blocks",
+    },
 }
 
 # kind -> the container that carries that kind's power. What a task does is
@@ -613,16 +619,6 @@ _TASK_BLOCKS: tuple[tuple[str, str], ...] = (
     ("charge", "40.1.8"),
     ("discharge", "40.1.9"),
 )
-
-# (parent group, the child that carries its content, marker key) per command.
-# A declared group arriving with no bytes is the device stating the collection
-# is empty, which a group that never arrives does not: most 254/39 frames are
-# deltas that carry no `f40` at all even while tasks exist (20 task blocks in
-# 748 payloads across the ramp capture). Only the empty container may clear a
-# readback; keying off absence would flap on nearly every frame.
-_EMPTY_GROUP_CLEARS: dict[tuple[int, int], tuple[tuple[str, str, str], ...]] = {
-    (254, 39): (("40", "40.1", "_task_list_empty"),),
-}
 
 # Work mode as written and read back on config field 25. Values outside this
 # table decode to None so an unknown mode can never reach an enum sensor as a
@@ -686,7 +682,6 @@ _TASK_ZERO_FILL_KEYS = _zero_fill_keys((254, 39), _TASK_ZERO_FILL_PATHS)
 # out of the compiled tree rather than compiled again, so it cannot drift.
 _TASK_TREE: dict[int, Any] = _ES22_TREE[(254, 39)][40][1]
 _TASK_PREFIX = "40.1."
-_TASK_CHARGE_MEMBER_PATH = "40.1.8.3"
 
 _PACK_TREE: dict[int, Any] = _ES22_TREE[_CMD_TELEMETRY][38][1]
 _PACK_PREFIX = "38.1."
@@ -829,13 +824,18 @@ def _walk(
             continue
 
         if isinstance(child, dict):
-            # Declared as a group but arriving as a scalar: a layout
-            # difference, not something to guess at.
-            if wire_type != 2:
-                continue
             path = f"{prefix}{field_num}"
-            seen_groups.add(path)
             collect = repeated.get(path)
+            if wire_type != 2:
+                # Keep invalid schedule occurrences so a partial list or
+                # membership cannot look complete to a write consumer.
+                if collect is not None and path in (
+                    _TASK_LIST_PATH,
+                    _TASK_CHARGE_MEMBER_PATH,
+                ):
+                    result.setdefault(collect, []).append(None)
+                continue
+            seen_groups.add(path)
             if collect is not None:
                 result.setdefault(collect, []).append(raw)
                 continue
@@ -899,7 +899,10 @@ def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
             _TASK_PREFIX,
             repeated={_TASK_CHARGE_MEMBER_PATH: "_charge_blocks"},
         )
-        blocks = task.pop("_charge_blocks", [])
+        occurrences = task.pop("_charge_blocks", [])
+        blocks = [raw for raw in occurrences if raw is not None]
+        if "40.1.8" in seen and (not blocks or len(blocks) != len(occurrences)):
+            task["_charge_members"] = ()
         if len(blocks) == 1:
             _walk(
                 blocks[0], _TASK_TREE[8][3], task, seen, f"{_TASK_CHARGE_MEMBER_PATH}."
@@ -917,7 +920,9 @@ def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
                     None,
                 )
             )
-            if member is not None and device_sn is not None:
+            if member is None:
+                task["_charge_members"] = ()
+            elif device_sn is not None and "_charge_members" not in task:
                 # The complete block identifies a replacement even if the
                 # report reaches a unit that was removed from the task.
                 task["_charge_member"] = member
@@ -932,7 +937,7 @@ def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
             members = tuple(_decode_charge_member(raw) for raw in blocks)
             valid_members = tuple(member for member in members if member is not None)
             task["_charge_members"] = ()
-            if len({member.serial for member in valid_members}) == len(blocks):
+            if len({member.serial for member in valid_members}) == len(occurrences):
                 task["_charge_members"] = valid_members
                 own = next(
                     (member for member in valid_members if member.serial == device_sn),
@@ -1143,6 +1148,28 @@ def _task_echo(task: dict[str, Any]) -> dict[str, Any]:
     return echo
 
 
+def _task_blocks(task_lists: list[bytes | None]) -> list[bytes] | None:
+    """Return all task blocks, or None if the reported list is unreadable."""
+    blocks: list[bytes] = []
+    for raw in task_lists:
+        if raw is None:
+            return None
+        if not raw:
+            continue
+        try:
+            entries = [
+                (wire_type, value)
+                for field, wire_type, value in _iter_fields(raw)
+                if field == 1
+            ]
+        except (IndexError, ValueError):
+            return None
+        if not entries or any(wire_type != 2 for wire_type, _ in entries):
+            return None
+        blocks.extend(value for _, value in entries)
+    return blocks
+
+
 def _finalize_task(result: dict[str, Any], device_sn: str | None) -> None:
     """Turn one task list readback into the keys the control side writes back.
 
@@ -1175,16 +1202,15 @@ def _finalize_task(result: dict[str, Any], device_sn: str | None) -> None:
     them back into the task it updates, so a power write keeps the owner's
     window and on/off state.
     """
-    task_list_empty = result.pop("_task_list_empty", False)
-    blocks = result.pop("_task_blocks", None) or ()
-
-    if not blocks and not task_list_empty:
+    task_lists = result.pop("_task_lists", None)
+    if task_lists is None:
         # No `f40` in this frame. Most `254/39` frames are deltas that carry
         # none even while tasks stand, so absence says nothing at all and the
         # coordinator merge keeps whatever the setpoints held.
         return
 
-    tasks = [_decode_task(block, device_sn) for block in blocks]
+    blocks = _task_blocks(task_lists)
+    tasks = [_decode_task(block, device_sn) for block in blocks or ()]
     # A block that does not decode, or that carries neither power container,
     # leaves the frame unable to say what the list holds. No setpoint is
     # published or cleared from it: one corrupt block would otherwise wipe a
@@ -1192,7 +1218,7 @@ def _finalize_task(result: dict[str, Any], device_sn: str | None) -> None:
     # because the merged ones from the last good list may no longer be true,
     # and a write acting on them could add a task next to one it cannot see.
     # Writes then refuse as "not ready" until a list decodes in full.
-    if any(not task.get("_task_kinds") for task in tasks):
+    if blocks is None or any(not task.get("_task_kinds") for task in tasks):
         for key in _TASK_COUNT_KEYS:
             result[key] = None
         result[TASK_LIST_KEY] = None
@@ -1614,7 +1640,7 @@ def parse_stream_ac5000_message(
             return None
 
         merged: dict[str, Any] = {}
-        requested_tasks: dict[str, Any] | None = None
+        requested_tasks: list[bytes | None] | None = None
         for header in headers:
             cmd_key = (int(header.get("cmd_func", -1)), int(header.get("cmd_id", -1)))
             tree = _ES22_TREE.get(cmd_key)
@@ -1644,20 +1670,20 @@ def parse_stream_ac5000_message(
                         continue
                     for key, zero in defaults:
                         decoded.setdefault(key, zero)
-                for parent, child, marker in _EMPTY_GROUP_CLEARS.get(cmd_key, ()):
-                    if parent in seen_groups and child not in seen_groups:
-                        decoded[marker] = True
-                if (
-                    task_reply_seq is not None
-                    and header.get("seq") == task_reply_seq
-                    and ("_task_blocks" in decoded or "_task_list_empty" in decoded)
-                    and requested_tasks is None
-                ):
-                    requested_tasks = {
-                        key: decoded[key]
-                        for key in ("_task_blocks", "_task_list_empty")
-                        if key in decoded
-                    }
+                task_lists = decoded.get("_task_lists")
+                if task_lists is not None:
+                    if (
+                        task_reply_seq is not None
+                        and header.get("seq") == task_reply_seq
+                        and requested_tasks is None
+                    ):
+                        requested_tasks = task_lists
+                    if "_task_lists" in merged and all(
+                        raw == b"" for raw in task_lists
+                    ):
+                        # Without correlation, an empty copy in a bundle
+                        # does not replace a task report from another header.
+                        del decoded["_task_lists"]
                 pv_blocks = decoded.pop("_pv_blocks", None)
                 if pv_blocks:
                     by_serial: dict[str, dict[str, Any]] = {}
@@ -1701,9 +1727,7 @@ def parse_stream_ac5000_message(
     if requested_tasks is not None:
         # A bundle can also carry a copy under another sequence. Use the
         # list from the answer to our request, without merging the copies.
-        merged.pop("_task_blocks", None)
-        merged.pop("_task_list_empty", None)
-        merged.update(requested_tasks)
+        merged["_task_lists"] = requested_tasks
         merged[TASK_REPLY_SEQ_KEY] = task_reply_seq
     finalized = _finalize(merged, device_sn)
     return finalized or None
