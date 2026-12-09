@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.30.0] - 2026-12-09
+
+### Added
+
+- Stream Ultra (`BK11`) and Stream AC Pro (`BK31`), Enhanced Mode: a read-only Work Mode sensor (Self-powered, Custom or AI Mode) and the Scheduled Tasks sensor, each created once the unit reports it. The task list carries the same fields as on the STREAM AC 5000, plus the repeat (daily, weekly or once), the weekdays of a weekly task and whether a task is running. On a linked system each unit shows its own SoC target and charge power. Thanks to @aharder3 for the recordings on both units. (Ref #738)
+
 ## [1.29.0] - 2026-11-29
 
 ### Added
@@ -25,7 +31,6 @@ All notable changes to this project will be documented in this file.
 - Ocean 2, Enhanced Mode: three read-only diagnostic sensors for the power saving setting, Power Saving Mode (Deep, Standard or Off), Power Saving Entry Threshold and Power Saving Exit Threshold. They are created once the unit reports the setting, which has been recorded on `RE11` and `RE41`. The mode names rest on one owner's view of the app. Thanks to @bigcheese17 for the recordings and the analysis. (Ref #771)
 - PowerOcean, Enhanced Mode: the EMS LED Brightness sensor (off by default) now shows the brightness the unit reports. Standard Mode reads it as before. Thanks to @niltrip for the recordings and the analysis. (Discussion #638)
 - PowerOcean `HJ31`, Enhanced Mode: EMS LED Brightness number, from 10 to 100 %. The unit acknowledged the app's LED write and reported the new level. The write from Home Assistant has not been tried on any unit yet, so a note from an `HJ31` owner who uses it would help. Other PowerOcean models keep the sensor only. Thanks to @niltrip for the recordings. (Discussion #638)
-- Stream Ultra (`BK11`) and Stream AC Pro (`BK31`), Enhanced Mode: a read-only Work Mode sensor (Self-powered, Custom or AI Mode) and the Scheduled Tasks sensor, each created once the unit reports it. The task list carries the same fields as on the STREAM AC 5000, plus the repeat (daily, weekly or once), the weekdays of a weekly task and whether a task is running. On a linked system each unit shows its own SoC target and charge power. Thanks to @aharder3 for the recordings on both units. (Ref #738)
 
 ### Fixed
 
