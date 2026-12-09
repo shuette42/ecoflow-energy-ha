@@ -73,8 +73,8 @@ Current field notes from dump analysis:
   30` with 30-minute slots. A frame that carries neither field publishes
   neither key, so a partial report never clears the last list. A list in which
   any task does not decode is published as None, never as a partial list. A
-  status payload that is cut off publishes neither key, so the last mode and
-  list stay and the other readings of the frame are kept.
+  status payload with a field that runs past its end publishes neither key, so
+  the last mode and list stay.
 """
 
 from __future__ import annotations
@@ -485,6 +485,9 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
         if wire_type == 0:
             flags[number] = _varint_value(value)
         elif wire_type == 2 and number == 10:
+            if window is not None:
+                # A second window: one start and one end cannot name both.
+                return None
             window = _single_varint(value)
             if window is None:
                 return None

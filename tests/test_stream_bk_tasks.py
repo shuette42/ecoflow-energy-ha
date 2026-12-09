@@ -388,6 +388,22 @@ class TestTaskList:
         assert result["soc_pct"] == 64
         assert LIST_KEY not in result
 
+    def test_an_entry_that_runs_past_its_list_is_unknown(self) -> None:
+        """The entry says nine bytes, the list holds eight that read as a task."""
+        entry = bytes.fromhex("0a091801520296016005")
+        result = parse_stream_proto_message(
+            _status_frame(encode_field_bytes(584, entry))
+        )
+        assert result is not None
+        assert result[LIST_KEY] is None
+
+    def test_a_task_with_two_separate_windows_is_unknown(self) -> None:
+        """Field 10 twice, 01:00 last: neither window may win."""
+        task = bytes.fromhex("180152011e52013c6005")
+        result = parse_stream_proto_message(_list_frame(task))
+        assert result is not None
+        assert result[LIST_KEY] is None
+
     @pytest.mark.parametrize(
         "entries",
         [
