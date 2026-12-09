@@ -933,6 +933,14 @@ class StateApplyMixin(_Base):
             "discharging",
         ):
             parsed.setdefault("chg_remain_time_min", None)
+        # The mirror case: a full read drops the discharge time, so a report
+        # that says "charging" without one would leave the old time standing
+        # next to it.
+        if (
+            is_delta3_ultra(self.device_sn)
+            and parsed.get("chg_dsg_state") == "charging"
+        ):
+            parsed.setdefault("dsg_remain_time_min", None)
         self._resolve_schedule_armed(parsed)
         self._resolve_wallbox_charge_mode(parsed, now)
         self._resolve_pending_write(parsed)

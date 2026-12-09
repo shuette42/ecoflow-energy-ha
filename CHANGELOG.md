@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.30.0] - 2026-12-09
+
+### Added
+
+- DELTA 3 Ultra Plus (`D511`): six more read-only sensors. USB-A power, the power of the three USB-C ports, Charge/Discharge State and Discharge Time Remaining. The discharge time shows unknown after a restart or a lost connection until the next regular report, usually within about two minutes. Thanks to @JekZevs for the recordings and for loading each port in turn. (Ref #791)
+
 ## [1.29.0] - 2026-11-29
 
 ### Added

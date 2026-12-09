@@ -413,7 +413,8 @@ def parse_delta3_bms_heartbeat(fields: dict[str, Any]) -> dict[str, Any]:
 # remaining discharge time: outside the DELTA 3 Ultra Plus nothing requests
 # another full read while the pushes keep coming, so the connect-time estimate
 # would stay on the entity through hours of discharge and charging alike
-# (#791). On the Ultra Plus it has not been compared with the app on battery.
+# (#791). On the Ultra Plus the pushed value matched the app on battery
+# (855 min against 14 h 15 min); it is still taken from the pushes only.
 _GET_REPLY_DROPPED_FIELDS: tuple[str, ...] = ("cms_batt_soc", "cms_dsg_rem_time")
 
 

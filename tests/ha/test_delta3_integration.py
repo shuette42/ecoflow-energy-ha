@@ -423,11 +423,12 @@ _LIVE_KEYS = (
     "ac_charge_speed_switch",
     "ac_charge_adjust_power_w",
     "chg_remain_time_min",
+    "dsg_remain_time_min",
 )
 
 
 class TestDelta3UltraLiveReadings:
-    """Position, Adjust power and charge time hold only while reported (#791)."""
+    """Position, Adjust power, charge and discharge time follow reports (#791)."""
 
     D511 = "D511TEST00000001"
     OTHER = "D3M1TEST00000001"
@@ -517,9 +518,80 @@ class TestDelta3UltraLiveReadings:
 
         ultra._drop_connection_bound_on_disconnect()
 
-        assert tuple(ultra.data[key] for key in _LIVE_KEYS) == (None, None, None)
-        assert self._apply(ultra, {"cms_batt_soc": 50.0}) == (None, None, None)
-        assert self._apply(ultra, full) == ("adjust", 500, 153)
+        assert tuple(ultra.data[key] for key in _LIVE_KEYS) == (None,) * 4
+        assert self._apply(ultra, {"cms_batt_soc": 50.0}) == (None,) * 4
+        assert self._apply(ultra, full) == ("adjust", 500, 153, None)
+
+    async def test_a_disconnect_drops_the_discharge_time(self, ultra) -> None:
+        discharging = {"cms_chg_dsg_state": 1, "cms_dsg_rem_time": 855}
+
+        assert self._apply(ultra, discharging)[3] == 855
+        ultra._drop_connection_bound_on_disconnect()
+
+        assert ultra.data["dsg_remain_time_min"] is None
+        assert self._apply(ultra, {"cms_batt_soc": 50.0})[3] is None
+        assert self._apply(ultra, discharging)[3] == 855
+
+    async def test_other_delta3_units_keep_the_discharge_time(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = self._coordinator(hass, self.OTHER)
+        self._apply(coordinator, {"cms_chg_dsg_state": 1, "cms_dsg_rem_time": 855})
+
+        coordinator._drop_connection_bound_on_disconnect()
+
+        assert coordinator.data["dsg_remain_time_min"] == 855
+        await coordinator.async_shutdown()
+
+    @staticmethod
+    def _replay(coordinator: EcoFlowDeviceCoordinator, name: str, *clocks: str) -> None:
+        """Feed the recorded frames at these UTC clock times through the route."""
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[1] / "fixtures" / "delta3" / name
+        frames = {f["ts_iso"][11:19]: f for f in json.loads(path.read_text())["frames"]}
+        sn = coordinator.device_sn
+        topics = {
+            "property": f"/app/device/property/{sn}",
+            "get_reply": f"/app/user123/{sn}/thing/property/get_reply",
+        }
+        for clock in clocks:
+            frame = frames[clock]
+            parsed = coordinator._parse_message(
+                topics[frame["topic"]], bytes.fromhex(frame["hex"])
+            )
+            assert parsed
+            coordinator._apply_data(parsed)
+
+    async def test_full_read_while_charging_clears_the_discharge_time(
+        self, ultra
+    ) -> None:
+        """Recorded: a push with 855 min, then a full read while charging.
+
+        The full read drops the discharge time and the parser has nothing to
+        clear it with, so without the coordinator the 14 h 15 min would stand
+        next to "charging". The two frames come from two recordings.
+        """
+        fixture = "d511_frames_issue791_usb.json"
+
+        self._replay(ultra, fixture, "10:56:41")
+        assert ultra.data["dsg_remain_time_min"] == 855
+
+        self._replay(ultra, fixture, "08:21:23")
+        assert ultra.data["chg_dsg_state"] == "charging"
+        assert ultra.data["dsg_remain_time_min"] is None
+
+    async def test_other_delta3_units_keep_the_discharge_time_when_charging(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = self._coordinator(hass, self.OTHER)
+        fixture = "d511_frames_issue791_usb.json"
+        self._replay(coordinator, fixture, "10:56:41", "08:21:23")
+
+        assert coordinator.data["chg_dsg_state"] == "charging"
+        assert coordinator.data["dsg_remain_time_min"] == 855
+        await coordinator.async_shutdown()
 
     @pytest.mark.parametrize(
         ("sn", "key", "stored", "shown"),
@@ -528,6 +600,8 @@ class TestDelta3UltraLiveReadings:
             (D511, "ac_charge_adjust_power_w", 500, None),
             (D511, "chg_remain_time_min", 153, None),
             (OTHER, "chg_remain_time_min", 153, 153),
+            (D511, "dsg_remain_time_min", 855, None),
+            (OTHER, "dsg_remain_time_min", 855, 855),
         ],
     )
     async def test_restart_restores_only_other_units(
@@ -643,6 +717,7 @@ class TestDelta3EnhancedModeRouting:
             for name in (
                 "d511_frames_issue791.json",
                 "d511_frames_issue791_speed.json",
+                "d511_frames_issue791_usb.json",
             )
             for frame in json.loads((fixtures / name).read_text())["frames"]
         ]
