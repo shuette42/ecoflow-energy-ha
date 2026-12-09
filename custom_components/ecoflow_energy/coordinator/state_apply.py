@@ -29,7 +29,10 @@ from ..const import (
 )
 from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
 from ..ecoflow.parsers.delta3_http import delta3_remain_times, delta3_state_code
-from ..ecoflow.parsers.delta3_proto import DELTA3_BARE_TIMES_KEY
+from ..ecoflow.parsers.delta3_proto import (
+    DELTA3_BARE_TIMES_KEY,
+    DELTA3_STATE_REPORTED,
+)
 from ..ecoflow.parsers.powerocean_proto import (
     EMS_CHANGE_DEV_SOC_KEY,
     HEATING_ROD_BARE_SHARE_REPORT_KEY,
@@ -118,17 +121,24 @@ class StateApplyMixin(_Base):
         A pushed status frame carries only what changed, so a missing state
         means "unchanged". The direction is the one the unit last reported on
         this connection (`_delta3_direction`, reset on disconnect); the store's
-        own `chg_dsg_state` survives a disconnect and is not used. Without a
-        known direction the times are dropped. Runs on the event loop: the
-        parse runs on the MQTT thread and can overtake the state of the frame
+        own `chg_dsg_state` survives a disconnect and is not used. A reported
+        state the parser does not know (it omits such a label) ends the
+        direction: the note then carries `DELTA3_STATE_REPORTED`, and a time
+        that follows is not read by the state before it. Without a known
+        direction the times are dropped. Runs on the event loop: the parse
+        runs on the MQTT thread and can overtake the state of the frame
         before it. Returns True when a note was present.
         """
         state = parsed.get("chg_dsg_state")
-        if isinstance(state, str) and delta3_state_code(state) is not None:
+        known = isinstance(state, str) and delta3_state_code(state) is not None
+        if known:
             self._delta3_direction = state
-        times = parsed.pop(DELTA3_BARE_TIMES_KEY, None)
-        if times is None:
+        note = parsed.pop(DELTA3_BARE_TIMES_KEY, None)
+        if note is None:
             return False
+        if note.get(DELTA3_STATE_REPORTED) and not known:
+            self._delta3_direction = None
+        times = {k: v for k, v in note.items() if k != DELTA3_STATE_REPORTED}
         parsed.update(
             delta3_remain_times(times, delta3_state_code(self._delta3_direction))
         )
@@ -900,6 +910,8 @@ class StateApplyMixin(_Base):
         from .core import DeviceSnapshot
 
         now = time.monotonic()
+        # Read before the head below marks the device available (#791).
+        was_available = self._device_available
         if own_connection:
             self._last_mqtt_ts = now
             self._device_available = True
@@ -930,6 +942,12 @@ class StateApplyMixin(_Base):
             return
         if self._resolve_delta3_bare_times(parsed) and not parsed:
             # A time with no direction to read it by carries nothing (#791).
+            # While the device was available nobody needs telling. A first
+            # sign of life after an unavailable period is different: the head
+            # above has set it available, so the health check will not
+            # announce the recovery, and the entities must hear it here.
+            if own_connection and not was_available:
+                self.async_update_listeners()
             return
         # Track the arrival of a fresh EmsParamChangeReport so the auto-sync
         # below can distinguish a real app-side change from a stale frame

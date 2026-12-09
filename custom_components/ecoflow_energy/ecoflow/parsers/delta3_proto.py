@@ -246,9 +246,10 @@ def _translate_cms_heartbeat(fields: dict[str, Any]) -> dict[str, Any]:
     charge/discharge remaining times, but the matching direction flag in
     this frame uses a different enum than the status frame, so emitting
     them here could park a wrong runtime on the entity. The status frame
-    already delivers both remaining times together with the state they
-    belong to, and the same reasoning applies to the SoC limits (see the
-    note on `_HEARTBEAT_SOC_FIELDS`).
+    already delivers both remaining times, mostly together with the state
+    they belong to, or without it (see `delta3_bare_times`), and the same
+    reasoning applies to the SoC limits (see the note on
+    `_HEARTBEAT_SOC_FIELDS`).
     """
     pack = fields.get("v1p0")
     if not isinstance(pack, dict):
@@ -292,10 +293,17 @@ def _push_only_values(fields: dict[str, Any]) -> dict[str, Any]:
 
 
 # Note for `_apply_data` (#791): a pushed status frame that carries a remaining
-# time and no charge/discharge state. The value is the times in their quota
-# spelling; the coordinator resolves them against the direction the unit last
-# reported on the same connection. Never a reading, never stored.
+# time and no charge/discharge state, or one that reports a state at all. The
+# value is the times in their quota spelling, or the marker below; the
+# coordinator resolves the times against the direction the unit last reported
+# on the same connection. Never a reading, never stored.
 DELTA3_BARE_TIMES_KEY = "delta3_bare_times"
+
+# Inside the note: the frame carried a state field. The parser drops a state
+# label it does not know, so the coordinator cannot see from the parsed keys
+# that a state was reported. It decides what the state means: a known one is
+# the new direction, an unknown one ends the old direction.
+DELTA3_STATE_REPORTED = "state_reported"
 
 _BARE_TIME_FIELDS: dict[str, str] = {
     "cms_chg_rem_time": "cmsChgRemTime",
@@ -304,9 +312,13 @@ _BARE_TIME_FIELDS: dict[str, str] = {
 
 
 def delta3_bare_times(fields: dict[str, Any]) -> dict[str, Any]:
-    """Return the remaining times of a status push that has no state, else {}."""
+    """Return the note for `_apply_data`: the times of a push without a state.
+
+    A frame that carries a state gives only the marker `DELTA3_STATE_REPORTED`
+    (its times are parsed together with it). A frame with neither gives {}.
+    """
     if "cms_chg_dsg_state" in fields:
-        return {}
+        return {DELTA3_STATE_REPORTED: True}
     return {
         http_key: fields[proto_key]
         for proto_key, http_key in _BARE_TIME_FIELDS.items()

@@ -22,6 +22,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
     AUTH_METHOD_APP,
+    AUTH_METHOD_DEVELOPER,
     CONF_ACCESS_KEY,
     CONF_AUTH_METHOD,
     CONF_DEVICES,
@@ -1367,11 +1368,140 @@ class TestDelta3BareRemainingTimes:
         assert DELTA3_BARE_TIMES_KEY not in seen[0]
         assert seen[0]["chg_remain_time_min"] == 37
 
-    async def test_standard_mode_push_without_state_is_unchanged(self) -> None:
-        """The quota route has no direction: a time without a state stays out."""
-        from custom_components.ecoflow_energy.ecoflow.parsers.delta3_http import (
-            parse_delta3_http_quota,
+    @staticmethod
+    def _standard_coordinator(hass: HomeAssistant, sn: str) -> EcoFlowDeviceCoordinator:
+        """A real Standard Mode coordinator: developer keys, TCP, no direction."""
+        device = {**MOCK_DELTA3_DEVICE, "sn": sn}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_DEVELOPER,
+                CONF_MODE: MODE_STANDARD,
+                CONF_ACCESS_KEY: "test_ak",
+                CONF_SECRET_KEY: "test_sk",
+                CONF_DEVICES: [device],
+            },
+            unique_id="test_ak",
         )
+        entry.add_to_hass(hass)
+        return EcoFlowDeviceCoordinator(hass, entry, device)
 
-        assert parse_delta3_http_quota({"cmsChgRemTime": 37}) == {}
-        assert parse_delta3_http_quota({"cmsDsgRemTime": 900}) == {}
+    async def test_standard_mode_binary_push_without_state_is_unchanged(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A Standard Mode client also gets the binary push, and takes no note."""
+        coordinator = self._standard_coordinator(hass, self.R655)
+        try:
+            assert coordinator.enhanced_mode is False
+            frames = _recorded("r655_frames_issue296_ac_usb.json")
+            sn = coordinator.device_sn
+            topic = f"/app/device/property/{sn}"
+
+            first = coordinator._parse_message(topic, bytes.fromhex(frames[40]["hex"]))
+            assert first
+            coordinator._apply_data(first)
+            assert self._times(coordinator)[0] == 10
+
+            bare = coordinator._parse_message(topic, bytes.fromhex(frames[43]["hex"]))
+            assert not bare or DELTA3_BARE_TIMES_KEY not in bare
+            if bare:
+                coordinator._apply_data(bare)
+            assert self._times(coordinator)[0] == 10
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_standard_mode_json_push_without_state_is_unchanged(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The JSON `/quota` push has no direction: a time without a state stays out."""
+        coordinator = self._standard_coordinator(hass, self.R655)
+        try:
+            topic = f"/open/test_ak/{coordinator.device_sn}/quota"
+
+            def push(params: dict) -> dict | None:
+                return coordinator._parse_message(
+                    topic, json.dumps({"cmdId": 1, "param": params}).encode()
+                )
+
+            first = push({"cmsChgDsgState": 2, "cmsChgRemTime": 10})
+            assert first
+            coordinator._apply_data(first)
+            assert self._times(coordinator)[0] == 10
+
+            bare = push({"cmsChgRemTime": 1})
+            assert not bare or DELTA3_BARE_TIMES_KEY not in bare
+            if bare:
+                coordinator._apply_data(bare)
+            assert self._times(coordinator)[0] == 10
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_unknown_state_ends_the_direction(self, r655) -> None:
+        """A reported state the parser does not know is not "unchanged"."""
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+        self._replay(r655, frames[40])
+        assert r655._delta3_direction == "charging"
+        assert self._times(r655)[0] == 10
+
+        unknown = TestDelta3EnhancedModeRouting._frame(
+            254,
+            21,
+            Delta3DisplayProperty(
+                cms_chg_dsg_state=7, cms_chg_rem_time=539
+            ).SerializeToString(),
+        )
+        parsed = r655._parse_message(f"/app/device/property/{r655.device_sn}", unknown)
+        assert parsed
+        assert "chg_dsg_state" not in parsed
+        r655._apply_data(parsed)
+        assert r655._delta3_direction is None
+        shown = self._times(r655)[0]
+
+        self._replay(r655, frames[43])
+        assert self._times(r655)[0] == shown
+        assert self._times(r655)[0] != 1
+
+    async def test_time_only_push_while_available_calls_no_listener(self, r655) -> None:
+        """No direction, device available: no listener call, last-seen renewed.
+
+        The frame is built, not recorded: a status push of one charge time and
+        nothing else, which is what leaves no key to apply once the time is
+        held back.
+        """
+        calls: list[int] = []
+        r655.async_add_listener(lambda: calls.append(1))
+        r655._last_mqtt_ts = 0.0
+        assert r655.device_available
+
+        self._apply_time_only(r655)
+
+        assert calls == []
+        assert r655._last_mqtt_ts > 0.0
+        assert r655.device_available
+        assert "chg_remain_time_min" not in r655._device_data
+
+    async def test_first_time_only_push_after_unavailable_tells_listeners(
+        self, r655
+    ) -> None:
+        """The frame that brings the device back must reach the entities."""
+        calls: list[int] = []
+        r655.async_add_listener(lambda: calls.append(1))
+        r655._device_available = False
+
+        self._apply_time_only(r655)
+
+        assert r655.device_available
+        assert calls == [1]
+
+    @classmethod
+    def _apply_time_only(cls, coordinator: EcoFlowDeviceCoordinator) -> None:
+        """Push a built status frame with a charge time and nothing else."""
+        payload = TestDelta3EnhancedModeRouting._frame(
+            254, 21, Delta3DisplayProperty(cms_chg_rem_time=5).SerializeToString()
+        )
+        parsed = coordinator._parse_message(
+            f"/app/device/property/{coordinator.device_sn}", payload
+        )
+        assert parsed == {DELTA3_BARE_TIMES_KEY: {"cmsChgRemTime": 5}}
+        coordinator._apply_data(parsed)

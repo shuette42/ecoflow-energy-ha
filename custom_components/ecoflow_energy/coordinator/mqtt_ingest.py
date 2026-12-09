@@ -903,10 +903,13 @@ class MqttIngestMixin(_Base):
                 if self.device_type == DEVICE_TYPE_DELTA3:
                     if result.mapped.get("_is_delta3_display"):
                         parsed = parse_delta3_display_property(raw)
-                        # A time with no state: the loop resolves it against
+                        # A time with no state: the apply resolves it against
                         # the direction last reported on this connection
-                        # (#791). Only the pushed frame, never the full read.
-                        bare = delta3_bare_times(raw)
+                        # (#791). Only the pushed frame, never the full read,
+                        # and only in Enhanced Mode: a Standard Mode client
+                        # subscribes to this topic too but has no disconnect
+                        # that would end the direction.
+                        bare = delta3_bare_times(raw) if self._enhanced_mode else {}
                         if bare:
                             parsed[DELTA3_BARE_TIMES_KEY] = bare
                         return parsed if parsed else None
