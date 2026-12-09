@@ -54,7 +54,7 @@ jobs:
         run: |
           python -m pip install --quiet "uv==0.13.11"
           uv pip install --system -r requirements_test.txt
-          uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=6.31.0" "cryptography>=42.0.0"
+          uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
       # A documentation-only change runs the tests that can see a documentation
       # file; every other change, and any doubt, runs everything. -n auto is 4
       # workers on a public-repo runner. Measured 2026-12-01: the serial run

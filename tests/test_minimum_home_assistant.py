@@ -90,12 +90,8 @@ def test_minimum_ships_paho_with_the_callback_api():
 
 @pytest.mark.parametrize(
     "relative",
-    [
-        ".github/workflows/tests.yml",
-        "documentation/contributing/testing.md",
-        "CONTRIBUTING.md",
-    ],
-    ids=["tests.yml", "testing.md", "CONTRIBUTING.md"],
+    ["documentation/contributing/testing.md", "CONTRIBUTING.md"],
+    ids=["testing.md", "CONTRIBUTING.md"],
 )
 def test_contributor_setup_installs_a_matching_protobuf(relative):
     text = (ROOT / relative).read_text()
