@@ -226,7 +226,7 @@ class MqttIngestMixin(_Base):
         push, behind its pack 0 and positive-count checks (#702). A binary
         report on the same connection must not supply them a second time.
         """
-        parsed = parse_stream_proto_message(payload)
+        parsed = parse_stream_proto_message(payload, self.device_sn)
         if parsed and not self._enhanced_mode:
             for key in STREAM_STANDARD_JSON_ONLY_KEYS:
                 parsed.pop(key, None)
