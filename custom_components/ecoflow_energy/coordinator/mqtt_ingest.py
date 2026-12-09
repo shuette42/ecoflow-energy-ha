@@ -42,6 +42,8 @@ from ..ecoflow.frame_capture import (
 from ..ecoflow.parsers.delta import parse_delta_report
 from ..ecoflow.parsers.delta3_http import parse_delta3_http_quota
 from ..ecoflow.parsers.delta3_proto import (
+    DELTA3_BARE_TIMES_KEY,
+    delta3_bare_times,
     parse_delta3_bms_heartbeat,
     parse_delta3_cms_heartbeat,
     parse_delta3_display_property,
@@ -156,7 +158,7 @@ STREAM_STANDARD_JSON_ONLY_KEYS: frozenset[str] = frozenset(
 
 # Markers a parse leaves for `_apply_data`; never part of a captured frame.
 _APPLY_NOTES: frozenset[str] = frozenset(
-    {HEATING_ROD_BARE_SHARE_REPORT_KEY, HEATPUMP_REPORT_KEY}
+    {HEATING_ROD_BARE_SHARE_REPORT_KEY, HEATPUMP_REPORT_KEY, DELTA3_BARE_TIMES_KEY}
 )
 
 _RESETS_BY_DESIGN: frozenset[str] = frozenset(
@@ -901,6 +903,15 @@ class MqttIngestMixin(_Base):
                 if self.device_type == DEVICE_TYPE_DELTA3:
                     if result.mapped.get("_is_delta3_display"):
                         parsed = parse_delta3_display_property(raw)
+                        # A time with no state: the apply resolves it against
+                        # the direction last reported on this connection
+                        # (#791). Only the pushed frame, never the full read,
+                        # and only in Enhanced Mode: a Standard Mode client
+                        # subscribes to this topic too but has no disconnect
+                        # that would end the direction.
+                        bare = delta3_bare_times(raw) if self._enhanced_mode else {}
+                        if bare:
+                            parsed[DELTA3_BARE_TIMES_KEY] = bare
                         return parsed if parsed else None
                     if result.mapped.get("_is_delta3_cms_heartbeat"):
                         parsed = parse_delta3_cms_heartbeat(raw)

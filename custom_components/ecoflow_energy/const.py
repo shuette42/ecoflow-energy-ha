@@ -6417,11 +6417,14 @@ DELTA3_ULTRA_ONLY_KEYS: frozenset[str] = frozenset(
     {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
 )
 # On that model these hold only for the connection that reported them: the two
-# above come with a full read, and the charge time is an estimate that ages.
+# above come with a full read, and the charge and discharge times are estimates
+# that age. The USB powers and the charge state are renewed by the full read at
+# connect within seconds, like the other power readings, so they are not bound.
 DELTA3_ULTRA_CONNECTION_BOUND_KEYS: tuple[str, ...] = (
     "ac_charge_speed_switch",
     "ac_charge_adjust_power_w",
     "chg_remain_time_min",
+    "dsg_remain_time_min",
 )
 
 
@@ -7863,22 +7866,36 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 #   came back (17:03:23 frame of the first recording), so it does not stick.
 #   The settings show read-only (readback_*_defs_for_serial): the six controls
 #   stay excluded.
+# - USB and Type-C power (recording of 2026-12-09): four ports loaded in turn,
+#   each time the output total minus AC 2 closes on that one port to 0 W
+#   (10, 7, 6 and 8 W). The watts come from the frames; which port is which
+#   comes from the owner's readings over Bluetooth. That is the one exception
+#   to the join rule below, accepted for the position of the port only.
+# - Discharge time: 855 min in the frames against 14 h 15 min in the app.
+#   Pushes only: a full read drops it (`_GET_REPLY_DROPPED_FIELDS`).
+# - Charge state: charging and discharging matched to the app, idle not
+#   compared.
 # Withheld until a frame shows them:
 # - AC 1 output: only zero.
 # - AC 2 cutoff level: the app hides it while AC 2 is essential.
-# - USB power: 3 W in the app, no kept frame at that moment.
-# - Solar: recorded after dark, only zero.
+# - Second USB-A power (`usb_qc2_w`): the unit has one USB-A port and the field
+#   is 0 in every full read.
+# - Solar: only zero, in both full reads of the 2026-12-09 recordings.
 # - 12 V and Anderson power: only zero, the port count is not shown.
-# - Charge state: not compared with the app.
 # - AC charge power limit: not as a limit of its own. The value shows as the
 #   Adjust setting, next to the switch position.
-# - Discharge time remaining: no app screenshot on battery yet.
 # - Every control: nothing recorded a write.
 # A withheld key joins the set only with a frame that carries a changing,
 # non-zero value matched to a reading in the app.
 DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = DELTA3_ULTRA_ONLY_KEYS | frozenset(
     {
         "chg_remain_time_min",
+        "dsg_remain_time_min",
+        "chg_dsg_state",
+        "usb_qc1_w",
+        "typec1_w",
+        "typec2_w",
+        "typec3_w",
         "ac2_out_w",
         "cms_batt_soc",
         "pow_in_sum_w",
