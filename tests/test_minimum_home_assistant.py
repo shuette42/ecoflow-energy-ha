@@ -20,7 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HACS_JSON = ROOT / "hacs.json"
-GENERATED = ROOT / "custom_components/ecoflow_energy/ecoflow/proto/ecocharge_pb2.py"
+GENERATED = sorted((ROOT / "custom_components").rglob("*_pb2.py"))
 
 # What the minimum release in hacs.json ships. When the minimum changes, copy
 # the two pins from
@@ -35,8 +35,14 @@ def _version(text: str) -> tuple[int, ...]:
 
 
 def _generated_version() -> tuple[int, int, int]:
-    """Read the protobuf version the generated module was built with."""
-    tree = ast.parse(GENERATED.read_text())
+    """Return the newest protobuf version a generated module was built with."""
+    assert GENERATED, "no generated protobuf module found"
+    return max(_module_version(path) for path in GENERATED)
+
+
+def _module_version(path: Path) -> tuple[int, int, int]:
+    """Read the protobuf version one generated module was built with."""
+    tree = ast.parse(path.read_text())
     calls = [
         node
         for node in ast.walk(tree)
@@ -45,7 +51,8 @@ def _generated_version() -> tuple[int, int, int]:
         and node.func.attr == "ValidateProtobufRuntimeVersion"
     ]
     assert len(calls) == 1, (
-        f"expected exactly one ValidateProtobufRuntimeVersion call, found {len(calls)}"
+        f"{path.name}: expected one ValidateProtobufRuntimeVersion call, "
+        f"found {len(calls)}"
     )
     # Arguments: domain, major, minor, patch, suffix, file name.
     numbers = [
@@ -83,8 +90,12 @@ def test_minimum_ships_paho_with_the_callback_api():
 
 @pytest.mark.parametrize(
     "relative",
-    [".github/workflows/tests.yml", "documentation/contributing/testing.md"],
-    ids=["tests.yml", "testing.md"],
+    [
+        ".github/workflows/tests.yml",
+        "documentation/contributing/testing.md",
+        "CONTRIBUTING.md",
+    ],
+    ids=["tests.yml", "testing.md", "CONTRIBUTING.md"],
 )
 def test_contributor_setup_installs_a_matching_protobuf(relative):
     text = (ROOT / relative).read_text()

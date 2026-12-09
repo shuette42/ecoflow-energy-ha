@@ -11,7 +11,7 @@ Thanks for contributing to this Home Assistant custom integration for EcoFlow de
    git clone https://github.com/shuette42/ecoflow-energy-ha.git
    cd ecoflow-energy-ha
    pip install -r requirements_test.txt
-   pip install "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
+   pip install "paho-mqtt>=2.1.0" "protobuf>=6.31.0" "cryptography>=42.0.0"
    pip install -r requirements-dev.txt
    ```
 

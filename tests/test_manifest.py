@@ -26,7 +26,7 @@ class TestManifest:
         )
 
     def test_categories(self):
-        """Marketplace categories: one to three, never a parent with its child."""
+        """The Marketplace categories are the three chosen ones."""
         m = _load_manifest()
         assert m["categories"] == [
             "energy.solar_batteries",
