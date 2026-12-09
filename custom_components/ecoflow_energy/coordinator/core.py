@@ -94,7 +94,7 @@ if TYPE_CHECKING:
     from ..ecoflow.cloud_http import EcoFlowHTTPQuota
     from ..ecoflow.cloud_mqtt import EcoFlowMQTTClient
     from ..ecoflow.iot_api import IoTApiClient
-    from .set_commands import _Ocean2Write
+    from .set_commands import _Ocean2Write, _PendingGroupedChargeWrite
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -178,6 +178,9 @@ class EcoFlowDeviceCoordinator(
         hass: HomeAssistant,
         entry: ConfigEntry,
         device_info: dict[str, Any],
+        *,
+        stream_task_lock: asyncio.Lock | None = None,
+        stream_charge_writes: dict[int, _PendingGroupedChargeWrite] | None = None,
     ) -> None:
         """Initialize the coordinator."""
         self.device_sn: str = device_info["sn"]
@@ -442,6 +445,11 @@ class EcoFlowDeviceCoordinator(
         # fields lose one of the two changes by restoring a stale companion
         # over it.
         self._device_config_lock = asyncio.Lock()
+        self._stream_task_lock = stream_task_lock or asyncio.Lock()
+        self._stream_charge_writes = (
+            stream_charge_writes if stream_charge_writes is not None else {}
+        )
+        self._stream_charge_report_at = 0.0
         # One device write (PowerPulse 2 start/stop and settings, ADR-009;
         # PowerGlow, PLAN-190): serializes the check-and-publish so a second
         # press cannot slip past the in-progress check before the first one's

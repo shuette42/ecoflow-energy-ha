@@ -36,6 +36,7 @@ that lists all six.
 from __future__ import annotations
 
 import time
+from typing import NamedTuple
 
 from .proto_encoding import encode_field_bytes, encode_field_varint, encode_varint
 
@@ -89,6 +90,14 @@ _TASK_KINDS: dict[str, int] = {"charge": 1, "discharge": 2}
 MAX_TASK_POWER_W = 2500
 
 MINUTES_PER_DAY = 1440
+
+
+class ChargeTaskMember(NamedTuple):
+    """The settings of one device in a STREAM charge task."""
+
+    serial: str
+    soc_target: int
+    power_w: int
 
 
 def _build_envelope(
@@ -309,6 +318,7 @@ def build_task_payload(
     time_mode: int = 1,
     time_param: int = 0,
     charge_source: int = 1,
+    charge_members: tuple[ChargeTaskMember, ...] = (),
 ) -> bytes:
     """Build a scheduled-task SET frame (config field 39).
 
@@ -430,17 +440,24 @@ def build_task_payload(
     task.extend(encode_field_bytes(7, encode_varint((end_min << 16) | start_min)))
 
     if kind == "charge":
-        per_device = (
-            encode_field_bytes(1, device_sn.encode("ascii"))
-            + encode_field_varint(2, charge_soc_target)
-            + encode_field_varint(3, power_w if charge_source else 0)
+        members = charge_members or (
+            ChargeTaskMember(device_sn, charge_soc_target, power_w),
+        )
+        per_device = b"".join(
+            encode_field_bytes(
+                3,
+                encode_field_bytes(1, member.serial.encode("ascii"))
+                + encode_field_varint(2, member.soc_target)
+                + encode_field_varint(3, member.power_w if charge_source else 0),
+            )
+            for member in members
         )
         task.extend(
             encode_field_bytes(
                 8,
                 encode_field_varint(1, charge_source)
                 + encode_field_varint(2, 0)
-                + encode_field_bytes(3, per_device),
+                + per_device,
             )
         )
     else:

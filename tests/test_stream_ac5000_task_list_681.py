@@ -203,6 +203,44 @@ class TestEmptyAndUnreadable:
         result = parse_stream_ac5000_message(_frame(_sub(40, b"")))
         assert result is not None
         assert result[LIST_KEY] == []
+        assert result[ECHO_KEY] == {}
+
+    def test_an_empty_copy_does_not_replace_another_headers_tasks(self) -> None:
+        charge = encode_field_varint(2, 1) + _charge(1, 90, 1500)
+        bundle = _frame(_sub(40, _sub(1, charge))) + _frame(_sub(40, b""))
+        result = parse_stream_ac5000_message(bundle)
+        assert result is not None
+        assert result[LIST_KEY][0]["slot"] == 1
+
+    @pytest.mark.parametrize(
+        "task_list",
+        [
+            encode_field_varint(40, 1),
+            _sub(40, encode_field_varint(1, 1)),
+            _sub(40, encode_field_varint(2, 1)),
+            _sub(40, b"\x0a\x01"),
+        ],
+        ids=["scalar-list", "scalar-task", "unknown-field", "truncated-task"],
+    )
+    def test_a_malformed_reply_does_not_confirm_an_empty_list(
+        self, task_list: bytes
+    ) -> None:
+        # An empty copy elsewhere in the bundle cannot hide the unreadable list.
+        result = parse_stream_ac5000_message(_frame(task_list) + _frame(_sub(40, b"")))
+        assert result is not None
+        assert result[LIST_KEY] is None
+        assert result[ECHO_KEY] is None
+        assert result["scheduled_charge_task_count"] is None
+        assert result["scheduled_discharge_task_count"] is None
+
+    def test_a_scalar_task_beside_a_valid_task_invalidates_the_list(self) -> None:
+        good = encode_field_varint(2, 1) + _charge(1, 90, 1500)
+        result = parse_stream_ac5000_message(
+            _frame(_sub(40, _sub(1, good) + encode_field_varint(1, 1)))
+        )
+        assert result is not None
+        assert result[LIST_KEY] is None
+        assert result[ECHO_KEY] is None
 
     def test_a_block_that_does_not_decode_publishes_none_not_a_partial_list(
         self,
@@ -219,3 +257,112 @@ class TestEmptyAndUnreadable:
         )
         assert result is not None
         assert result[LIST_KEY] is None
+
+
+class TestChargeMembership:
+    @pytest.mark.parametrize(
+        ("source_field", "label", "value"),
+        [
+            (b"", "solar_only", 0),
+            (encode_field_varint(1, 0), "solar_only", 0),
+            (encode_field_varint(1, 1), "grid", 1),
+            (_sub(1, b"\x01"), None, None),
+            (b"\x0d\x00\x00\x80\x3f", None, None),
+            (_sub(1, b"\x01") + encode_field_varint(1, 1), None, None),
+            (encode_field_varint(1, 1) + _sub(1, b"\x01"), None, None),
+        ],
+        ids=[
+            "omitted",
+            "solar-only",
+            "grid",
+            "wrong-wire-bytes",
+            "wrong-wire-fixed32",
+            "malformed-then-valid",
+            "valid-then-malformed",
+        ],
+    )
+    def test_only_a_valid_charge_source_can_be_echoed(
+        self, source_field: bytes, label: str | None, value: int | None
+    ) -> None:
+        members = (("ES22TEST00000001", 90, 1500), ("ES21TEST00000002", 75, 500))
+        charge = source_field + b"".join(
+            _sub(
+                3,
+                _sub(1, serial.encode())
+                + encode_field_varint(2, soc)
+                + encode_field_varint(3, power),
+            )
+            for serial, soc, power in members
+        )
+        task = encode_field_varint(2, 1) + _sub(8, charge)
+        result = parse_stream_ac5000_message(
+            _frame(_sub(40, _sub(1, task))), device_sn=members[0][0]
+        )
+        assert result is not None
+        assert result[LIST_KEY][0]["source"] == label
+        assert result[LIST_KEY][0]["power_w"] == (1500 if value == 1 else None)
+        assert result["scheduled_charge_settable_count"] == (1 if value == 1 else 0)
+        assert result[ECHO_KEY][1]["charge_source"] == value
+        assert result[ECHO_KEY][1]["charge_members"] == members
+
+    def test_explicit_zero_soc_and_omitted_watts_are_complete(self) -> None:
+        local = _sub(1, b"ES22TEST00000001") + encode_field_varint(2, 0)
+        sibling = (
+            _sub(1, b"ES21TEST00000002")
+            + encode_field_varint(2, 75)
+            + encode_field_varint(3, 500)
+        )
+        task = encode_field_varint(2, 1) + _sub(
+            8, encode_field_varint(1, 1) + _sub(3, local) + _sub(3, sibling)
+        )
+        result = parse_stream_ac5000_message(
+            _frame(_sub(40, _sub(1, task))), device_sn="ES22TEST00000001"
+        )
+        assert result is not None
+        assert result[LIST_KEY][0]["soc_target"] == 0
+        assert result[LIST_KEY][0]["power_w"] == 0
+        assert result[ECHO_KEY][1]["charge_members"] == (
+            ("ES22TEST00000001", 0, 0),
+            ("ES21TEST00000002", 75, 500),
+        )
+
+    @pytest.mark.parametrize("wrong_wire_first", [False, True])
+    def test_a_scalar_member_beside_the_local_member_prevents_writes(
+        self, wrong_wire_first: bool
+    ) -> None:
+        local = (
+            _sub(1, b"ES22TEST00000001")
+            + encode_field_varint(2, 90)
+            + encode_field_varint(3, 1500)
+        )
+        good = _sub(3, local)
+        malformed = encode_field_varint(3, 1)
+        members = malformed + good if wrong_wire_first else good + malformed
+        task = encode_field_varint(2, 1) + _sub(8, encode_field_varint(1, 1) + members)
+        result = parse_stream_ac5000_message(
+            _frame(_sub(40, _sub(1, task))), device_sn="ES22TEST00000001"
+        )
+        assert result is not None
+        assert result[LIST_KEY][0]["power_w"] == 1500
+        assert result[LIST_KEY][0]["soc_target"] == 90
+        assert result[ECHO_KEY][1]["charge_members"] == ()
+
+    @pytest.mark.parametrize(
+        "members",
+        [
+            b"",
+            _sub(3, _sub(1, b"ES22TEST00000001") + encode_field_varint(3, 1500)),
+            _sub(3, encode_field_varint(2, 90) + encode_field_varint(3, 1500)),
+        ],
+        ids=["no-member", "missing-soc", "missing-serial"],
+    )
+    def test_an_incomplete_single_member_cannot_be_used_as_a_write_echo(
+        self, members: bytes
+    ) -> None:
+        task = encode_field_varint(2, 1) + _sub(8, encode_field_varint(1, 1) + members)
+        result = parse_stream_ac5000_message(
+            _frame(_sub(40, _sub(1, task))), device_sn="ES22TEST00000001"
+        )
+        assert result is not None
+        assert result[LIST_KEY][0]["slot"] == 1
+        assert result[ECHO_KEY][1]["charge_members"] == ()
