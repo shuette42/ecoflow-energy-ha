@@ -13,11 +13,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
-from homeassistant.core import HomeAssistant
+import pytest
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.ecoflow_energy.binary_sensor import (
     async_setup_entry as binary_sensor_setup,
@@ -47,6 +51,9 @@ from custom_components.ecoflow_energy.ecoflow.const import (
     get_device_name,
     get_device_type,
 )
+from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
+    SOLAR_CLAMP_POWER_KEY,
+)
 from custom_components.ecoflow_energy.entity import reading_reported
 from custom_components.ecoflow_energy.number import async_setup_entry as number_setup
 from custom_components.ecoflow_energy.select import async_setup_entry as select_setup
@@ -68,8 +75,7 @@ ES22_DEVICE: dict[str, Any] = {
     "online": 1,
 }
 
-# Only reported by a unit with PV wired to the EcoFlow itself, or with an
-# EcoFlow P1 meter instead of a single-total meter such as a Tibber Pulse.
+# Only reported by a unit with wired PV, a per-phase meter or an expansion pack.
 ACCESSORY_KEYS = {
     "solar_w",
     "pv_total_w",
@@ -87,6 +93,8 @@ ACCESSORY_KEYS = {
     "grid_phase_a_current_a",
     "grid_phase_b_current_a",
     "grid_phase_c_current_a",
+    "expansion_batt_1_soc_pct",
+    "expansion_batt_1_temp_c",
 }
 
 
@@ -173,6 +181,76 @@ class TestStreamAC5000EntitySet:
             "max_grid_output_power_w",
         } <= keys
 
+    @pytest.mark.parametrize(
+        ("restored", "restore_first"),
+        [(None, False), (1.23, False), (1.23, True)],
+        ids=["fresh", "restored", "restored_before_first_frame"],
+    )
+    async def test_grid_charge_energy_from_flow_frames(
+        self, hass: HomeAssistant, restored: float | None, restore_first: bool
+    ) -> None:
+        key = "batt_charge_from_grid_energy_kwh"
+        coordinator, created = await _setup_with_coordinator(hass)
+        sensor = next(
+            entity
+            for entity in created
+            if hasattr(entity, "_definition") and entity._definition.key == key
+        )
+        fixture = (
+            Path(__file__).parents[1]
+            / "fixtures"
+            / "stream_ac5000"
+            / "es22_push_capture_masked.json"
+        )
+        frames = json.loads(fixture.read_text(encoding="utf-8"))["frames"]
+        topic = f"/app/1/{ES22_DEVICE['sn']}/thing/property/post"
+
+        def apply_frame(index: int, at: float) -> None:
+            payload = bytes.fromhex(frames[index]["hex"])
+            parsed = coordinator._parse_message(topic, payload)
+            assert parsed is not None
+            with patch(
+                "custom_components.ecoflow_energy.ecoflow.energy_integrator.time.monotonic",
+                return_value=at,
+            ):
+                coordinator._apply_data(parsed)
+
+        async def restore() -> None:
+            sensor.hass = hass
+            sensor.entity_id = "sensor.stream_ac5000_battery_charge_energy_from_grid"
+            mock_restore_cache_with_extra_data(
+                hass,
+                [
+                    (
+                        State(sensor.entity_id, str(restored)),
+                        {"native_value": restored, "native_unit_of_measurement": "kWh"},
+                    )
+                ],
+            )
+            await sensor.async_added_to_hass()
+            assert sensor.native_value == restored
+
+        if restore_first:
+            # Lost state file: the entity restores into an empty integrator.
+            await restore()
+            with patch.object(sensor, "async_write_ha_state"):
+                apply_frame(0, 1000.0)
+            assert coordinator._device_data[key] >= restored
+            assert sensor.native_value == coordinator._device_data[key]
+            return
+
+        apply_frame(0, 1000.0)
+        assert key not in coordinator._device_data
+
+        if restored is not None:
+            await restore()
+
+        with patch.object(sensor, "async_write_ha_state"):
+            apply_frame(10, 1300.0)
+        total = coordinator._device_data[key]
+        assert total == pytest.approx(0.05 if restored is None else 1.28, abs=0.01)
+        assert sensor.native_value == total
+
     async def test_accessory_sensors_are_absent_until_reported(
         self, hass: HomeAssistant
     ) -> None:
@@ -188,6 +266,31 @@ class TestStreamAC5000EntitySet:
         assert "solar_w" in keys
         # Still nothing for the meter variant this unit does not have.
         assert "grid_phase_a_active_power_w" not in keys
+
+    @pytest.mark.parametrize(
+        "key", ["expansion_batt_1_soc_pct", "expansion_batt_1_temp_c"]
+    )
+    async def test_expansion_sensor_is_created_for_a_zero_reading(
+        self, hass: HomeAssistant, key: str
+    ) -> None:
+        keys = await _setup_keys(hass, sensor_setup, reported={key: 0})
+        assert key in keys
+
+    async def test_the_clamp_counter_waits_for_the_clamp(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Issue #596: a unit with no Dual CT solar clamp reports third-party
+        solar too, and must not gain the clamp's energy counter from it."""
+        clampless = await _setup_keys(hass, sensor_setup, reported={"solar_w": 81.0})
+        assert "third_party_solar_energy_kwh" not in clampless
+
+    async def test_the_clamp_counter_appears_once_it_has_a_total(
+        self, hass: HomeAssistant
+    ) -> None:
+        keys = await _setup_keys(
+            hass, sensor_setup, reported={"third_party_solar_energy_kwh": 0.07}
+        )
+        assert "third_party_solar_energy_kwh" in keys
 
     async def test_solar_is_labelled_as_the_third_party_figure(
         self, hass: HomeAssistant
@@ -304,8 +407,10 @@ class TestStreamAC5000Definitions:
         # charge/discharge split and the two kWh counters integrating it, 64
         # since AC Grid Connection Power (`f50.1.7`), 65 since Scheduled Tasks
         # (#681).
-        assert len(STREAMAC5000_SENSORS) == 65
-        assert len(STREAMAC5000_POWER_TO_ENERGY) == 7
+        # 66 since Third-Party Solar Energy for the Dual CT solar clamp (#596).
+        assert len(STREAMAC5000_SENSORS) == 70
+        # 8 since the Dual CT solar clamp counter (#596).
+        assert len(STREAMAC5000_POWER_TO_ENERGY) == 9
 
     def test_the_pv_strings_wait_for_a_non_zero_reading(self) -> None:
         """The `f50.1` group arrives on every unit of the family, PV or not.
@@ -342,7 +447,9 @@ class TestStreamAC5000Definitions:
     def test_energy_counters_have_a_source_and_a_sensor(self) -> None:
         keys = {s.key for s in STREAMAC5000_SENSORS}
         for power_key, energy_key in STREAMAC5000_POWER_TO_ENERGY.items():
-            assert power_key in keys, power_key
+            # The clamp node has no power entity: on a clamp unit
+            # `solar_w` already shows the same watts (#596).
+            assert power_key in keys or power_key == SOLAR_CLAMP_POWER_KEY, power_key
             assert energy_key in keys, energy_key
 
     def test_energy_counters_are_total_increasing(self) -> None:
@@ -355,6 +462,10 @@ class TestStreamAC5000Definitions:
         one without the other would create a counter that can never move."""
         by_key = {s.key: s for s in STREAMAC5000_SENSORS}
         for power_key, energy_key in STREAMAC5000_POWER_TO_ENERGY.items():
+            if power_key not in by_key:
+                # A counter without a power entity gates on its own total.
+                assert by_key[energy_key].accessory, energy_key
+                continue
             assert by_key[energy_key].accessory == by_key[power_key].accessory, (
                 energy_key
             )
@@ -388,11 +499,15 @@ class TestStreamAC5000Definitions:
         assert solar.accessory is True
         assert solar.accessory_needs_nonzero is True
 
-    def test_only_the_zero_filled_readings_wait_for_a_non_zero_value(self) -> None:
+    def test_only_zero_filled_readings_and_the_clamp_counter_wait(self) -> None:
         """A meter phase may legitimately sit at zero and must not wait.
 
         The solar, PV and AC output keys are the ones the parser zero-fills,
         so their presence says nothing about whether the hardware is there.
+        The one key with the flag that is not zero-filled is the Third-Party
+        Solar Energy counter: the flag recreates it from its registry entry,
+        so a restart without the integrator state file can seed it from the
+        restored total.
         Every other accessory key is created as soon as it is reported.
         """
         zero_filled = {
@@ -405,8 +520,9 @@ class TestStreamAC5000Definitions:
             "ac_output_power_w",
             "home_from_solar_w",
         }
+        waiting = zero_filled | {"third_party_solar_energy_kwh"}
         for definition in STREAMAC5000_SENSORS:
-            if definition.key in zero_filled:
+            if definition.key in waiting:
                 assert definition.accessory and definition.accessory_needs_nonzero, (
                     definition.key
                 )
@@ -482,9 +598,10 @@ class TestBKSeriesSetIsUntouched:
         # series. 60 since Battery Cycles, the BK series' own BMS heartbeat.
         # 65 since the unit's own pack power moved to Unit Battery Power,
         # its two direction readings and two energy counters (#710).
-        # 67 since the work mode and the task list joined it (read only,
+        # 66 since the BK series reports its role in a linked system (#753),
+        # 68 since the work mode and the task list joined it (read only,
         # accessory entities: they exist once a unit reports them).
-        assert len(_get_sensor_defs(DEVICE_TYPE_STREAM)) == 67
+        assert len(_get_sensor_defs(DEVICE_TYPE_STREAM)) == 68
 
     def test_bk01_still_gets_the_micro_reduced_set(self) -> None:
         defs = _get_sensor_defs(DEVICE_TYPE_STREAM)

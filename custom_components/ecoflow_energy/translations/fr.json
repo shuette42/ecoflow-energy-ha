@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Température d'eau du thermoplongeur"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "Température extérieure PowerHeat"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "Température de départ PowerHeat"
+      },
+      "heatpump_return_temp_c": {
+        "name": "Température de retour PowerHeat"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "Température zone A PowerHeat"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "Température zone B PowerHeat"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "Température d'eau chaude PowerHeat"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "Température cible d'eau chaude PowerHeat"
+      },
+      "heatpump_power_w": {
+        "name": "Puissance PowerHeat"
+      },
       "heating_rod_target_power_w": {
         "name": "Puissance cible du thermoplongeur"
       },
@@ -293,6 +317,9 @@
       },
       "home_from_grid_w": {
         "name": "Maison alimentée par le réseau"
+      },
+      "batt_charge_from_grid_w": {
+        "name": "Charge batterie depuis le réseau"
       },
       "ac_outlet_1_w": {
         "name": "Puissance prise AC 1"
@@ -360,6 +387,9 @@
       "home_energy_kwh": {
         "name": "Énergie de la maison"
       },
+      "third_party_solar_energy_kwh": {
+        "name": "Énergie solaire tierce"
+      },
       "grid_import_energy_kwh": {
         "name": "Énergie importée du réseau"
       },
@@ -386,6 +416,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Énergie de charge batterie"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Énergie de charge batterie depuis le réseau"
       },
       "batt_discharge_energy_kwh": {
         "name": "Énergie de décharge batterie"
@@ -632,11 +665,35 @@
           "third_party": "Tiers"
         }
       },
+      "power_saving_mode": {
+        "name": "Mode d'économie d'énergie",
+        "state": {
+          "deep": "Profond",
+          "standard": "Standard",
+          "off": "Désactivé"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Seuil d'entrée en économie d'énergie"
+      },
+      "power_saving_exit_w": {
+        "name": "Seuil de sortie de l'économie d'énergie"
+      },
       "max_charge_soc_pct": {
         "name": "SoC de charge max"
       },
       "min_discharge_soc_pct": {
         "name": "SoC de décharge min"
+      },
+      "ac_charge_speed_switch": {
+        "name": "Sélecteur de vitesse de charge AC",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "Puissance de charge AC (réglage Adjust)"
       },
       "ac_charge_power_limit_w": {
         "name": "Limite de puissance de charge AC"
@@ -733,6 +790,12 @@
       },
       "batt_temp_c": {
         "name": "Temp. batterie"
+      },
+      "expansion_batt_1_soc_pct": {
+        "name": "SOC batterie d'extension 1"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Temp. batterie d'extension 1"
       },
       "inv_out_temp_c": {
         "name": "Temp. onduleur"
@@ -1346,6 +1409,78 @@
       "pack5_error_code": {
         "name": "Code d'erreur pack 5"
       },
+      "pack6_soc": {
+        "name": "SoC pack 6"
+      },
+      "pack6_power_w": {
+        "name": "Puissance pack 6"
+      },
+      "pack6_soh": {
+        "name": "SoH pack 6"
+      },
+      "pack6_cycles": {
+        "name": "Cycles pack 6"
+      },
+      "pack6_voltage_v": {
+        "name": "Tension pack 6"
+      },
+      "pack6_current_a": {
+        "name": "Courant pack 6"
+      },
+      "pack6_remain_watth": {
+        "name": "Capacité restante pack 6"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Temp. cellule pack 6 (max)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Temp. cellule pack 6 (min)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Temp. ambiante pack 6"
+      },
+      "pack6_calendar_soh": {
+        "name": "SoH calendaire pack 6"
+      },
+      "pack6_cycle_soh": {
+        "name": "SoH cyclique pack 6"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Énergie de charge cumulée pack 6"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Énergie de décharge cumulée pack 6"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Temp. MOSFET pack 6 (max)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Temp. MOSFET HV pack 6"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Temp. MOSFET LV pack 6"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Tension bus pack 6"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Temp. chauffage PTC pack 6"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Tension cellule pack 6 (max)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Tension cellule pack 6 (min)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Capacité nominale pack 6"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Capacité pleine charge pack 6"
+      },
+      "pack6_error_code": {
+        "name": "Code d'erreur pack 6"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Limite haute de charge"
       },
@@ -1528,6 +1663,14 @@
       },
       "feed_grid_power_limit_w": {
         "name": "Limite de puissance d'injection"
+      },
+      "linked_system_role": {
+        "name": "Rôle dans le système lié",
+        "state": {
+          "main": "Principal",
+          "secondary": "Secondaire",
+          "not_leading": "Non meneur"
+        }
       },
       "grid_connection_state": {
         "name": "État de raccordement au réseau",
@@ -1800,6 +1943,9 @@
       },
       "grid_l3_w": {
         "name": "Puissance phase C"
+      },
+      "ct2_solar_w": {
+        "name": "Puissance pince solaire"
       },
       "grid_l1_voltage_v": {
         "name": "Tension phase A"
@@ -2869,6 +3015,12 @@
       },
       "device_temperature_5_c": {
         "name": "Température de l'appareil 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "Niveau de coupure AC 1"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "Niveau de coupure DC"
       }
     },
     "binary_sensor": {
@@ -2888,10 +3040,10 @@
         "name": "Relais"
       },
       "ac_outlet_1_enabled": {
-        "name": "Prise AC 1"
+        "name": "État de la prise AC 1"
       },
       "ac_outlet_2_enabled": {
-        "name": "Prise AC 2"
+        "name": "État de la prise AC 2"
       },
       "afci_fault_ch1": {
         "name": "Défaut AFCI chaîne 1"
@@ -3153,6 +3305,15 @@
       },
       "local_bms_connected": {
         "name": "Connexion batterie"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 non essentiel"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 non essentiel"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC non essentiel"
       }
     },
     "switch": {
@@ -3763,6 +3924,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Consigne de puissance de la batterie"
+      },
+      "ems_led_brightness": {
+        "name": "Luminosité LED"
       }
     },
     "select": {
@@ -4016,8 +4180,8 @@
     "powerglow_target_temp_range": {
       "message": "Le thermoplongeur accepte une température cible comprise entre {min} et {max} °C."
     },
-    "powerglow_write_in_progress": {
-      "message": "Une commande précédente attend encore la confirmation du thermoplongeur. Réessayez dès qu'il l'a confirmée."
+    "accessory_write_in_progress": {
+      "message": "Une commande précédente attend encore la confirmation de l'appareil. Réessayez dès qu'il l'a confirmée."
     },
     "powerpulse_action_in_progress": {
       "message": "Une commande précédente attend encore la confirmation de la wallbox. Réessayez dès qu'elle l'a confirmée."
@@ -4103,6 +4267,9 @@
     "powerpulse_phase_setting_needs_powerocean": {
       "message": "Le réglage des phases ne peut être modifié que via un PowerOcean du même compte ; cette entrée n'en contient aucun."
     },
+    "powerpulse_setting_not_supported": {
+      "message": "Ce modèle de borne n'accepte pas encore ce réglage depuis Home Assistant ; rien n'a été envoyé."
+    },
     "powerpulse_phase_setting_not_confirmed": {
       "message": "La wallbox n'a pas signalé le nouveau réglage des phases dans le délai imparti. Dernier réglage signalé : {reported}."
     },
@@ -4132,6 +4299,18 @@
     },
     "battery_command_failed": {
       "message": "L'appareil n'a pas confirmé la commande de la batterie. Vérifiez la connexion et réessayez."
+    },
+    "wallbox_not_confirmed": {
+      "message": "La borne de recharge n'a pas signalé le nouveau réglage dans le délai imparti. Ses commandes montrent ce qu'elle signale."
+    },
+    "wallbox_not_delivered": {
+      "message": "La commande de la borne de recharge n'a pas pu être envoyée."
+    },
+    "wallbox_not_reported": {
+      "message": "Le PowerOcean n'a pas encore signalé la borne de recharge. Attendez son prochain rapport."
+    },
+    "wallbox_offline": {
+      "message": "La connexion du PowerOcean n'est pas active, la commande de la borne de recharge ne peut donc pas être envoyée."
     }
   }
 }

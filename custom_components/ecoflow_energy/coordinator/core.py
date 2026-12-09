@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -39,6 +40,7 @@ from ..const import (
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_OCEAN2,
+    DEVICE_TYPE_OCEAN_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_SMARTPLUG,
@@ -50,6 +52,8 @@ from ..const import (
     HTTP_FALLBACK_INTERVAL_S,
     OCEAN2_ENERGY_FROM_API,
     OCEAN2_POWER_TO_ENERGY,
+    OCEANPRO_ENERGY_FROM_API,
+    OCEANPRO_POWER_TO_ENERGY,
     POWEROCEAN_ENERGY_FROM_API,
     POWEROCEAN_POWER_TO_ENERGY,
     POWERSTREAM_ENERGY_FROM_API,
@@ -75,6 +79,7 @@ from ..const import (
     raw_capture_window_open,
 )
 from ..ecoflow.energy_integrator import EnergyIntegrator
+from ..ecoflow.energy_stream import powerpulse_controls
 from ..ecoflow.frame_capture import TypedFrameBuffer
 from .availability import AvailabilityMixin
 from .credentials import CredentialsMixin
@@ -95,6 +100,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # Total cap on the Stream push key names kept for diagnostics (#702).
 STREAM_PUSH_UNMAPPED_KEYS_MAX = 128
+# Distinct `num` values whose push values are kept for diagnostics (#702).
+STREAM_PUSH_PEEK_NUM_MAX = 8
 
 
 @dataclass(frozen=True)
@@ -288,6 +295,8 @@ class EcoFlowDeviceCoordinator(
         # with a throttled get-all.
         self._unit_batt_unsigned: bool = False
         self._last_unit_batt_get_all_ts: float = 0.0
+        self._last_shp2_battery_refresh_ts: float = 0.0
+        self._last_delta3_full_read_ts: float = 0.0
         # Surplus auto-sync state (PowerOcean Enhanced Mode):
         # the EcoFlow app sets the slider via cmd_id=112 wire field 4 only,
         # which leaves the EMS-side `sys_bat_backup_ratio` unchanged. The
@@ -349,6 +358,9 @@ class EcoFlowDeviceCoordinator(
         # Counts and seconds only, no serial.
         self._relayed_settings_stats: dict[str, float] = {}
         self._relayed_settings_last_ts: float | None = None
+        # When the last PowerHeat report (211/1) was applied, on the loop's
+        # monotonic clock; None before the first one and after expiry (#707).
+        self._heatpump_report_ts: float | None = None
         # Running totals of relayed wallbox charging power (#691): on a
         # PowerOcean the readings it handed on or could not route, on a
         # wallbox the readings it applied or dropped because it was not
@@ -536,6 +548,12 @@ class EcoFlowDeviceCoordinator(
         self._stream_push_unmapped_keys: set[str] = set()
         self._stream_push_withheld_keys: set[str] = set()
         self._stream_push_unmapped_keys_lock = threading.Lock()
+        # Values of a fixed list of those push keys, per payload `num`
+        # (#702): last, min, max, count. Guarded by the same lock; at most
+        # STREAM_PUSH_PEEK_NUM_MAX `num` values, a push for a further one is
+        # only counted.
+        self._stream_push_peek: dict[str, dict[str, Any]] = {}
+        self._stream_push_peek_num_overflow = 0
         # Stable SN → pack index mapping for proto heartbeats (cmd_id=7).
         # Each heartbeat contains only one pack; this map ensures the same
         # physical pack always maps to the same pack{n}_* sensor keys.
@@ -602,6 +620,10 @@ class EcoFlowDeviceCoordinator(
         elif self.device_type == DEVICE_TYPE_OCEAN2:
             self._power_to_energy = OCEAN2_POWER_TO_ENERGY
             self._energy_from_api = OCEAN2_ENERGY_FROM_API
+        elif self.device_type == DEVICE_TYPE_OCEAN_PRO:
+            # Solar and home only; the HR61 panel stays on `else` (#427).
+            self._power_to_energy = OCEANPRO_POWER_TO_ENERGY
+            self._energy_from_api = OCEANPRO_ENERGY_FROM_API
         else:
             self._power_to_energy = {}
             self._energy_from_api = []
@@ -780,7 +802,9 @@ class EcoFlowDeviceCoordinator(
         own set topic (ADR-009 addendum of 2026-09-12, from one recording of
         the app doing exactly that). `None`: two or more PowerOceans, where
         the relayed command has no way to pick the parent and the own-topic
-        command has not been observed on such an account - and also while
+        command has not been observed on such an account; with no
+        PowerOcean for a variant whose `POWERPULSE_CONTROLS` row has
+        `own_route` False (`C371`, #725) or that has no row at all - and also while
         the entry is torn down and its coordinator table is gone, so a press
         racing the unload sends nothing on either route. Resolved fresh on
         every call, like `powerocean_sibling()`.
@@ -791,7 +815,10 @@ class EcoFlowDeviceCoordinator(
         if len(matches) == 1:
             return "sibling"
         if not matches:
-            return "own"
+            # The own route only where the variant's row admits it (#725): a
+            # `C371` was never seen written on its own topic.
+            row = powerpulse_controls(self.device_sn)
+            return "own" if row is not None and row.own_route else None
         return None
 
     @property
@@ -1037,6 +1064,60 @@ class EcoFlowDeviceCoordinator(
                     break
                 hidden.add(name)
 
+    def _note_stream_push_peek(
+        self, values: dict[str, Any], with_soh: bool, num: int | None
+    ) -> None:
+        """Keep the peeked push values per `num`, for diagnostics (#702).
+
+        Called from the Paho thread. Per key: the last value, the push count
+        and, for numbers, min and max. Values of two `num` values never mix.
+        """
+        if not values:
+            return
+        label = "none" if num is None else str(num)
+        with self._stream_push_unmapped_keys_lock:
+            bucket = self._stream_push_peek.get(label)
+            if bucket is None:
+                if len(self._stream_push_peek) >= STREAM_PUSH_PEEK_NUM_MAX:
+                    self._stream_push_peek_num_overflow += 1
+                    return
+                bucket = {"pushes": 0, "with_soh": 0, "keys": {}}
+                self._stream_push_peek[label] = bucket
+            bucket["pushes"] += 1
+            if with_soh:
+                bucket["with_soh"] += 1
+            keys = bucket["keys"]
+            for key, value in values.items():
+                entry = keys.setdefault(key, {"count": 0})
+                entry["count"] += 1
+                entry["last"] = value
+                if (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(value)
+                ):
+                    entry["min"] = min(entry.get("min", value), value)
+                    entry["max"] = max(entry.get("max", value), value)
+
+    @property
+    def stream_push_peek(self) -> dict[str, Any]:
+        """Return the peeked push values per `num` and the overflow count."""
+        with self._stream_push_unmapped_keys_lock:
+            return {
+                "by_num": {
+                    label: {
+                        "pushes": bucket["pushes"],
+                        "with_soh": bucket["with_soh"],
+                        "keys": {
+                            key: dict(entry)
+                            for key, entry in sorted(bucket["keys"].items())
+                        },
+                    }
+                    for label, bucket in sorted(self._stream_push_peek.items())
+                },
+                "num_overflow": self._stream_push_peek_num_overflow,
+            }
+
     @property
     def stream_push_unmapped_keys_full(self) -> bool:
         """Return True once no further push key name can be shown."""
@@ -1092,13 +1173,21 @@ class EcoFlowDeviceCoordinator(
             if auth_method == AUTH_METHOD_APP
             else "https://developer.ecoflow.com"
         )
-        info = DeviceInfo(
-            identifiers={(DOMAIN, self.device_sn)},
+        identifiers = {(DOMAIN, self.device_sn)}
+        name = f"EcoFlow {self.device_name}"
+        if self._sw_version:
+            return DeviceInfo(
+                identifiers=identifiers,
+                manufacturer="EcoFlow",
+                model=self.product_name,
+                name=name,
+                configuration_url=config_url,
+                sw_version=self._sw_version,
+            )
+        return DeviceInfo(
+            identifiers=identifiers,
             manufacturer="EcoFlow",
             model=self.product_name,
-            name=f"EcoFlow {self.device_name}",
+            name=name,
             configuration_url=config_url,
         )
-        if self._sw_version:
-            info["sw_version"] = self._sw_version
-        return info

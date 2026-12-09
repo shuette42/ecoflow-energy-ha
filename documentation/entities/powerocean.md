@@ -45,7 +45,8 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 > five readings describe the **current charging session** and reset when the next
 > one starts, so the session energy restarts at 0 each time. It is a
 > `total_increasing` sensor, so Home Assistant books each restart as a new
-> cycle. There are no wallbox controls.
+> cycle. A PowerPulse 1 also gets four controls and two buttons, see
+> [Wallbox Controls](#wallbox-controls-powerpulse-1-enhanced-mode).
 >
 > **The PowerPulse 2 is a device of its own** and is not listed here. It
 > reports straight from the box on its own channel and needs no PowerOcean
@@ -82,7 +83,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 301 sensors, 69 binary sensors, 68 numbers, 64 switches and 2 selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 310 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 2 numbers and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 
@@ -193,7 +194,7 @@ These sensors are pre-configured for the HA Energy Dashboard (`total_increasing`
 | PCS AC/DC Error Code | Inverter error codes | disabled |
 | PCS AC Warning Code | Inverter warnings | disabled |
 | WiFi/Ethernet/4G Status | Connectivity status | disabled |
-| EMS LED Brightness | LED brightness setting | disabled |
+| EMS LED Brightness | LED brightness setting, in percent. Standard Mode reads it from the cloud, Enhanced Mode from the PowerOcean's own report | disabled |
 | EMS Work State | Internal work state | disabled |
 | Total Battery Capacity | System battery capacity | disabled |
 | PCS Max Output/Input Power | Inverter power limits | disabled |
@@ -219,6 +220,21 @@ These sensors are pre-configured for the HA Energy Dashboard (`total_increasing`
 | SG Ready State | Current SG Ready operating state | disabled |
 
 ---
+
+## Sensors - PowerHeat Heat Pump (accessory, Enhanced Mode)
+
+Created once a PowerOcean Plus reports a PowerHeat heat pump, in Enhanced Mode only. The readings travel on the PowerOcean's real-time stream, about once a second, and were confirmed on one PowerOcean Plus against the EcoFlow app. They are diagnostic entities on the PowerOcean device and enabled by default. When no heat pump report arrives for two minutes, every reading turns unknown until the next report. There are no controls and no energy counter: for the heat pump's consumption, add Home Assistant's Integral helper on PowerHeat Power.
+
+| Entity | Description | Default |
+|---|---|---|
+| PowerHeat Outdoor Temperature | Outdoor temperature measured by the heat pump, in °C. | enabled |
+| PowerHeat Flow Temperature | Water temperature leaving the heat pump, in °C. | enabled |
+| PowerHeat Return Temperature | Water temperature coming back to the heat pump, in °C. | enabled |
+| PowerHeat Zone A Temperature | Current temperature of heating zone A, in °C. | enabled |
+| PowerHeat Zone B Temperature | Current temperature of heating zone B, in °C. | enabled |
+| PowerHeat Hot Water Temperature | Current hot water temperature, in °C. | enabled |
+| PowerHeat Hot Water Target Temperature | The hot water temperature the heat pump is set to reach, in °C. | enabled |
+| PowerHeat Power | Power of the heat pump, in watts. | enabled |
 
 ## Scheduled Charge Tasks (accessory, Enhanced Mode)
 
@@ -345,7 +361,7 @@ because they say nothing while the system is healthy.
 | Battery Relay Fault | Battery relay failed to close | disabled |
 | SG Ready Enabled | Whether SG Ready is switched on | disabled |
 
-## Sensors - Battery Packs (up to 5x BP5000)
+## Sensors - Battery Packs (up to 6x BP5000)
 
 Each battery pack creates 24 sensors (7 core + 17 diagnostic). Pack 1 core sensors are enabled by default, all others are disabled.
 
@@ -392,6 +408,23 @@ Created once the PowerOcean reports a PowerGlow heating rod, and only with accou
 
 ---
 
+## Wallbox Controls (PowerPulse 1, Enhanced Mode)
+
+Created once the PowerOcean reports the settings of a coupled PowerPulse 1, and only with account sign-in. They are not created for any other wallbox: a PowerPulse 2 has its own controls on its own device. Each change waits up to 20 seconds for the wallbox's next settings report to carry the new value. If that report does not arrive in time, Home Assistant shows an error and keeps the reported value.
+
+| Entity | Type | Description | Default |
+|:---|:---:|:---|:---:|
+| Wallbox Charging Mode | Select | Fast charging or Solar Mode, as in the EcoFlow app | enabled |
+| Wallbox Plug-and-Play | Switch | As in the EcoFlow app | enabled |
+| Wallbox Continuous Charging | Switch | As in the EcoFlow app | enabled |
+| Wallbox Block Battery Discharge | Switch | On means the home battery does not feed the car ("Disable battery discharge" in the app) | enabled |
+| Wallbox Start Charging | Button | Starts a charging session, as in the EcoFlow app | enabled |
+| Wallbox Stop Charging | Button | Ends the running charging session, as in the EcoFlow app | enabled |
+
+The two buttons are created once the PowerOcean reports the wallbox's charging status. A press is sent only in a matching state: Start while Wallbox Charging Status reads Charging session ended or Vehicle connected, Stop while it reads Charging or Paused by Charger. In any other state Home Assistant shows an error and sends nothing. After a press Home Assistant waits up to 20 seconds for Wallbox Charging Status to follow (Charging or Paused by Charger after a start, Charging session ended or Unplugged after a stop) and shows an error if it does not. The buttons are not counted in the totals above.
+
+---
+
 ## Sensors - PowerPulse Wallbox (accessory, Enhanced Mode)
 
 Session readings are created once a coupled wallbox reports a charging session; the schedule sensor appears once it reports its schedule. See the note at the top. These are the PowerPulse 1; the PowerPulse 2 has [its own page](powerpulse-2.md).
@@ -413,6 +446,7 @@ Session readings are created once a coupled wallbox reports a charging session; 
 |:---|:---:|:---:|:---|
 | Backup Reserve | Number | 0 - 100 % | Enhanced only |
 | Solar Surplus Threshold | Number | 0 - 100 % | Enhanced only |
+| EMS LED Brightness | Number | 10 - 100 % | Enhanced only, `HJ31` only |
 | Work Mode | Select | Self-use / AI Schedule | Enhanced only |
 | Heating Rod Target Power | Number | 0 - 9000 W (by model) | Enhanced only |
 | Heating Rod Target Temperature | Number | 10 - 80 °C | Enhanced only |
@@ -420,12 +454,14 @@ Session readings are created once a coupled wallbox reports a charging session; 
 
 Backup Reserve and Solar Surplus Threshold are sent to the PowerOcean as one pair, so each write repeats the value of the other. If the unit has not reported the other value, the write is refused and nothing is sent. The message names the missing value and points to the EcoFlow app. Backup Reserve is refused for as long as the Solar Surplus Threshold is missing, and the Solar Surplus Threshold for as long as the Backup Reserve is missing. A PowerOcean Plus `R372` does not send the Solar Surplus Threshold in that message. In the two diagnostics downloads from one unit it arrives in another report field that moves in the same second as a change in the EcoFlow app, so the integration reads that field as the Solar Surplus Threshold when the unit sends no value the other way. Writing the pair from Home Assistant on that unit was tested on v1.26.1-beta.2: each value reached the unit in the same second and the other value stayed where it was.
 
+EMS LED Brightness sets the brightness of the PowerOcean's LED, from 10 to 100 %, the range the EcoFlow app offers. It is a configuration entity and exists only on an `HJ31` in Enhanced Mode, the one model on which the app's write was recorded: the unit acknowledged it and reported the new level within a second. Writing it from Home Assistant has not been tried on any unit yet, so a note from an `HJ31` owner who uses it would settle it. Other models keep the EMS LED Brightness sensor only.
+
 ---
 
 ## Notes
 
 - All power sensors show integers (no decimal places) for clean dashboard display
 - Energy sensors show 2 decimal places (0.01 kWh resolution)
-- Enhanced Mode (~3s updates) unlocks every control (68 numbers, 64 switches, 2 selects) and faster data
+- Enhanced Mode (~3s updates) unlocks every control (69 numbers on an `HJ31`, 68 on every other model, 67 switches, 3 selects) and faster data
 - Standard Mode (~30s polling) provides the sensors the Developer API reports. Some readings need Enhanced Mode, for example the schedules, the wallbox, the parallel pair and several diagnostics.
 - Local (Modbus/TCP, three-phase only) refreshes every 2 seconds, needs no account, and creates the shared sensors and Local-only entities listed above.

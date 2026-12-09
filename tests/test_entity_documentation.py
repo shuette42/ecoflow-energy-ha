@@ -202,7 +202,7 @@ _TABLE_SEP_RE = re.compile(r"^\|?[\s:|-]+\|?$")
 # skip alone would otherwise require.
 SKIP_SECTIONS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("powerocean.md", "Sensors - Battery Packs (up to 5x BP5000)"),
+        ("powerocean.md", "Sensors - Battery Packs (up to 6x BP5000)"),
         ("delta-2-max.md", "Sensors - Expansion Battery Packs (disabled)"),
         ("ocean-2.md", "Sensors - Battery Modules (up to 16)"),
         ("smart-panel-40.md", "Sensors - Circuits (up to 40)"),
@@ -463,7 +463,7 @@ TEMPLATE_FAMILIES: tuple[TemplateFamily, ...] = (
         "POWEROCEAN",
         "sensors",
         "Pack ",
-        "Sensors - Battery Packs (up to 5x BP5000)",
+        "Sensors - Battery Packs (up to 6x BP5000)",
         re.compile(r"up to (\d+)x BP5000"),
     ),
     TemplateFamily(
@@ -748,7 +748,7 @@ EXCLUDE_FROM_UNDOCUMENTED: tuple[Exclusion, ...] = (
         "sensors",
         re.compile(r"^Pack \d+ "),
         "documented via the 'Pack N ...' template row in "
-        "'## Sensors - Battery Packs (up to 5x BP5000)', not as five "
+        "'## Sensors - Battery Packs (up to 6x BP5000)', not as six "
         "literal per-pack rows",
     ),
     Exclusion(
@@ -1264,6 +1264,7 @@ _ENTITY_REFERENCE_SIMPLE_DEVICES: tuple[tuple[str, str, str], ...] = (
     ("PowerStream", const.DEVICE_TYPE_POWERSTREAM, "HW51XXXXXXXXXXXX"),
     ("STREAM AC 5000", const.DEVICE_TYPE_STREAM_AC5000, "ES22XXXXXXXXXXXX"),
     ("Smart Meter", const.DEVICE_TYPE_SMART_METER, "BK21XXXXXXXXXXXX"),
+    ("Smart Meter Dual CT", const.DEVICE_TYPE_SMART_METER, "ES81XXXXXXXXXXXX"),
     ("Solar Tracker", const.DEVICE_TYPE_SOLAR_TRACKER, "HZ31XXXXXXXXXXXX"),
 )
 

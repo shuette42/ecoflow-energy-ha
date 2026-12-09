@@ -492,6 +492,8 @@ class TestStreamPushUnmappedKeysDiagnostics:
             "count": 2,
             "names": ["temp", "vol"],
             "withheld": 1,
+            "full": False,
+            "values": {"by_num": {}, "num_overflow": 0},
         }
 
     async def test_only_withheld_keys_still_show_the_section(
@@ -511,7 +513,52 @@ class TestStreamPushUnmappedKeysDiagnostics:
             "count": 0,
             "names": [],
             "withheld": 1,
+            "full": False,
+            "values": {"by_num": {}, "num_overflow": 0},
         }
+
+    async def test_a_full_names_list_still_shows_the_values(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """`full` marks the names cap, `values` carries the peek (#702)."""
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_unmapped_keys(
+            [f"key{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(128)], []
+        )
+        coordinator._note_stream_push_peek({"temp": 24, "num": 0}, True, 0)
+
+        block = _device_diagnostics(coordinator)["stream_push_unmapped_keys"]
+
+        assert block["count"] == 128
+        assert block["full"] is True
+        assert block["values"]["by_num"]["0"]["keys"]["temp"] == {
+            "count": 1,
+            "last": 24,
+            "min": 24,
+            "max": 24,
+        }
+        assert block["values"]["by_num"]["0"]["with_soh"] == 1
+
+    async def test_values_alone_show_the_section(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_STREAM_DEVICE
+        )
+        coordinator._note_stream_push_peek({"temp": 24}, False, None)
+
+        block = _device_diagnostics(coordinator)["stream_push_unmapped_keys"]
+
+        assert block["full"] is False
+        assert block["values"]["by_num"]["none"]["pushes"] == 1
 
     async def test_enhanced_stream_has_no_section(
         self,
@@ -997,6 +1044,56 @@ class TestEnergyIntegratorDiagnostics:
         metrics = result["devices"][0]["energy_integrator"]["metrics"]
         assert list(metrics) == ["pack_**REDACTED**_energy_kwh"]
         assert "HJ31TESTSERIAL01" not in json.dumps(result)
+
+
+# Built from the octets of a documentation address, first octet in the low byte.
+_STATION_ADDRESS = int.from_bytes(bytes((192, 0, 2, 10)), "little")
+
+
+class TestRedactStationAddress:
+    """The station address in the quota text is redacted by its key (ADR-038)."""
+
+    @pytest.mark.parametrize("key", ["20_1.staIpAddr", "20_134.staIpAddr", "staIpAddr"])
+    def test_a_number_is_redacted(self, key: str) -> None:
+        assert _redact_serials({key: _STATION_ADDRESS}) == {key: REDACTED}
+
+    def test_it_is_redacted_inside_a_skipped_raw_quota(self) -> None:
+        key = "20_1.staIpAddr"
+
+        out = _redact_serials(
+            {"skipped_devices": [{"raw_quota": {"values": {key: _STATION_ADDRESS}}}]}
+        )
+
+        assert out == {"skipped_devices": [{"raw_quota": {"values": {key: REDACTED}}}]}
+
+    def test_a_string_value_is_redacted(self) -> None:
+        text = ".".join(("192", "0", "2", "10"))
+
+        out = _redact_serials({"20_1.staIpAddr": text})
+
+        assert out == {"20_1.staIpAddr": REDACTED}
+
+    @pytest.mark.parametrize("unset", [0, "", False, None, ".".join("0000")])
+    def test_an_unset_value_stays(self, unset: Any) -> None:
+        out = _redact_serials({"20_1.staIpAddr": unset})
+
+        assert out["20_1.staIpAddr"] is unset or out["20_1.staIpAddr"] == unset
+        assert out["20_1.staIpAddr"] != REDACTED
+
+    @pytest.mark.parametrize(
+        "key", ["20_1.staIpAddrX", "20_1.staipaddr", "staIpAddr.20_1", 7]
+    )
+    def test_another_key_stays(self, key: Any) -> None:
+        out = _redact_serials({key: _STATION_ADDRESS})
+
+        assert out == {key: _STATION_ADDRESS}
+
+    def test_a_serial_beside_it_is_still_aliased(self) -> None:
+        out = _redact_serials(
+            {"20_1.staIpAddr": _STATION_ADDRESS, "20_1.sn": "D3M1TESTAAAABBBB"}
+        )
+
+        assert out == {"20_1.staIpAddr": REDACTED, "20_1.sn": REDACTED}
 
 
 class TestRedactSerials:
@@ -1975,7 +2072,7 @@ class TestUnroutedDeviceCapture:
         rendered = json.dumps(result)
         assert result[0]["raw_capture"] == {
             "status": "not attempted",
-            "hint": "device requires Standard Mode; app-auth probe not started",
+            "hint": "PowerStream requires Standard Mode; app-auth probe not started",
         }
         assert result[0]["quota_note"] == (
             "not attempted: device requires Standard Mode"
@@ -1983,6 +2080,34 @@ class TestUnroutedDeviceCapture:
         assert "login" not in rendered.lower()
         assert "credential" not in rendered.lower()
         assert "HW51TEST00000001" not in rendered
+
+    async def test_enhanced_only_model_names_enhanced_mode(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """A DELTA 3 Ultra Plus skipped by a Developer Key entry needs Enhanced Mode.
+
+        The hint once said Standard Mode for every unprobed device, which
+        contradicted the skip reason right above it.
+        """
+        skipped = [
+            {
+                "sn_prefix": "D511",
+                "sn": "D511TEST00000001",
+                "product_name": "DELTA 3 Ultra Plus",
+                "reason": "Delta 3 Series requires Enhanced Mode",
+                "probe_eligible": False,
+            }
+        ]
+
+        result = await _skipped_devices_diagnostics(
+            hass, enhanced_config_entry, skipped, []
+        )
+
+        hint = result[0]["raw_capture"]["hint"]
+        assert "requires Enhanced Mode" in hint
+        assert "Standard Mode" not in hint
 
     async def test_probe_for_another_device_is_not_attached(
         self,
@@ -2072,6 +2197,9 @@ class TestUnroutedDeviceCapture:
 
         assert capture["capture_enabled"] is True
         assert "did not succeed" in capture["hint"]
+        # Nothing retries a failed start, so the reader learns what does.
+        assert "not tried again on its own" in capture["hint"]
+        assert "reloading the integration entry starts it again" in capture["hint"]
 
     async def test_expired_window_reads_as_off_not_as_a_failure(
         self,

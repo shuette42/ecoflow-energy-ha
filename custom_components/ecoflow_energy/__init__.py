@@ -36,13 +36,14 @@ from .const import (
     DEVICE_TYPE_STREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
-    ENHANCED_ONLY_DEVICE_TYPES,
     MODE_ENHANCED,
     MODE_LOCAL,
+    POWERPULSE1_SN_PREFIX,
     STREAM_MICRO_EXCLUDED_KEYS,
     get_device_type,
     raw_capture_window_open,
-    supports_stream_controls,
+    requires_enhanced_mode,
+    stream_reserve_floor_offset,
 )
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
@@ -293,10 +294,12 @@ _STREAM_UNGATED_RESERVE_KEYS_BY_DOMAIN: dict[str, frozenset[str]] = {
 
 
 def _is_stream_outside_control_gate(serial: str) -> bool:
-    """Return True for a Stream serial the write gate does not cover.
+    """Return True for a Stream serial the Backup Reserve gate does not cover.
 
-    Asks the gate itself (`supports_stream_controls`), so the retirement moves
-    with it instead of holding a second list of prefixes.
+    Asks the reserve's own predicate (`stream_reserve_floor_offset`), so the
+    retirement moves with it instead of holding a second list of prefixes.
+    Having a row in STREAM_NUMBER_CONTROLS is not enough: the BK11 and BK61
+    rows admit the LED alone and still retire the old reserve number.
 
     The matcher sees only the serial-prefix table (`get_device_type("", serial)`),
     while the platform setup uses the device type stored in the entry
@@ -304,7 +307,7 @@ def _is_stream_outside_control_gate(serial: str) -> bool:
     table (`ecoflow/const.py`), and the number never existed in Standard Mode.
     """
     return get_device_type("", serial) == DEVICE_TYPE_STREAM and (
-        not supports_stream_controls(serial)
+        stream_reserve_floor_offset(serial) is None
     )
 
 
@@ -401,11 +404,6 @@ _POWERPULSE2_RELAYED_SENSOR_KEYS: frozenset[str] = frozenset(
     }
 )
 
-# The PowerPulse 1, which keeps reporting through the PowerOcean. It is not a
-# device type of its own - it is skipped at setup like any unsupported device
-# - so the only thing that names it is its serial prefix.
-_POWERPULSE1_SN_PREFIX = "AC31"
-
 
 def _async_remove_relayed_wallbox_entities(
     hass: HomeAssistant, entry: ConfigEntry
@@ -442,7 +440,7 @@ def _async_remove_relayed_wallbox_entities(
     """
     devices = entry.data.get(CONF_DEVICES, [])
     if any(
-        str(device.get("sn", "")).startswith(_POWERPULSE1_SN_PREFIX)
+        str(device.get("sn", "")).startswith(POWERPULSE1_SN_PREFIX)
         for device in devices
     ):
         _LOGGER.debug(
@@ -606,10 +604,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
                 }
             )
             continue
-        if (
-            entry.data.get(CONF_AUTH_METHOD) != AUTH_METHOD_APP
-            and device_type in ENHANCED_ONLY_DEVICE_TYPES
-        ):
+        if entry.data.get(
+            CONF_AUTH_METHOD
+        ) != AUTH_METHOD_APP and requires_enhanced_mode(device_type, sn):
             # The developer API answers for these devices with an empty quota,
             # so a Standard Mode entry would create entities that can never
             # fill. They report on the app channel and nowhere else.

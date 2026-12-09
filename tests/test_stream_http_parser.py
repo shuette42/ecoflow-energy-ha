@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
+from ecoflow_energy.const import STREAM_SENSORS
 from ecoflow_energy.ecoflow.parsers.stream_http import (
+    STREAM_PUSH_PEEK_KEYS,
     parse_stream_quota,
+    peek_stream_quota_values,
     unmapped_stream_quota_keys,
 )
 from ecoflow_energy.ecoflow.parsers.stream_proto import SOC_FALLBACK_KEY
@@ -110,6 +113,78 @@ class TestFieldMapping:
         assert "pv4_w" not in result
 
 
+class TestStandardModeReadings:
+    # Hand-built from a real STREAM Max (BK41) battery push.
+    BATTERY_FIELDS = {
+        "temp": 25,
+        "vol": 19519,
+        "remainCap": 12847,
+        "fullCap": 100000,
+        "cycles": 110,
+        "maxCellVol": 3255,
+        "maxCellTemp": 29,
+        "minCellTemp": 25,
+        "minCellVol": 3252,
+        # Differs from fullCap so a swap fails; the reporter's real values are equal.
+        "designCap": 100500,
+    }
+
+    def test_pack_zero_populates_battery_sensors(self) -> None:
+        push = {"num": 0, **self.BATTERY_FIELDS}
+        result = parse_stream_quota(push)
+
+        assert result == {
+            "batt_temp_c": 25,
+            "batt_voltage_v": 19.519,
+            "batt_remain_cap_mah": 12847,
+            "batt_full_cap_mah": 100000,
+            "bms_cycles": 110,
+            "batt_max_cell_vol_mv": 3255,
+            "batt_max_cell_temp_c": 29,
+            "batt_min_cell_temp_c": 25,
+            "batt_min_cell_vol_mv": 3252,
+            "batt_design_cap_mah": 100500,
+        }
+        # `==` alone would accept 12847.0 for 12847.
+        assert type(result["batt_voltage_v"]) is float
+        for key in ("batt_temp_c", "batt_max_cell_temp_c", "batt_min_cell_temp_c"):
+            assert type(result[key]) is float, key
+        for key in (
+            "batt_remain_cap_mah",
+            "batt_full_cap_mah",
+            "bms_cycles",
+            "batt_max_cell_vol_mv",
+            "batt_min_cell_vol_mv",
+            "batt_design_cap_mah",
+        ):
+            assert type(result[key]) is int, key
+
+        result = parse_stream_quota({**push, "maxCellTemp": 29.5, "minCellTemp": -4})
+        assert result["batt_max_cell_temp_c"] == 29.5
+        assert result["batt_min_cell_temp_c"] == -4
+        assert parse_stream_quota(push, proto_readings=False) == {}
+        assert parse_stream_quota({"num": 0, "maxCellTemp": 27}) == {
+            "batt_max_cell_temp_c": 27
+        }
+
+    @pytest.mark.parametrize("cycles", [0, -1, 0.4, 109.5])
+    def test_nonpositive_battery_cycles_are_ignored(self, cycles: float) -> None:
+        assert parse_stream_quota({"num": 0, "cycles": cycles}) == {}
+
+    @pytest.mark.parametrize("num", [1, False, 0.0, "0", None])
+    def test_other_pack_indices_are_ignored(self, num: object) -> None:
+        assert parse_stream_quota({"num": num, **self.BATTERY_FIELDS}) == {}
+
+    def test_battery_readings_require_an_explicit_pack_index(self) -> None:
+        assert parse_stream_quota(self.BATTERY_FIELDS) == {}
+
+    def test_feed_in_limit_does_not_require_a_pack_index(self) -> None:
+        # Hand-built from a real STREAM Max (BK41) push.
+        assert parse_stream_quota({"feedGridModePowLimit": 1200}) == {
+            "feed_grid_power_limit_w": 1200,
+        }
+
+
 class TestBatterySplit:
     def test_charging_splits_positive(self) -> None:
         result = parse_stream_quota({"powGetBpCms": 640.0})
@@ -162,6 +237,32 @@ class TestRejectedInput:
         result = parse_stream_quota({"powGetPv": True})
 
         assert result == {}
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_a_non_finite_integer_reading_keeps_the_rest(self, bad: float) -> None:
+        """NaN and infinity are not readings and must not lose the report."""
+        result = parse_stream_quota(
+            {
+                "num": 0,
+                "remainCap": bad,
+                "fullCap": 40000,
+                "cmsBattSoc": bad,
+                "soc": 55,
+            }
+        )
+
+        assert result == {
+            "batt_full_cap_mah": 40000,
+            "unit_soc_pct": 55,
+            SOC_FALLBACK_KEY: 55,
+        }
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_a_non_finite_battery_power_writes_no_split(self, bad: float) -> None:
+        """No reading, so no charge or discharge figure is derived from it."""
+        result = parse_stream_quota({"powGetBpCms": bad, "powGetPv": 100.0})
+
+        assert result == {"pv1_w": 100.0}
 
     def test_empty_payload(self) -> None:
         assert parse_stream_quota({}) == {}
@@ -403,6 +504,45 @@ class TestGridConnectionAndSockets:
     onto the same sensor key, so both modes feed one entity.
     """
 
+    @pytest.mark.parametrize(
+        ("raw_state", "expected"),
+        [
+            ("PANEL_GRID_IN", "grid_in"),
+            ("PANEL_FEED_GRID", "feed_grid"),
+        ],
+    )
+    @pytest.mark.parametrize("pack", [{}, {"num": 1}])
+    def test_grid_connection_state_does_not_require_pack_zero(
+        self, pack: dict[str, int], raw_state: str, expected: str
+    ) -> None:
+        assert parse_stream_quota({**pack, "gridConnectionSta": raw_state}) == {
+            "grid_connection_state": expected,
+        }
+
+    @pytest.mark.parametrize("state", ["PANEL_GRID_NOT_ONLINE", 1, None])
+    def test_unrecognized_grid_connection_state_reports_unknown(
+        self, state: str | int | None
+    ) -> None:
+        assert parse_stream_quota({"gridConnectionSta": state}) == {
+            "grid_connection_state": None,
+        }
+
+    def test_grid_connection_state_requires_a_standard_mode_report(self) -> None:
+        assert "grid_connection_state" not in parse_stream_quota({"num": 0})
+        for raw_state in ("PANEL_GRID_IN", "PANEL_FEED_GRID"):
+            assert (
+                parse_stream_quota(
+                    {"gridConnectionSta": raw_state}, proto_readings=False
+                )
+                == {}
+            )
+
+    def test_grid_connection_states_are_sensor_options(self) -> None:
+        from ecoflow_energy.ecoflow.parsers.stream_http import _GRID_STATE_NAMES
+
+        definition = next(s for s in STREAM_SENSORS if s.key == "grid_connection_state")
+        assert set(_GRID_STATE_NAMES.values()) <= set(definition.options or ())
+
     def test_the_real_ac_pro_quota_fills_grid_connection_and_both_sockets(
         self,
     ) -> None:
@@ -481,20 +621,20 @@ class TestUnmappedKeys:
         ]
         assert withheld == []
 
-    def test_battery_keys_in_a_push_are_named_and_read_keys_are_not(self) -> None:
+    def test_only_unmapped_keys_are_named(self) -> None:
         push = {
-            "temp": 23,
-            "vol": 51200,
-            "remainCap": 4100,
-            "fullCap": 5120,
+            "num": 0,
+            **TestStandardModeReadings.BATTERY_FIELDS,
+            "feedGridModePowLimit": 1200,
             "soc": 80,
             "soh": 100,
-            "cycles": 12,
+            "bmsMaxCellTemp": 29,
+            "gridConnectionSta": "PANEL_GRID_IN",
         }
 
         names, withheld = unmapped_stream_quota_keys(push)
 
-        assert names == ["cycles", "fullCap", "remainCap", "temp", "vol"]
+        assert names == ["bmsMaxCellTemp"]
         assert withheld == []
 
     def test_serial_shaped_and_odd_names_are_withheld(self) -> None:
@@ -508,7 +648,7 @@ class TestUnmappedKeys:
             "powSlot2026": 1,
             "a.b.c.d": 1,
             "1leadingDigit": 1,
-            "temp": 23,
+            "amp": 23,
             "powGetPv2": 1,
             "plugInInfoPv4Vol": 1,
         }
@@ -516,7 +656,7 @@ class TestUnmappedKeys:
         names, withheld = unmapped_stream_quota_keys(push)
 
         # `powGetPv2` is read by the parser and named nowhere.
-        assert names == ["plugInInfoPv4Vol", "temp"]
+        assert names == ["amp", "plugInInfoPv4Vol"]
         assert len(withheld) == 9
 
     def test_a_64_character_name_is_shown(self) -> None:
@@ -535,3 +675,86 @@ class TestUnmappedKeys:
 
     def test_not_a_dict_yields_nothing(self) -> None:
         assert unmapped_stream_quota_keys(["temp"]) == ([], [])
+
+
+class TestPushValuePeek:
+    """Values of a fixed list of push keys, for the diagnostics download (#702).
+
+    The payloads are synthetic, with key names from the reporter's BK41 push.
+    """
+
+    PUSH = {
+        "num": 0,
+        "soh": 100,
+        "soc": 80,
+        "vol": 51200,
+        "temp": 23,
+        "remainCap": 4100,
+        "fullCap": 5120,
+        "cycleSoh": 99.5,
+        "gridConnectionSta": "PANEL_GRID_IN",
+        "bmsSn": "HJ31TESTDUMMY01",
+        "minEnvTemp": 12,
+        "cellVol": [3301, 3302, 3303, 3304, 3305],
+    }
+
+    def test_only_allow_listed_keys_are_valued(self) -> None:
+        values, with_soh, num = peek_stream_quota_values(self.PUSH)
+
+        assert set(values) == {
+            "num",
+            "vol",
+            "temp",
+            "remainCap",
+            "fullCap",
+            "cycleSoh",
+            "gridConnectionSta",
+            "cellVol",
+        }
+        assert "bmsSn" not in STREAM_PUSH_PEEK_KEYS
+        assert values["vol"] == 51200
+        assert with_soh is True
+        assert num == 0
+
+    def test_scalars_pass_lists_shrink_and_the_rest_is_dropped(self) -> None:
+        values, with_soh, num = peek_stream_quota_values(
+            {
+                "temp": True,
+                "amp": {"nested": 1},
+                "gridConnectionSta": "x" * 33,
+                "f32ShowSoc": "x" * 32,
+                "cellVol": [3301, "a", 3303, 3304, 3305],
+                "cellTemp": [],
+                "num": "1",
+            }
+        )
+
+        assert values == {
+            "temp": True,
+            "f32ShowSoc": "x" * 32,
+            "cellVol": {"len": 5, "head": [3301, 3303, 3304]},
+            "cellTemp": {"len": 0, "head": []},
+            "num": "1",
+        }
+        assert with_soh is False
+        assert num is None
+
+    def test_not_a_dict_yields_nothing(self) -> None:
+        assert peek_stream_quota_values(["vol"]) == ({}, False, None)
+
+    def test_nan_and_infinity_never_reach_the_download(self) -> None:
+        """Strict JSON readers refuse bare NaN, so the peek drops it (#702)."""
+        values, _, _ = peek_stream_quota_values(
+            {
+                "temp": float("nan"),
+                "vol": float("inf"),
+                "amp": float("-inf"),
+                "cycleSoh": 99.5,
+                "cellVol": [float("nan"), 3301, float("inf"), 3303],
+            }
+        )
+
+        assert values == {
+            "cycleSoh": 99.5,
+            "cellVol": {"len": 4, "head": [3301, 3303]},
+        }

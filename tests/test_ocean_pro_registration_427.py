@@ -16,6 +16,8 @@ from ecoflow_energy.const import (
     _SN_PREFIX_EXCLUDED_KEYS,
     DEVICE_TYPE_DISPLAY_NAMES,
     ENHANCED_ONLY_DEVICE_TYPES,
+    OCEANPRO_ENERGY_FROM_API,
+    OCEANPRO_POWER_TO_ENERGY,
     OCEANPRO_SENSORS,
     SMARTPANEL40_SENSORS,
 )
@@ -80,11 +82,28 @@ def test_single_battery_class_and_energy_counters() -> None:
     battery = [d.key for d in OCEANPRO_SENSORS if d.device_class == "battery"]
     assert battery == ["battery_soc_pct"]
     by_key = {d.key: d for d in OCEANPRO_SENSORS}
-    for key in ("batt_charge_energy_kwh", "batt_discharge_energy_kwh"):
+    for key in (
+        "batt_charge_energy_kwh",
+        "batt_discharge_energy_kwh",
+        "solar_energy_kwh",
+        "home_energy_kwh",
+    ):
         definition = by_key[key]
         assert definition.device_class == "energy", key
         assert definition.state_class == "total_increasing", key
         assert definition.unit == "kWh", key
+
+
+def test_integrated_counters_have_definitions_and_parser_sources() -> None:
+    # Every integrated counter needs a sensor to show it, and every power key
+    # that drives one must be a key the shared core field table emits.
+    defined = {d.key for d in OCEANPRO_SENSORS}
+    missing = set(OCEANPRO_POWER_TO_ENERGY.values()) - defined
+    assert not missing, f"integrated counters without a definition: {missing}"
+    core_keys = {entry[0] for entry in CMS_CORE_FIELD_MAP.values()}
+    unsourced = set(OCEANPRO_POWER_TO_ENERGY) - core_keys
+    assert not unsourced, f"power keys the core table never emits: {unsourced}"
+    assert OCEANPRO_ENERGY_FROM_API == []
 
 
 def test_keys_are_unique_across_the_ocean_pro_definitions() -> None:

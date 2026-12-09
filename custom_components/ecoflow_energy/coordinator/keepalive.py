@@ -7,11 +7,16 @@ import time
 from typing import TYPE_CHECKING
 
 from ..const import (
+    DELTA3_FULL_READ_REFRESH_PREFIXES,
+    DELTA3_FULL_READ_REFRESH_S,
+    DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_SMART_HOME_PANEL_2,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_STREAM_AC5000,
     ENERGY_STREAM_KEEPALIVE_S,
     PING_KEEPALIVE_S,
     QUOTAS_KEEPALIVE_S,
+    SHP2_BATTERY_REFRESH_S,
     SMARTPLUG_GET_ALL_KEEPALIVE_S,
     STREAM_AC5000_UNSIGNED_GET_ALL_S,
 )
@@ -104,6 +109,49 @@ class KeepaliveMixin(_Base):
                     >= STREAM_AC5000_UNSIGNED_GET_ALL_S
                 ):
                     self._last_unit_batt_get_all_ts = now
+                    self.hass.async_add_executor_job(
+                        self._mqtt_client.send_get_all,
+                    )
+            # Smart Home Panel 2 (#754): the battery block (SOC, remaining
+            # energy, storage-channel SOC) only comes in a full get_reply and
+            # power pushes keep the stale re-send from firing. The connect
+            # request already fetched it, so the first poll only starts the
+            # clock; after that ask at most once per SHP2_BATTERY_REFRESH_S.
+            elif self.device_type == DEVICE_TYPE_SMART_HOME_PANEL_2:
+                now = time.monotonic()
+                if self._last_shp2_battery_refresh_ts <= 0.0:
+                    self._last_shp2_battery_refresh_ts = now
+                elif (
+                    now - self._last_shp2_battery_refresh_ts
+                ) >= SHP2_BATTERY_REFRESH_S:
+                    self._last_shp2_battery_refresh_ts = now
+                    _LOGGER.debug(
+                        "Requesting a full state for the panel battery values"
+                    )
+                    self.hass.async_add_executor_job(
+                        self._mqtt_client.send_get_all,
+                    )
+            # DELTA 3 Ultra Plus (#791): the settings and the charge time come
+            # in a full get_reply. Same clock as the panel above: the connect
+            # request covers the first poll, then at most one request per
+            # DELTA3_FULL_READ_REFRESH_S, counted from the client's last full
+            # read, so a reconnect or stale recovery moves the next one.
+            elif (
+                self.device_type == DEVICE_TYPE_DELTA3
+                and self.device_sn[:4].upper() in DELTA3_FULL_READ_REFRESH_PREFIXES
+            ):
+                now = time.monotonic()
+                if self._last_delta3_full_read_ts <= 0.0:
+                    self._last_delta3_full_read_ts = now
+                elif (
+                    now
+                    - max(
+                        self._last_delta3_full_read_ts,
+                        self._mqtt_client.last_get_all_at,
+                    )
+                ) >= DELTA3_FULL_READ_REFRESH_S:
+                    self._last_delta3_full_read_ts = now
+                    _LOGGER.debug("Requesting a full state for %s", self.device_tag)
                     self.hass.async_add_executor_job(
                         self._mqtt_client.send_get_all,
                     )

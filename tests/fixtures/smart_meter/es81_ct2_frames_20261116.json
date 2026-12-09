@@ -1,0 +1,17 @@
+{
+  "note": "Two real ES81 254/21 reports from the diagnostic exports on issue #596: one from 2026-11-16 with the second clamp reading production (aggregate present), one from 2026-11-06 without the aggregate. Device identity is labelled ES81; the envelopes carry no serial and the payloads no text or identifier. Hex copied unchanged from the integration diagnostic export. These are not claimed as pre-sanitization network bytes.",
+  "frames": [
+    {
+      "at": "13:12:45",
+      "device_sn": "ES81",
+      "size": "149",
+      "hex": "0a92010a6e9d2039930cc4a530bfbd03c5aa301e0d4090de481580de83c71d005aa84625d02b1d4935c07264483d401ec848f53ba5cb7541953c0ae15a459d3c3390f4c4fd3d00000000853eb2c0fdc48d3ee43d0bc5aa3e1415000034421d00009e422d803dfc473580a60648b53e1f0f85c51002182020012801380340fe014815506e580170e99eab017881ca02800103880101"
+    },
+    {
+      "at": "15:22:11",
+      "device_sn": "ES81",
+      "size": "80",
+      "hex": "0a4e0a2a9d20cfe694bfa53039d30341953c983e49c29d3c93a22342fd3d00000000853e0a7f9bc18d3eae37b3c11002182020012801380340fe014815502a580170abdbe9017881ca02800103880101"
+    }
+  ]
+}

@@ -264,6 +264,30 @@
       "heating_rod_water_temp_c": {
         "name": "Watertemperatuur verwarmingselement"
       },
+      "heatpump_outdoor_temp_c": {
+        "name": "Buitentemperatuur PowerHeat"
+      },
+      "heatpump_flow_temp_c": {
+        "name": "Aanvoertemperatuur PowerHeat"
+      },
+      "heatpump_return_temp_c": {
+        "name": "Retourtemperatuur PowerHeat"
+      },
+      "heatpump_zone_a_temp_c": {
+        "name": "Temperatuur zone A PowerHeat"
+      },
+      "heatpump_zone_b_temp_c": {
+        "name": "Temperatuur zone B PowerHeat"
+      },
+      "heatpump_hot_water_temp_c": {
+        "name": "Warmwatertemperatuur PowerHeat"
+      },
+      "heatpump_hot_water_target_temp_c": {
+        "name": "Doeltemperatuur warm water PowerHeat"
+      },
+      "heatpump_power_w": {
+        "name": "Vermogen PowerHeat"
+      },
       "heating_rod_target_power_w": {
         "name": "Doelvermogen verwarmingselement"
       },
@@ -293,6 +317,9 @@
       },
       "home_from_grid_w": {
         "name": "Huis vanuit net"
+      },
+      "batt_charge_from_grid_w": {
+        "name": "Batterijlading uit net"
       },
       "ac_outlet_1_w": {
         "name": "Vermogen AC-stopcontact 1"
@@ -360,6 +387,9 @@
       "home_energy_kwh": {
         "name": "Huisenergie"
       },
+      "third_party_solar_energy_kwh": {
+        "name": "Zonne-energie van derden"
+      },
       "grid_import_energy_kwh": {
         "name": "Energie netafname"
       },
@@ -386,6 +416,9 @@
       },
       "batt_charge_energy_kwh": {
         "name": "Laadenergie batterij"
+      },
+      "batt_charge_from_grid_energy_kwh": {
+        "name": "Laadenergie batterij uit net"
       },
       "batt_discharge_energy_kwh": {
         "name": "Ontlaadenergie batterij"
@@ -632,11 +665,35 @@
           "third_party": "Derde partij"
         }
       },
+      "power_saving_mode": {
+        "name": "Energiebesparingsmodus",
+        "state": {
+          "deep": "Diep",
+          "standard": "Standaard",
+          "off": "Uit"
+        }
+      },
+      "power_saving_entry_w": {
+        "name": "Instapdrempel energiebesparing"
+      },
+      "power_saving_exit_w": {
+        "name": "Uitstapdrempel energiebesparing"
+      },
       "max_charge_soc_pct": {
         "name": "Maximale laad-SoC"
       },
       "min_discharge_soc_pct": {
         "name": "Minimale ontlaad-SoC"
+      },
+      "ac_charge_speed_switch": {
+        "name": "Schakelaar AC-laadsnelheid",
+        "state": {
+          "fast": "Fast",
+          "adjust": "Adjust"
+        }
+      },
+      "ac_charge_adjust_power_w": {
+        "name": "AC-laadvermogen (instelling Adjust)"
       },
       "ac_charge_power_limit_w": {
         "name": "Limiet AC-laadvermogen"
@@ -733,6 +790,12 @@
       },
       "batt_temp_c": {
         "name": "Batterijtemperatuur"
+      },
+      "expansion_batt_1_soc_pct": {
+        "name": "Uitbreidingsbatterij 1 SOC"
+      },
+      "expansion_batt_1_temp_c": {
+        "name": "Uitbreidingsbatterij 1 temperatuur"
       },
       "inv_out_temp_c": {
         "name": "Omvormertemperatuur"
@@ -1346,6 +1409,78 @@
       "pack5_error_code": {
         "name": "Pack 5 foutcode"
       },
+      "pack6_soc": {
+        "name": "Pack 6 SoC"
+      },
+      "pack6_power_w": {
+        "name": "Pack 6 vermogen"
+      },
+      "pack6_soh": {
+        "name": "Pack 6 SoH"
+      },
+      "pack6_cycles": {
+        "name": "Pack 6 cycli"
+      },
+      "pack6_voltage_v": {
+        "name": "Pack 6 spanning"
+      },
+      "pack6_current_a": {
+        "name": "Pack 6 stroom"
+      },
+      "pack6_remain_watth": {
+        "name": "Pack 6 resterende capaciteit"
+      },
+      "pack6_max_cell_temp_c": {
+        "name": "Pack 6 celtemperatuur (max)"
+      },
+      "pack6_min_cell_temp_c": {
+        "name": "Pack 6 celtemperatuur (min)"
+      },
+      "pack6_env_temp_c": {
+        "name": "Pack 6 omgevingstemperatuur"
+      },
+      "pack6_calendar_soh": {
+        "name": "Pack 6 kalender-SoH"
+      },
+      "pack6_cycle_soh": {
+        "name": "Pack 6 cyclus-SoH"
+      },
+      "pack6_accu_chg_energy_kwh": {
+        "name": "Pack 6 cumulatieve laadenergie"
+      },
+      "pack6_accu_dsg_energy_kwh": {
+        "name": "Pack 6 cumulatieve ontlaadenergie"
+      },
+      "pack6_max_mos_temp_c": {
+        "name": "Pack 6 MOSFET-temperatuur (max)"
+      },
+      "pack6_hv_mos_temp_c": {
+        "name": "Pack 6 HV-MOSFET-temperatuur"
+      },
+      "pack6_lv_mos_temp_c": {
+        "name": "Pack 6 LV-MOSFET-temperatuur"
+      },
+      "pack6_bus_voltage_v": {
+        "name": "Pack 6 busspanning"
+      },
+      "pack6_ptc_temp_c": {
+        "name": "Pack 6 PTC-verwarmingstemperatuur"
+      },
+      "pack6_cell_max_vol_mv": {
+        "name": "Pack 6 celspanning (max)"
+      },
+      "pack6_cell_min_vol_mv": {
+        "name": "Pack 6 celspanning (min)"
+      },
+      "pack6_design_cap_mah": {
+        "name": "Pack 6 ontwerpcapaciteit"
+      },
+      "pack6_full_cap_mah": {
+        "name": "Pack 6 volledige capaciteit"
+      },
+      "pack6_error_code": {
+        "name": "Pack 6 foutcode"
+      },
       "ems_charge_upper_limit_pct": {
         "name": "Bovengrens laden"
       },
@@ -1528,6 +1663,14 @@
       },
       "feed_grid_power_limit_w": {
         "name": "Limiet terugleververmogen"
+      },
+      "linked_system_role": {
+        "name": "Rol in gekoppeld systeem",
+        "state": {
+          "main": "Hoofdapparaat",
+          "secondary": "Secundair apparaat",
+          "not_leading": "Niet leidend"
+        }
       },
       "grid_connection_state": {
         "name": "Netaansluitingsstatus",
@@ -1800,6 +1943,9 @@
       },
       "grid_l3_w": {
         "name": "Vermogen fase C"
+      },
+      "ct2_solar_w": {
+        "name": "Vermogen zonneklem"
       },
       "grid_l1_voltage_v": {
         "name": "Spanning fase A"
@@ -2869,6 +3015,12 @@
       },
       "device_temperature_5_c": {
         "name": "Apparaattemperatuur 5"
+      },
+      "port_priority_ac1_cutoff_soc": {
+        "name": "AC 1 afschakelniveau"
+      },
+      "port_priority_dc_cutoff_soc": {
+        "name": "DC-afschakelniveau"
       }
     },
     "binary_sensor": {
@@ -2888,10 +3040,10 @@
         "name": "Relais"
       },
       "ac_outlet_1_enabled": {
-        "name": "AC-stopcontact 1"
+        "name": "AC-stopcontact 1 status"
       },
       "ac_outlet_2_enabled": {
-        "name": "AC-stopcontact 2"
+        "name": "AC-stopcontact 2 status"
       },
       "afci_fault_ch1": {
         "name": "AFCI-storing string 1"
@@ -3153,6 +3305,15 @@
       },
       "local_bms_connected": {
         "name": "Batterijverbinding"
+      },
+      "port_priority_ac1_limited": {
+        "name": "AC 1 niet-essentieel"
+      },
+      "port_priority_ac2_limited": {
+        "name": "AC 2 niet-essentieel"
+      },
+      "port_priority_dc_limited": {
+        "name": "DC niet-essentieel"
       }
     },
     "switch": {
@@ -3763,6 +3924,9 @@
       },
       "local_battery_setpoint_w": {
         "name": "Instelwaarde batterijvermogen"
+      },
+      "ems_led_brightness": {
+        "name": "LED-helderheid"
       }
     },
     "select": {
@@ -4016,8 +4180,8 @@
     "powerglow_target_temp_range": {
       "message": "Het verwarmingselement accepteert een doeltemperatuur tussen {min} en {max} °C."
     },
-    "powerglow_write_in_progress": {
-      "message": "Een eerdere opdracht wacht nog op bevestiging door het verwarmingselement. Probeer het opnieuw zodra die is bevestigd."
+    "accessory_write_in_progress": {
+      "message": "Een eerdere opdracht wacht nog op bevestiging door het apparaat. Probeer het opnieuw zodra die is bevestigd."
     },
     "powerpulse_action_in_progress": {
       "message": "Een eerdere opdracht wacht nog op bevestiging door de laadpaal. Probeer het opnieuw zodra die is bevestigd."
@@ -4103,6 +4267,9 @@
     "powerpulse_phase_setting_needs_powerocean": {
       "message": "De fase-instelling kan alleen worden ingesteld via een PowerOcean op hetzelfde account; dit item heeft er geen."
     },
+    "powerpulse_setting_not_supported": {
+      "message": "Dit wallboxmodel accepteert deze instelling nog niet vanuit Home Assistant; er is niets verzonden."
+    },
     "powerpulse_phase_setting_not_confirmed": {
       "message": "De laadpaal heeft de nieuwe fase-instelling niet binnen de toegestane tijd gemeld. Laatst gemelde instelling: {reported}."
     },
@@ -4132,6 +4299,18 @@
     },
     "battery_command_failed": {
       "message": "Het apparaat heeft de batterijopdracht niet bevestigd. Controleer de verbinding en probeer het opnieuw."
+    },
+    "wallbox_not_confirmed": {
+      "message": "De laadpaal heeft de nieuwe instelling niet binnen de toegestane tijd gemeld. De bediening toont wat hij wel meldt."
+    },
+    "wallbox_not_delivered": {
+      "message": "De opdracht voor de laadpaal kon niet worden verzonden."
+    },
+    "wallbox_not_reported": {
+      "message": "De PowerOcean heeft de laadpaal nog niet gemeld. Wacht op de volgende melding."
+    },
+    "wallbox_offline": {
+      "message": "De verbinding van de PowerOcean is niet actief, dus de opdracht voor de laadpaal kan niet worden verzonden."
     }
   }
 }

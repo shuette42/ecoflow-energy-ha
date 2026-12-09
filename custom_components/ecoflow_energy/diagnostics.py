@@ -174,6 +174,15 @@ _NAME_KEYS = frozenset({"device_name", "product_name"})
 # How much of a serial a generated name carries.
 _NAME_SERIAL_TAIL = 4
 
+# Quota fields that hold a unit's address in the owner's network, matched on the
+# last dotted segment of a key, since the segments in front of it name a module.
+# The value is a plain number, so no shape can find it and it goes by name,
+# whatever its form (ADR-038).
+_NETWORK_KEY_NAMES = frozenset({"staIpAddr"})
+
+# Values under such a key that say no address is set. They name no host.
+_UNSET_NETWORK_VALUES = (0, "", False, None, "0.0.0.0")
+
 # The markers this module writes. The serial pass runs before the tail pass on
 # the same string, so a tail spelled like four characters of a marker would
 # chew a marker the first pass had just written. The tail pattern matches the
@@ -244,7 +253,8 @@ def _redact_serials(
     is numbered. The mapping lives for one redaction pass, so the same serial
     reads the same throughout a dump and nothing carries over between dumps.
 
-    Captured frames are the one exception, see ``_PRE_SANITIZED_KEYS``.
+    Captured frames are the one exception, see ``_PRE_SANITIZED_KEYS``. The
+    value under a key listed in ``_NETWORK_KEY_NAMES`` is replaced whole.
 
     ``tails`` carries the serial endings a generated device name can hold; the
     fields listed in ``_NAME_KEYS`` are masked against them as well, since a
@@ -272,6 +282,13 @@ def _redact_serials(
             redacted_key = _redact_serials(key, aliases, tails)
             if key in _PRE_SANITIZED_KEYS:
                 redacted[redacted_key] = item
+                continue
+            if (
+                isinstance(key, str)
+                and key.rsplit(".", 1)[-1] in _NETWORK_KEY_NAMES
+                and item not in _UNSET_NETWORK_VALUES
+            ):
+                redacted[redacted_key] = REDACTED
                 continue
             redacted_item = _redact_serials(item, aliases, tails)
             if key in _NAME_KEYS and isinstance(redacted_item, str):
@@ -487,7 +504,13 @@ async def _skipped_devices_diagnostics(
         if not probe_eligible:
             out["raw_capture"] = {
                 "status": "not attempted",
-                "hint": "device requires Standard Mode; app-auth probe not started",
+                # The skip reason names the mode the device needs: Standard
+                # for a PowerStream in an app-auth entry, Enhanced for an
+                # account-only model in a Developer Key entry.
+                "hint": (
+                    f"{item.get('reason') or 'device needs another mode'}; "
+                    "app-auth probe not started"
+                ),
             }
         elif probe is not None:
             # The app channel is the only route for models the Developer API
@@ -545,7 +568,9 @@ async def _skipped_devices_diagnostics(
                 hint = (
                     "the raw capture is switched on, but no session was "
                     "started for this device: signing in or fetching the "
-                    "connection credentials did not succeed"
+                    "connection credentials did not succeed. It is not tried "
+                    "again on its own: reloading the integration entry starts "
+                    "it again"
                 )
             out["raw_capture"] = {
                 "status": "no probe running for this device",
@@ -837,20 +862,28 @@ def _device_diagnostics(coordinator: EcoFlowDeviceCoordinator) -> dict[str, Any]
 
     # Stream in Standard Mode: the names of `/quota` push keys the parser
     # drops (#702). The raw quota above is the HTTP snapshot, and a key that
-    # only the push carries would otherwise leave no trace. Names only;
+    # only the push carries would otherwise leave no trace. Names, plus
+    # the values of a fixed key list (below);
     # `withheld` counts the keys not shown because a name looked like a
     # serial or not like a field name, or did not fit the cap, so "not sent"
     # and "filtered" stay apart.
     if coordinator.device_type == DEVICE_TYPE_STREAM and not (
         coordinator._enhanced_mode
     ):
+        # `full` says the names list stopped at its cap, so a key missing
+        # from it may still have been sent. `values` holds the values of a
+        # fixed key list per payload `num`, filled whether or not the names
+        # list is full.
         push_keys = coordinator.stream_push_unmapped_keys
         withheld = coordinator.stream_push_withheld_count
-        if push_keys or withheld:
+        peek = coordinator.stream_push_peek
+        if push_keys or withheld or peek["by_num"] or peek["num_overflow"]:
             diag["stream_push_unmapped_keys"] = {
                 "count": len(push_keys),
                 "names": push_keys,
                 "withheld": withheld,
+                "full": coordinator.stream_push_unmapped_keys_full,
+                "values": peek,
             }
 
     # Enhanced Mode: the field numbers the device sent that our protobuf

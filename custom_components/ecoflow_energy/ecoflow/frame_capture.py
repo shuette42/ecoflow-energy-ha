@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, NamedTuple
 
 # Filler byte for masked identifiers. Replacing a secret with a run of the
@@ -161,6 +161,99 @@ _UUID_RUN = re.compile(
 # to match what it left behind. That holds for `X` and fails for any other
 # choice, which is why the two are not independent.
 _JOINED_HEX_RUN = re.compile(rb"[0-9a-f]{12,}(?=-[A-Z0-9]{15,})")
+
+# A Stream reports the MAC address of its network interface as a 17-character
+# ASCII string of six colon-separated hex octets, the whole value of one field
+# of a get_reply header. No pass above sees it: the colons and the lower-case
+# or digit-only octets are outside `_SERIAL_RUN`'s alphabet, it is not a UUID,
+# and it has no serial beside it for `_mask_anchored_strings` to anchor on.
+#
+# The shape is the boundary, as it is for `_UUID_RUN`: six two-digit hex octets
+# under one separator, `:` or `-`, never a mix (a recording window such as
+# `18:41:43-18:48:40` has to stay readable). The trailing group takes a longer
+# run, such as an eight-octet EUI-64, whole. A pattern that stopped at six
+# octets would mask the first 17 characters and leave the rest standing, which
+# is the partial mask the `_JOINED_HEX_RUN` comment warns against.
+#
+# The whole run goes to `X`, separators included, and not only the octets. Kept
+# separators leave `XX:XX:XX:XX:XX:XX`, and under an XOR key such as 0x0a that
+# reads `RR0RR0RR0...` on the wire: a 17-character `[A-Z0-9]` run that
+# `_SERIAL_RUN` rewrites when the region is sanitized a second time, so the
+# second pass would corrupt a field the first one had masked (the failure class
+# `_wire_masked_region` describes for the PowerPulse 2). An all-`X` run is what
+# `_mask_serial_run` and `_MASKED_SERIAL_SPAN` already treat as masked.
+#
+# Found in a Stream get_reply, field 1643 of header 254/22 (not 254/21), in
+# diagnostics downloads: 423 frames out of 423 hits, 19 downloads, BK11, BK31
+# and BK61, and every regex hit was exactly that field. No hit in any tracked
+# fixture, and no false positive over the local capture corpora. Frames only:
+# the text path (`diagnostics._redact_serials`) had no MAC hit and is not
+# widened (ADR-035).
+_MAC_RUN = re.compile(
+    rb"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}"
+    rb"(?:\1[0-9A-Fa-f]{2})*"
+)
+
+# The same address can arrive as text, and then its shape is its own boundary,
+# as for a MAC: four numbers from 0 to 255 joined by dots, with no digit next
+# to it and no digit one dot away, on either side, so a sentence may end after
+# it and a run of five numbers stays. The whole match goes, dots included:
+# kept dots would leave short `X` groups that can read as a serial-shaped run
+# under an XOR key. `0.0.0.0` stays, it names no host and says the unit had no
+# address (ADR-037). An address that is the whole value of a field, with or
+# without a final dot, is found first by the length byte in front of it
+# (`_mask_address_fields`) and masked to exactly that length, so a tag byte
+# after it that happens to be a digit (field 6 or 7) is never read as part of
+# the address. The shape pass then covers free text, JSON included. There a
+# digit straight after an address is read as part of it, which can take a tag
+# byte only where an address ends a longer string; no frame on file has one.
+# Measured: 4 local frames carry one, none is a false hit, no tracked fixture
+# holds one.
+_OCTET = rb"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+_IPV4_FULL = re.compile(rb"(?:%s\.){3}%s" % (_OCTET, _OCTET))
+_IPV4_TEXT = re.compile(
+    rb"(?<![0-9])(?<![0-9]\.)%s(?![0-9]|\.[0-9])" % _IPV4_FULL.pattern
+)
+_IPV4_FIELD = re.compile(_IPV4_FULL.pattern + rb"\.?")
+_ADDRESS_MIN, _ADDRESS_MAX = 7, 16
+_UNSET_ADDRESS = b"0.0.0.0"
+
+# A JSON status frame names the network a unit is on: the name of the joined
+# network and of the unit's own access point under `ssid`, and a hardware
+# address without separators under `mac`. A name has no shape and 12 hex digits
+# are below every shape floor, so they go by their key: these two, exact case, at
+# any depth, and only a string value. Every byte of the value goes to `X`,
+# escapes included; the quotes, the key and the colon stay, so the frame still
+# parses. The value ends at a quote that no backslash consumed, at a byte below
+# 0x20 (a JSON string holds none raw, RFC 8259 section 7, and a backslash does
+# not take one) or at the end of the payload, so a cut frame shows nothing of it.
+# When JSON text sits inside a protobuf field and is cut, the control byte stops
+# the scan only in front of fields 1 to 3, whose tags are below 0x20; in front of
+# a later field the mask runs on to the next quote or control byte. The passes
+# that read fields have run by then, so this hides bytes but switches no other
+# mask off. A key escaped
+# inside another string is not matched. `null`, numbers, booleans, objects and
+# lists stay, and so does every other key: a widening needs a frame (ADR-016,
+# ADR-038).
+_JSON_NETWORK_KEYS = ("ssid", "mac")
+_JSON_NETWORK_VALUE = re.compile(
+    rb'("(?:%s)"[ \t\r\n]*:[ \t\r\n]*")'
+    rb'((?:\\[^\x00-\x1f]|[^"\\\x00-\x1f])*\\?)' % "|".join(_JSON_NETWORK_KEYS).encode()
+)
+
+# The same address also ends a name: a model name, a hyphen and 12 hex digits,
+# in the ids and topics of those frames and in the access point name. This is not
+# the free 12-hex run the `_JOINED_HEX_RUN` comment rejects, since it is bounded
+# on both sides: a hyphen in front, a quote or a slash behind. A millisecond
+# timestamp has 13 digits and fails the exact width. Only the 12 digits go.
+# Measured over 19055 frames on file, 266 of them JSON: 31 hits in one
+# diagnostics download, 0 in every other frame. A 12-digit date and time in the
+# same place would be masked too (none on file), a small cost next to an address.
+# On protobuf bytes the quote is also the tag of a length-delimited field 4.
+#
+# `_UUID_RUN` runs first, so the last group of a UUID is already masked when
+# this pass runs.
+_JOINED_MAC_SUFFIX = re.compile(rb"-([0-9A-Fa-f]{12})(?=[\"/])")
 
 # A device also reports the owner's time zone, as an IANA name like
 # `Europe/Budapest`. It is not an identifier and the pass above cannot see
@@ -378,6 +471,321 @@ def _mask_anchored_strings(payload: bytes) -> bytes:
     for start, end in spans:
         out[start:end] = _MASK_BYTE * (end - start)
     return bytes(out)
+
+
+# A wallbox keeps the id the app assigns to a vehicle in the owner's account
+# in the commands that start a charge, set a timer or report the settings:
+# a whole length-delimited string of three or four digits, in a field that
+# differs by command. Across the fixtures this project tracks it sits in 299
+# fields of 16 files, and in 12 more inside hex literals of two test sources;
+# frames like these reach diagnostics downloads attached to public issues. No
+# pass above sees it: it is too short for the serial shape, and in 251 of the
+# 299 fixture fields no serial sits beside it for the anchored pass to use
+# (2/133: 26, 2/34: 86, 241/3: 75, 241/44: 64; with a serial: 209/8: 38,
+# 2/37: 10). Both obvious widenings were rejected. Masking any short digit
+# field would hit the readings of every Stream and the bytes of packed varints,
+# and lowering the floor of the anchored pass would still miss those 251 and
+# start to hit strings such as `ios` that name a platform and nobody.
+#
+# So the rule goes by place. `_VEHICLE_ID_PATHS` names, per command, the
+# fields (counted from the start of the command's own payload) that hold an
+# id, and a field qualifies only when all of it is digits. There is no upper
+# bound on the length, because a cap would leave part of a long value in
+# clear. A device sends `-1` where no vehicle is set, and that is not digits.
+# The fixture gate imports `_vehicle_id_fields` so it sees what the product
+# sees.
+#
+# Two limits are accepted. A header that declares the XOR key with a `seq` but
+# sends plain bytes is not walked on the wire, because ciphertext read as
+# fields can match a path by chance and the splice would keep that damage, and
+# its region is walked under the key, where plain bytes are noise. Its id stays
+# readable there. And a bundle of several headers with empty `pdata` and one
+# shared field-2 payload gets no span at all, the same reading
+# `_encrypted_regions` has of it, so an id in that payload stays readable too.
+# The corpus holds neither frame. A header that declares the key but names no
+# `seq` is not one of these: it is read as key 0, because a `seq` of zero is
+# not sent on the wire, and is walked as plain. No such frame is on file, and
+# the parse path returns nothing for such a header.
+#
+# Every row below was measured on recorded frames except (209, 103): no frame
+# of it is on file. It is the command that writes the id to the wallbox, taken
+# from that command's layout as the vendor's web client uses it.
+_VEHICLE_ID_PATHS: dict[tuple[int, int], tuple[tuple[int, ...], ...]] = {
+    (209, 8): ((13,), (14,)),
+    (209, 103): ((2,), (3,)),
+    (241, 3): ((4, 7, 1), (4, 7, 2)),
+    (241, 44): ((1, 4, 8, 5, 1), (1, 4, 8, 5, 2)),
+    (2, 34): ((7,), (8,)),
+    (2, 133): ((4,),),
+    (2, 37): ((1, 7),),
+}
+_VEHICLE_ID = re.compile(rb"[0-9]+")
+# Stands for "a plaintext whose command is unknown" so that a region without a
+# command is never read as a whole frame.
+_NO_COMMAND = (-1, -1)
+
+
+# A unit also reports its own network address. As a number it has no shape of
+# its own, so it goes by place plus value: `_LAN_ADDRESS_PATHS` names the
+# fields per command, and a field qualifies only when it is a varint that reads
+# as a private or link-local host address (octets low byte first). Measured on
+# recorded frames: 254/22 fields 1641 (unit) and 1642 (gateway) in 3 tracked
+# and 556 local frames, 2/1 field 29 in 305 local frames, 262 of those as
+# 10-byte varints. Any other value at these places is a reading and stays,
+# 103 small ones on file. As text the address goes by shape (`_IPV4_TEXT`).
+_LAN_ADDRESS_PATHS: dict[tuple[int, int], tuple[tuple[int, ...], ...]] = {
+    (254, 22): ((1641,), (1642,)),
+    (2, 1): ((29,),),
+}
+
+
+# Decides whether one leaf at a registered path is a hit: wire type, payload,
+# start and end of the value bytes, and the number for a varint (else None).
+_LeafCheck = Callable[[int, bytes, int, int, int | None], bool]
+
+
+def _leaf_spans(
+    payload: bytes,
+    start: int,
+    end: int,
+    paths: tuple[tuple[int, ...], ...],
+    accept: _LeafCheck,
+) -> list[tuple[int, int]]:
+    """Spans of every accepted field at one of `paths` inside one message.
+
+    A leaf is a varint or a length-delimited field, and its span covers the
+    value bytes only. Repeated fields are walked at every occurrence. The walk
+    follows only the prefixes of `paths`, stops at the first field it cannot
+    read and keeps what it found.
+    """
+    from .proto.decoder import _read_varint
+
+    found: list[tuple[int, int]] = []
+    mv = memoryview(payload)
+
+    def walk(first: int, last: int, prefix: tuple[int, ...]) -> None:
+        i = first
+        while i < last:
+            key, i = _read_varint(mv, i)
+            if key is None:
+                return
+            fn, wt = key >> 3, key & 0x07
+            here = prefix + (fn,)
+            if wt == 0:
+                at = i
+                val, i = _read_varint(mv, i)
+                if val is None or i > last:
+                    return
+                if here in paths and accept(wt, payload, at, i, val):
+                    found.append((at, i))
+            elif wt == 2:
+                length, i = _read_varint(mv, i)
+                if length is None or i + length > last:
+                    return
+                if here in paths:
+                    if accept(wt, payload, i, i + length, None):
+                        found.append((i, i + length))
+                elif any(p[: len(here)] == here for p in paths):
+                    walk(i, i + length, here)
+                i += length
+            elif wt == 1:
+                i += 8
+            elif wt == 5:
+                i += 4
+            else:
+                return
+
+    walk(start, end, ())
+    return found
+
+
+def _placed_fields(
+    payload: bytes,
+    cmd: tuple[int, int] | None,
+    table: dict[tuple[int, int], tuple[tuple[int, ...], ...]],
+    accept: _LeafCheck,
+) -> list[tuple[int, int]]:
+    """Spans of every accepted field at a place `table` registers.
+
+    With `cmd` set, `payload` is the plaintext payload of that command. With
+    none, it is a frame: each header's `pdata` (or the frame's field-2 payload
+    when the frame has one header, as `_encrypted_regions` reads it) is walked
+    under the command that header names, and a header with `enc_type == 1` and
+    a `seq` is skipped, since its bytes are ciphertext until `sanitize_frame`
+    has undone the mask. Without a `seq` the key is 0 and the bytes are plain.
+    Never raises: a capture path never affects ingest.
+    """
+    try:
+        if cmd is not None:
+            paths = table.get(cmd, ())
+            if not paths:
+                return []
+            return _leaf_spans(payload, 0, len(payload), paths, accept)
+        found: list[tuple[int, int]] = []
+        headers, payload_span = _walk_headers(payload)
+        for fields in headers:
+            if fields.get("enc_type") == _ENC_TYPE_XOR and isinstance(
+                fields.get("seq"), int
+            ):
+                continue
+            func, ident = fields.get("cmd_func"), fields.get("cmd_id")
+            if func is None or ident is None:
+                continue
+            paths = table.get((func, ident), ())
+            span = fields.get("pdata_span")
+            if span is None or span[1] <= span[0]:
+                span = payload_span if len(headers) == 1 else None
+            if paths and span is not None:
+                found.extend(_leaf_spans(payload, span[0], span[1], paths, accept))
+        return found
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _is_vehicle_id(
+    wire_type: int, payload: bytes, start: int, end: int, value: int | None
+) -> bool:
+    """A length-delimited field that is digits and nothing else."""
+    if wire_type != _WIRE_TYPE_LENGTH_DELIMITED:
+        return False
+    return _VEHICLE_ID.fullmatch(payload, start, end) is not None
+
+
+def _vehicle_id_spans(
+    payload: bytes, start: int, end: int, paths: tuple[tuple[int, ...], ...]
+) -> list[tuple[int, int]]:
+    """Spans of every all-digit field at one of `paths` inside one message."""
+    return _leaf_spans(payload, start, end, paths, _is_vehicle_id)
+
+
+def _vehicle_id_fields(
+    payload: bytes, cmd: tuple[int, int] | None = None
+) -> list[tuple[int, int]]:
+    """Spans of every wallbox vehicle id in `payload` (see `_placed_fields`)."""
+    return _placed_fields(payload, cmd, _VEHICLE_ID_PATHS, _is_vehicle_id)
+
+
+def _is_lan_address(
+    wire_type: int, payload: bytes, start: int, end: int, value: int | None
+) -> bool:
+    """A varint that holds a private or link-local IPv4 host address.
+
+    The first octet is the low byte. A last octet of 128 or more arrives as a
+    negative int32, sign-extended to 64 bits.
+    """
+    if wire_type != 0 or value is None:
+        return False
+    if not (value < 2**32 or 2**64 - 2**31 <= value < 2**64):
+        return False
+    address = value & 0xFFFFFFFF
+    first, second = address & 0xFF, (address >> 8) & 0xFF
+    # Readings at these places sit below 2**16: third and fourth octet both 0.
+    if address >> 16 == 0:
+        return False
+    return (
+        first == 10
+        or (first == 172 and 16 <= second <= 31)
+        or (first, second) in ((192, 168), (169, 254))
+    )
+
+
+def _lan_address_fields(
+    payload: bytes, cmd: tuple[int, int] | None = None
+) -> list[tuple[int, int]]:
+    """Spans of every numeric LAN address in `payload` (see `_placed_fields`)."""
+    return _placed_fields(payload, cmd, _LAN_ADDRESS_PATHS, _is_lan_address)
+
+
+def _mask_vehicle_ids(payload: bytes, cmd: tuple[int, int] | None) -> bytes:
+    """Mask every span `_vehicle_id_fields` finds, length preserved."""
+    spans = _vehicle_id_fields(payload, cmd)
+    if not spans:
+        return payload
+    out = bytearray(payload)
+    for start, end in spans:
+        out[start:end] = _MASK_BYTE * (end - start)
+    return bytes(out)
+
+
+def _mask_json_network_values(payload: bytes) -> bytes:
+    """Mask the string under every `_JSON_NETWORK_KEYS` key, length preserved."""
+    return _JSON_NETWORK_VALUE.sub(
+        lambda m: m.group(1) + _MASK_BYTE * len(m.group(2)), payload
+    )
+
+
+def _mask_address_text(match: re.Match[bytes]) -> bytes:
+    """Mask one dotted address, unless it is the unset one."""
+    text = match.group()
+    return text if text == _UNSET_ADDRESS else _MASK_BYTE * len(text)
+
+
+def _mask_address_fields(payload: bytes) -> bytes:
+    """Mask an address, or one with a final dot, that is a whole field value.
+
+    The length byte in front of it bounds the value, so a tag byte after it is
+    never read as a digit of it. The tag itself is not read, so it may take one
+    byte or two. Length preserved; `0.0.0.0` stays.
+    """
+    out = bytearray(payload)
+    i, size = 0, len(payload)
+    while i < size - _ADDRESS_MIN:
+        n, start = payload[i], i + 1
+        end = start + n
+        if (
+            _ADDRESS_MIN <= n <= _ADDRESS_MAX
+            and end <= size
+            and _IPV4_FIELD.fullmatch(payload, start, end)
+            and payload[start:end].removesuffix(b".") != _UNSET_ADDRESS
+        ):
+            out[start:end] = _MASK_BYTE * n
+            i = end
+            continue
+        i += 1
+    return bytes(out)
+
+
+def _mask_lan_addresses(payload: bytes, cmd: tuple[int, int] | None) -> bytes:
+    """Zero every span `_lan_address_fields` finds, length preserved.
+
+    `X` cannot sit in a varint, so the value bytes become a zero written over
+    as many bytes (`80 ... 80 00`). A reader gets 0 and the same end offset,
+    and a second pass finds no address in it.
+    """
+    return _zero_varints(payload, _lan_address_fields(payload, cmd))
+
+
+def _zero_varints(payload: bytes, spans: list[tuple[int, int]]) -> bytes:
+    """Write a zero over every varint span, as many bytes as it had."""
+    if not spans:
+        return payload
+    out = bytearray(payload)
+    for start, end in spans:
+        out[start:end] = b"\x80" * (end - start - 1) + b"\x00"
+    return bytes(out)
+
+
+# A Stream in a linked system reports the id of its group, a number tied to the
+# owner's account (field 984 of 254/21, #753). The role beside it (field 990)
+# stays: it is what a diagnostics reader needs. Any nonzero varint there is the
+# id, zeroed the way an address is.
+_GROUP_ID_PATHS: dict[tuple[int, int], tuple[tuple[int, ...], ...]] = {
+    (254, 21): ((984,),),
+}
+
+
+def _is_group_id(
+    wire_type: int, payload: bytes, start: int, end: int, value: int | None
+) -> bool:
+    """A nonzero varint: a zeroed one is already masked."""
+    return wire_type == 0 and bool(value)
+
+
+def _group_id_fields(
+    payload: bytes, cmd: tuple[int, int] | None = None
+) -> list[tuple[int, int]]:
+    """Spans of every linked group id in `payload` (see `_placed_fields`)."""
+    return _placed_fields(payload, cmd, _GROUP_ID_PATHS, _is_group_id)
 
 
 # A Smart Home Panel 2 (`HD31`) reports where it is installed as one text
@@ -610,28 +1018,49 @@ def _mask_serial_run(match: re.Match[bytes]) -> bytes:
     return _MASK_BYTE * len(run)
 
 
-def _plain_passes(payload: bytes, secrets: list[str]) -> bytes:
+def _plain_passes(
+    payload: bytes, secrets: list[str], cmd: tuple[int, int] | None = None
+) -> bytes:
     """Every mask this module applies, over bytes that are already plain.
 
-    Named identifiers are masked first, then any string that shares a
-    protobuf message with a serial, then anything else shaped like a
-    serial, then anything written as a UUID, then a lower-case hex run a
-    hyphen joins to a serial-shaped run, then the city half of any time zone
-    the device reports, then anything a device presents as a whole
-    length-delimited field of identifier-shaped characters, and last every
-    span `_coordinate_spans` found. The second pass
-    catches what no shape can: a neighbour's name and short id, by their
-    position beside its serial - and it runs before the free-running passes
-    because those can mask the tag byte after a serial and blind a walk
-    that reads fields. The third matters because a frame also carries the
-    serial of every battery pack and of any attached accessory, and the
-    caller cannot name what it has not discovered yet. The fourth and fifth
-    catch identifiers too short, or too oddly shaped, for the third to risk
-    matching: a UUID by its own hyphenated shape, and a hex run by the
-    serial it is joined to - which is how a 12-character one reached a
-    public issue attachment before anyone noticed. Masking preserves
-    length, so byte offsets survive every pass and a field-layout analysis
-    still works.
+    Named identifiers are masked first, then anything written as a MAC
+    address, then anything written as an IPv4 address, then any string that
+    shares a protobuf message with a serial, then the wallbox vehicle id and
+    then a numeric network address, both by their place in the command (`cmd`
+    names the command when `payload` is the plaintext of one region, else the
+    frame's own headers say), then anything else shaped like a serial, then anything
+    written as a UUID, then a lower-case hex run a hyphen joins to a
+    serial-shaped run, then the city half of any time zone the device
+    reports, then anything a device presents as a whole length-delimited
+    field of identifier-shaped characters, then the network names and ids of a
+    JSON frame by their key, then 12 hex digits a hyphen joins to a name, and
+    last every span `_coordinate_spans` found. The MAC pass sits ahead of the
+    anchored one
+    because the `X` run it writes is itself
+    serial-shaped and anchors its message: run after the anchored pass, it
+    left a neighbouring string for a second `sanitize_frame` to mask. Hex
+    digits and separators never carry a length or a tag byte, so masking them
+    early does not blind the field walk. The address text pass sits there for
+    the same two reasons, since 15 `X` are serial-shaped too: first for a whole
+    field, by its length byte, then by shape alone. The numeric
+    one runs before the serial pass so the walk still reads every tag. The
+    anchored pass catches what no
+    shape can: a neighbour's name and short id, by their position beside its
+    serial - and it runs before the free-running passes that follow because
+    those can mask the tag byte after a serial and blind a walk that reads
+    fields. The serial pass matters because a frame also carries the serial
+    of every battery pack and of any attached accessory, and the caller
+    cannot name what it has not discovered yet. The UUID, the joined hex run
+    and the MAC address catch identifiers too short, or too oddly shaped, for
+    the serial pass to risk matching: a UUID by its own hyphenated shape, a
+    MAC address by its separated octets, and a hex run by the serial it is
+    joined to - which is how a 12-character one reached a public issue
+    attachment before anyone noticed. Masking preserves length, so byte
+    offsets survive every pass and a field-layout analysis still works. A
+    numeric address is the one value not filled with `X` (see
+    `_mask_lan_addresses`). The two JSON passes run last, before the coordinate
+    fill: a cut JSON value inside a protobuf field can run over the tags behind
+    it, and every pass that reads fields has to have seen them first.
 
     The coordinate spans are found on the incoming bytes, before any pass
     runs, and every pass sees them as lower-case filler until the last one
@@ -656,7 +1085,18 @@ def _plain_passes(payload: bytes, secrets: list[str]) -> bytes:
             raw = variant.encode("ascii", "ignore")
             if raw and raw in sanitized:
                 sanitized = sanitized.replace(raw, _MASK_BYTE * len(raw))
+    # Before the anchored pass: the 17 `X` it writes fullmatch `_SERIAL_RUN`, so
+    # they anchor their message, and a pass that ran after would leave a
+    # neighbour for the second `sanitize_frame` to mask.
+    sanitized = _MAC_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)
+    sanitized = _mask_address_fields(sanitized)
+    sanitized = _IPV4_TEXT.sub(_mask_address_text, sanitized)
     sanitized = _mask_anchored_strings(sanitized)
+    # The serial pass is greedy and can take a tag byte beside a digit string,
+    # which would blind the walk that finds the id by its place.
+    sanitized = _mask_vehicle_ids(sanitized, cmd)
+    sanitized = _mask_lan_addresses(sanitized, cmd)
+    sanitized = _zero_varints(sanitized, _group_id_fields(sanitized, cmd))
     sanitized = _SERIAL_RUN.sub(_mask_serial_run, sanitized)
     sanitized = _UUID_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)
     sanitized = _JOINED_HEX_RUN.sub(lambda m: _MASK_BYTE * len(m.group()), sanitized)
@@ -664,6 +1104,13 @@ def _plain_passes(payload: bytes, secrets: list[str]) -> bytes:
         lambda m: m.group(1) + _MASK_BYTE * len(m.group(2)), sanitized
     )
     sanitized = _mask_delimited_identifiers(sanitized)
+    # Last before the coordinate fill: a cut JSON value inside a protobuf field
+    # can run over the tags behind it, and every pass that reads fields has to
+    # have seen them first (ADR-038).
+    sanitized = _mask_json_network_values(sanitized)
+    sanitized = _JOINED_MAC_SUFFIX.sub(
+        lambda m: b"-" + _MASK_BYTE * len(m.group(1)), sanitized
+    )
     return _fill_spans(sanitized, spans, _MASK_BYTE)
 
 
@@ -672,11 +1119,14 @@ def _plain_passes(payload: bytes, secrets: list[str]) -> bytes:
 # a single-header frame with no `pdata`, the whole field-2 payload) with the
 # low byte of that header's own `seq`. None of the passes above can see a
 # string once this mask sits on top of it - it is neither the shape of a
-# serial, a UUID, a hex run, a time zone, nor a delimited identifier, because
-# XOR with a non-zero key does not preserve the alphabet a byte started in.
+# serial, a UUID, a MAC address, a hex run, a time zone, nor a delimited
+# identifier, because XOR with a non-zero key does not preserve the alphabet a
+# byte started in.
 _ENC_TYPE_XOR = 1
 _HDR_FIELD_PDATA = 1
 _HDR_FIELD_ENC_TYPE = 6
+_HDR_FIELD_CMD_FUNC = 8
+_HDR_FIELD_CMD_ID = 9
 _HDR_FIELD_SEQ = 14
 
 
@@ -685,12 +1135,15 @@ class _EncRegion(NamedTuple):
 
     ``key`` is ``None`` when the header set ``enc_type`` but named no
     ``seq`` - the span exists but there is nothing to derive a key from, so
-    the region is walked and then left alone rather than guessed at.
+    the region is walked and then left alone rather than guessed at. ``cmd``
+    is the ``(cmd_func, cmd_id)`` the header names, ``None`` when it names
+    neither.
     """
 
     start: int
     end: int
     key: int | None
+    cmd: tuple[int, int] | None = None
 
 
 def _header_fields(mv: memoryview, start: int, end: int) -> dict[str, Any]:
@@ -717,6 +1170,10 @@ def _header_fields(mv: memoryview, start: int, end: int) -> dict[str, Any]:
                 out["enc_type"] = val
             elif fn == _HDR_FIELD_SEQ:
                 out["seq"] = val
+            elif fn == _HDR_FIELD_CMD_FUNC:
+                out["cmd_func"] = val
+            elif fn == _HDR_FIELD_CMD_ID:
+                out["cmd_id"] = val
         elif wt == 2:
             length, i = _read_varint(mv, i)
             if length is None:
@@ -734,6 +1191,66 @@ def _header_fields(mv: memoryview, start: int, end: int) -> dict[str, Any]:
         else:
             break
     return out
+
+
+def _walk_headers(
+    payload: bytes,
+) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
+    """Fields of every header of a frame, and the span of its field-2 payload.
+
+    The outer walk `_encrypted_regions` and `_vehicle_id_fields` share: field 1
+    (wire type 2) is a repeatable header submessage, field 2 (wire type 2) is
+    the payload, everything else is skipped by wire type. Each header's dict is
+    what `_header_fields` read. Stops at the first field it cannot read and
+    keeps what it read; callers wrap it so a malformed frame never raises.
+    """
+    from .proto.decoder import _read_varint
+
+    mv = memoryview(payload)
+    n = len(mv)
+    i = 0
+    header_spans: list[tuple[int, int]] = []
+    payload_span: tuple[int, int] | None = None
+    while i < n:
+        field_key, i = _read_varint(mv, i)
+        if field_key is None:
+            break
+        fn, wt = field_key >> 3, field_key & 0x07
+        if fn == 1 and wt == 2:
+            length, i = _read_varint(mv, i)
+            if length is None:
+                break
+            end = i + length
+            if end > n:
+                break
+            header_spans.append((i, end))
+            i = end
+        elif fn == 2 and wt == 2:
+            length, i = _read_varint(mv, i)
+            if length is None:
+                break
+            end = i + length
+            if end > n:
+                break
+            payload_span = (i, end)
+            i = end
+        elif wt == 0:
+            val, i = _read_varint(mv, i)
+            if val is None:
+                break
+        elif wt == 1:
+            i += 8
+        elif wt == 2:
+            length, i = _read_varint(mv, i)
+            if length is None:
+                break
+            i += length
+        elif wt == 5:
+            i += 4
+        else:
+            break
+    headers = [_header_fields(mv, start, end) for start, end in header_spans]
+    return headers, payload_span
 
 
 def _encrypted_regions(payload: bytes) -> list[_EncRegion]:
@@ -759,64 +1276,24 @@ def _encrypted_regions(payload: bytes) -> list[_EncRegion]:
     path must never affect ingest.
     """
     try:
-        from .proto.decoder import _read_varint
-
-        mv = memoryview(payload)
-        n = len(mv)
-        i = 0
-        header_spans: list[tuple[int, int]] = []
-        payload_span: tuple[int, int] | None = None
-        while i < n:
-            field_key, i = _read_varint(mv, i)
-            if field_key is None:
-                break
-            fn, wt = field_key >> 3, field_key & 0x07
-            if fn == 1 and wt == 2:
-                length, i = _read_varint(mv, i)
-                if length is None:
-                    break
-                end = i + length
-                if end > n:
-                    break
-                header_spans.append((i, end))
-                i = end
-            elif fn == 2 and wt == 2:
-                length, i = _read_varint(mv, i)
-                if length is None:
-                    break
-                end = i + length
-                if end > n:
-                    break
-                payload_span = (i, end)
-                i = end
-            elif wt == 0:
-                val, i = _read_varint(mv, i)
-                if val is None:
-                    break
-            elif wt == 1:
-                i += 8
-            elif wt == 2:
-                length, i = _read_varint(mv, i)
-                if length is None:
-                    break
-                i += length
-            elif wt == 5:
-                i += 4
-            else:
-                break
-
+        headers, payload_span = _walk_headers(payload)
         regions: list[_EncRegion] = []
-        for start, end in header_spans:
-            fields = _header_fields(mv, start, end)
+        for fields in headers:
             if fields.get("enc_type") != _ENC_TYPE_XOR:
                 continue
             seq = fields.get("seq")
             region_key = (seq & 0xFF) if isinstance(seq, int) else None
+            func, ident = fields.get("cmd_func"), fields.get("cmd_id")
+            cmd = (func, ident) if func is not None and ident is not None else None
             pdata_span = fields.get("pdata_span")
             if pdata_span is not None and pdata_span[1] > pdata_span[0]:
-                regions.append(_EncRegion(pdata_span[0], pdata_span[1], region_key))
-            elif len(header_spans) == 1 and payload_span is not None:
-                regions.append(_EncRegion(payload_span[0], payload_span[1], region_key))
+                regions.append(
+                    _EncRegion(pdata_span[0], pdata_span[1], region_key, cmd)
+                )
+            elif len(headers) == 1 and payload_span is not None:
+                regions.append(
+                    _EncRegion(payload_span[0], payload_span[1], region_key, cmd)
+                )
         return regions
     except Exception:  # noqa: BLE001
         return []
@@ -984,7 +1461,7 @@ def sanitize_frame(payload: bytes, secrets: list[str]) -> bytes:
             continue
         ciphertext = payload[region.start : region.end]
         inner = _xor(ciphertext, region.key)
-        cleaned = _plain_passes(inner, secrets)
+        cleaned = _plain_passes(inner, secrets, region.cmd or _NO_COMMAND)
         on_the_wire = sanitized[region.start : region.end]
         if cleaned == inner and on_the_wire == ciphertext:
             continue

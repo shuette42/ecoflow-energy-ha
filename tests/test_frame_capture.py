@@ -1,9 +1,12 @@
 """Tests for the shared raw-frame capture helpers."""
 
+import contextlib
+import json
 import re
 import signal
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,10 +19,12 @@ from ecoflow_energy.const import (
     RAW_FRAME_WINDOW_KEYS_MAX,
     RAW_FRAME_WINDOW_WRITE_RESERVE,
 )
+from ecoflow_energy.ecoflow import frame_capture
 from ecoflow_energy.ecoflow.frame_capture import (
     _ANCHOR_DEPTH,
     _COORDINATE_PAIR,
     _KEYS_SEEN_MAX,
+    _MAC_RUN,
     _SERIAL_RUN,
     WRITE_CLASS_RESERVE,
     TypedFrameBuffer,
@@ -27,6 +32,7 @@ from ecoflow_energy.ecoflow.frame_capture import (
     _delimited_fields,
     _delimited_spans_by_message,
     _encrypted_regions,
+    _lan_address_fields,
     _mask_anchored_strings,
     _plain_passes,
     _slot,
@@ -38,10 +44,24 @@ from ecoflow_energy.ecoflow.frame_capture import (
     is_proto_frame,
     sanitize_frame,
 )
+from ecoflow_energy.ecoflow.parsers.stream_proto import (
+    _iter_fields,
+    parse_stream_proto_message,
+)
+from ecoflow_energy.ecoflow.proto.decoder import (
+    _read_varint,
+    decode_header_message,
+)
+from ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
+    HeaderMessage,
+    JTS1BpStaReport,
+)
 from ecoflow_energy.ecoflow.proto_encoding import (
     encode_field_bytes,
     encode_field_varint,
+    encode_varint,
 )
+from google.protobuf.internal.decoder import _DecodeVarint
 
 # Frame timestamps are wall clock. Tests offset from a fixed epoch instead of
 # starting at zero, so they exercise the same value range the capture sees.
@@ -454,10 +474,10 @@ class TestAnchoredStringMasking:
         assert result[offset : offset + 12] == b"X" * 12
 
     def test_a_string_without_a_serial_beside_it_survives(self) -> None:
-        """`653` is not serial-shaped, so the message has no anchor at all."""
+        """`123` is not serial-shaped, so the message has no anchor at all."""
         record = encode_field_varint(1, 1)
         record += encode_field_bytes(2, self.FIELD2)
-        record += encode_field_bytes(3, b"653")
+        record += encode_field_bytes(3, b"123")
         record += encode_field_bytes(7, b"plug_and_play")
         frame = self._wrap(3, record)
 
@@ -3198,3 +3218,1474 @@ class TestDiagnosticWindowBudget:
         assert {f"property:proto/224.{i}" for i in range(20, 28)} <= dropped
         assert "set:proto/209.101" in dropped
         assert "set_reply:proto/209.101" in dropped
+
+
+_PV34_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "stream" / "bk_pv34_voltage_current.json"
+)
+# The three get_reply frames of that fixture carry field 1643 of header 254/22.
+_MAC_FIELD = 1643
+_MAC_FRAMES = (0, 2, 3)
+
+
+def _pv34_frames() -> list[bytes]:
+    frames = json.loads(_PV34_FIXTURE.read_text())["frames"]
+    return [bytes.fromhex(f["hex"]) for f in frames]
+
+
+def _mac_value_span(frame: bytes) -> tuple[int, int]:
+    """Where field 1643 of header 254/22 sits in `frame`, found by the parser."""
+    headers, _ = decode_header_message(frame)
+    for header in headers:
+        if (header["cmd_func"], header["cmd_id"]) != (254, 22):
+            continue
+        for number, wire_type, raw in _iter_fields(bytes.fromhex(header["pdata"])):
+            if number == _MAC_FIELD and wire_type == 2:
+                assert frame.count(raw) == 1
+                start = frame.index(raw)
+                return start, start + len(raw)
+    raise AssertionError("no field 1643 in header 254/22")
+
+
+def _synthetic_macs() -> dict[str, bytes]:
+    """Addresses built from parts at run time, so no literal sits in the tree."""
+    return {
+        "colon_lower": ":".join(["02"] + ["00"] * 4 + ["01"]).encode(),
+        "dash_upper": "-".join(f"{n:02X}" for n in (10, 27, 44, 61, 78, 95)).encode(),
+    }
+
+
+def _with_mac(frame: bytes, mac: bytes) -> bytes:
+    start, end = _mac_value_span(frame)
+    assert len(mac) == end - start
+    return frame[:start] + mac + frame[end:]
+
+
+class TestMacAddressMasking:
+    """A Stream get_reply carries its MAC address as an ASCII string (ADR-035)."""
+
+    @pytest.mark.parametrize("index", _MAC_FRAMES)
+    @pytest.mark.parametrize("variant", sorted(_synthetic_macs()))
+    def test_a_real_frame_with_a_mac_comes_out_as_the_committed_fixture(
+        self, index: int, variant: str
+    ) -> None:
+        committed = _pv34_frames()[index]
+        mac = _synthetic_macs()[variant]
+        spliced = _with_mac(committed, mac)
+        assert spliced != committed
+
+        out = sanitize_frame(spliced, [])
+
+        assert out == committed
+        assert len(out) == len(spliced)
+        assert mac not in out
+        readings = parse_stream_proto_message(committed)
+        assert readings is not None
+        assert parse_stream_proto_message(out) == readings
+        assert parse_stream_proto_message(spliced) == readings
+
+    @pytest.mark.parametrize("index", range(6))
+    def test_a_committed_fixture_frame_passes_through_unchanged(
+        self, index: int
+    ) -> None:
+        frame = _pv34_frames()[index]
+        assert sanitize_frame(frame, []) == frame
+
+    @pytest.mark.parametrize("index", (0, 3))
+    @pytest.mark.parametrize("variant", sorted(_synthetic_macs()))
+    def test_a_mac_under_the_xor_mask_is_masked_and_stays_masked(
+        self, index: int, variant: str
+    ) -> None:
+        """Every key 1..255: no MAC shape under the key, and a second pass is a no-op.
+
+        With the separators kept (`XX:XX:...`) the unmasked bytes under key 0x0a
+        read `RR0RR0...`, a serial-shaped run the second pass rewrites. All `X`
+        is what keeps the pass idempotent.
+        """
+        committed = _pv34_frames()[index]
+        headers, _ = decode_header_message(committed)
+        pdata_plain = next(
+            bytes.fromhex(h["pdata"])
+            for h in headers
+            if (h["cmd_func"], h["cmd_id"]) == (254, 22)
+        )
+        start, end = _mac_value_span(committed)
+        mac = _synthetic_macs()[variant]
+        value_at = pdata_plain.index(committed[start:end])
+        spliced_plain = (
+            pdata_plain[:value_at] + mac + pdata_plain[value_at + len(mac) :]
+        )
+
+        for key in range(1, 256):
+            clean = _enc_header(254, 22, pdata_plain=pdata_plain, seq=key)
+            frame = _enc_header(254, 22, pdata_plain=spliced_plain, seq=key)
+            once = sanitize_frame(frame, [])
+            twice = sanitize_frame(once, [])
+            assert len(once) == len(frame)
+            assert twice == once, f"key {key:#x}: second pass changed the frame"
+            assert once == sanitize_frame(clean, []), f"key {key:#x}"
+            unmasked = _unmask_pdata(_decode_first_header(once))
+            assert mac not in unmasked
+            assert _MAC_RUN.search(unmasked) is None
+
+    def test_a_mac_beside_a_neighbour_string_is_idempotent_and_masks_the_neighbour(
+        self,
+    ) -> None:
+        """The MAC pass runs before the anchored pass, so one pass is the final one.
+
+        The 17 `X` the MAC pass writes fullmatch `_SERIAL_RUN`, so they anchor
+        their message. Run after the anchored pass, the first pass left the
+        14-character neighbour in clear and the second one masked it.
+        """
+        mac = _synthetic_macs()["colon_lower"]
+        name = b"neighbourname1"
+        assert len(mac) == 17 and len(name) == 14
+        message = (
+            b"\x08\x01"
+            + b"\x12"
+            + bytes([len(name)])
+            + name
+            + b"\x1a"
+            + bytes([len(mac)])
+            + mac
+        )
+
+        once = _plain_passes(message, [])
+        twice = _plain_passes(once, [])
+
+        assert len(once) == len(message)
+        assert once == (
+            b"\x08\x01\x12"
+            + bytes([len(name)])
+            + b"X" * len(name)
+            + b"\x1a"
+            + bytes([len(mac)])
+            + b"X" * len(mac)
+        )
+        assert twice == once
+
+    def test_a_longer_run_is_masked_whole(self) -> None:
+        eui64 = ":".join(["02"] + ["00"] * 6 + ["01"]).encode()
+        assert len(eui64) == 23
+        out = _plain_passes(b"\x00\x01" + eui64 + b"\x02", [])
+        assert out == b"\x00\x01" + b"X" * 23 + b"\x02"
+
+    @pytest.mark.parametrize(
+        "text",
+        [b"12:30:54", b"2026-11-20", b"18:41:43-18:48:40", b"10:20:30:40:50"],
+    )
+    def test_a_time_a_date_and_a_mixed_window_stay_readable(self, text: bytes) -> None:
+        framed = b"\x00" + text + b"\x00"
+        assert _plain_passes(framed, []) == framed
+
+
+# --- Wallbox vehicle id ------------------------------------------------------
+#
+# The oracle below reads a frame with its own few lines of wire walking, so a
+# fault in the product's helper cannot hide in the check that is meant to find
+# it. The path table is a second copy of the spec on purpose.
+
+_ORACLE_PATHS: dict[tuple[int, int], list[tuple[int, ...]]] = {
+    (209, 8): [(13,), (14,)],
+    (209, 103): [(2,), (3,)],
+    (241, 3): [(4, 7, 1), (4, 7, 2)],
+    (241, 44): [(1, 4, 8, 5, 1), (1, 4, 8, 5, 2)],
+    (2, 34): [(7,), (8,)],
+    (2, 133): [(4,)],
+    (2, 37): [(1, 7)],
+}
+
+
+def _wire_varint(buf: bytes, i: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = buf[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, i
+        shift += 7
+
+
+def _wire_fields(
+    buf: bytes, start: int, end: int
+) -> list[tuple[int, int, int, int, int]]:
+    """(field, wire type, tag start, value start, value end) of one message."""
+    out = []
+    i = start
+    while i < end:
+        tag_start = i
+        key, i = _wire_varint(buf, i)
+        fn, wt = key >> 3, key & 7
+        if wt == 0:
+            _, j = _wire_varint(buf, i)
+            out.append((fn, wt, tag_start, i, j))
+            i = j
+        elif wt == 2:
+            length, i = _wire_varint(buf, i)
+            out.append((fn, wt, tag_start, i, i + length))
+            i += length
+        elif wt in (1, 5):
+            width = 8 if wt == 1 else 4
+            out.append((fn, wt, tag_start, i, i + width))
+            i += width
+        else:
+            raise ValueError("wire type")
+    if i != end:
+        raise ValueError("overrun")
+    return out
+
+
+def _oracle_regions(frame: bytes) -> list[dict[str, Any]]:
+    """Every header of a frame with its cmd, key and pdata span."""
+    outer = _wire_fields(frame, 0, len(frame))
+    headers = [f for f in outer if f[0] == 1 and f[1] == 2]
+    payload = next((f for f in outer if f[0] == 2 and f[1] == 2), None)
+    regions = []
+    for _, _, _, hs, he in headers:
+        info: dict[str, Any] = {"cmd_func": None, "cmd_id": None, "enc": 0, "seq": 0}
+        span = None
+        for fn, wt, _, vs, ve in _wire_fields(frame, hs, he):
+            if fn == 1 and wt == 2:
+                span = (vs, ve)
+            elif wt == 0:
+                val, _ = _wire_varint(frame, vs)
+                name = {6: "enc", 8: "cmd_func", 9: "cmd_id", 14: "seq"}.get(fn)
+                if name:
+                    info[name] = val
+        if (span is None or span[0] == span[1]) and len(headers) == 1 and payload:
+            span = (payload[3], payload[4])
+        if span is None:
+            continue
+        info["span"] = span
+        info["key"] = (info["seq"] & 0xFF) if info["enc"] == 1 else 0
+        regions.append(info)
+    return regions
+
+
+def _leaves(
+    frame: bytes, table: dict[tuple[int, int], list[tuple[int, ...]]]
+) -> list[tuple[int, int, int]]:
+    """(start, end, key) of every field at a path of `table`, in frame offsets.
+
+    The walk runs over the plaintext of each region, and a span in plaintext
+    coordinates is the same span in the frame because the mask keeps length.
+    """
+    found: list[tuple[int, int, int]] = []
+    for region in _oracle_regions(frame):
+        paths = table.get((region["cmd_func"], region["cmd_id"]))
+        if not paths:
+            continue
+        start, end = region["span"]
+        plain = _xor(frame[start:end], region["key"])
+        for first, last in _walk_paths(plain, 0, len(plain), (), paths):
+            found.append((start + first, start + last, region["key"]))
+    return found
+
+
+def _walk_paths(
+    plain: bytes,
+    start: int,
+    end: int,
+    prefix: tuple[int, ...],
+    paths: list[tuple[int, ...]],
+) -> list[tuple[int, int]]:
+    """Spans of the length-delimited fields at `paths`, at every occurrence."""
+    found: list[tuple[int, int]] = []
+    for fn, wt, _, vs, ve in _wire_fields(plain, start, end):
+        if wt != 2:
+            continue
+        here = prefix + (fn,)
+        if here in paths:
+            found.append((vs, ve))
+        elif any(p[: len(here)] == here for p in paths):
+            with contextlib.suppress(ValueError, IndexError):
+                found.extend(_walk_paths(plain, vs, ve, here, paths))
+    return found
+
+
+def _fixture_frame(name: str, index: int) -> bytes:
+    path = next((Path(__file__).parent / "fixtures").rglob(f"{name}.json"))
+    return bytes.fromhex(json.loads(path.read_text())["frames"][index]["hex"])
+
+
+def _with_digit_ids(frame: bytes) -> tuple[bytes, int]:
+    """The frame with every id leaf rewritten to digits, and how many there are.
+
+    A fixture may hold the id as it was recorded or already masked, and the
+    test has to mean the same thing under both, so each leaf that is digits or
+    mask is replaced by digits of its own length. A leaf that is neither (the
+    `-1` a device sends for no vehicle) stays. Everything else in the frame is
+    sanitized first, so a serial a fixture still holds cannot be mistaken for a
+    change the id rule made.
+    """
+    frame = sanitize_frame(frame, [])
+    out = bytearray(frame)
+    count = 0
+    for start, end, key in _leaves(frame, _ORACLE_PATHS):
+        plain = _xor(frame[start:end], key)
+        if plain.isdigit() or set(plain) == {ord("X")}:
+            out[start:end] = _xor((b"7351" * 40)[: end - start], key)
+            count += 1
+    return bytes(out), count
+
+
+_VEHICLE_ID_CASES = [
+    ("r372_settings_731_20261113", 0),
+    ("r372_settings_731_20261113", 2),
+    ("r372_settings_731_20261113", 5),
+    ("r372_settings_731_20261113", 8),
+    ("r372_settings_731_20261113", 11),
+    ("r372_timer_task_731_20261112", 4),
+    ("c376_display_block_553_20261014", 0),
+    ("c376_display_block_553_20261014", 1),
+    ("c376_relayed_settings_553_20261014", 0),
+    ("c376_relayed_settings_553_20261014", 1),
+    ("c371_param_writes_20261113", 3),
+    ("c371_param_writes_20261113", 4),
+    ("c376_run_data_sync_20260824", 0),
+    ("c376_param_set_echo_20260824", 9),
+    ("c376_charging_mode_echo_20260913", 0),
+]
+_VEHICLE_ID_XOR = {
+    ("r372_settings_731_20261113", 2),
+    ("r372_settings_731_20261113", 5),
+    ("r372_settings_731_20261113", 8),
+    ("r372_settings_731_20261113", 11),
+    ("c371_param_writes_20261113", 3),
+    ("c376_run_data_sync_20260824", 0),
+    ("c376_param_set_echo_20260824", 9),
+}
+
+
+def _rekeyed(frame: bytes, key: int) -> bytes:
+    """The same frame with every XOR header re-keyed to `key` (1 to 255)."""
+    out = bytearray()
+    outer = _wire_fields(frame, 0, len(frame))
+    for fn, wt, tag_start, vs, ve in outer:
+        if not (fn == 1 and wt == 2):
+            out += frame[tag_start:ve]
+            continue
+        region = next(
+            r for r in _oracle_regions(frame) if r["span"] and vs <= r["span"][0] < ve
+        )
+        if region["enc"] != 1:
+            out += frame[tag_start:ve]
+            continue
+        header = bytearray()
+        for hfn, hwt, htag, hvs, hve in _wire_fields(frame, vs, ve):
+            if hfn == 14:
+                header += encode_field_varint(14, key)
+            elif hfn == 1 and hwt == 2:
+                plain = _xor(frame[hvs:hve], region["key"])
+                header += encode_field_bytes(1, _xor(plain, key))
+            else:
+                header += frame[htag:hve]
+        out += encode_field_bytes(1, bytes(header))
+    return bytes(out)
+
+
+class TestWallboxVehicleIdMasking:
+    """The id the app assigns a wallbox vehicle is a whole string of digits.
+
+    No existing pass sees it: it is too short for the serial shape and it has
+    no serial beside it. It is masked by its place in a named command.
+    """
+
+    @staticmethod
+    def _check(frame: bytes, out: bytes) -> None:
+        assert len(out) == len(frame)
+        leaves = _leaves(frame, _ORACLE_PATHS)
+        assert leaves
+        covered: set[int] = set()
+        for start, end, key in leaves:
+            covered.update(range(start, end))
+            before = _xor(frame[start:end], key)
+            after = _xor(out[start:end], key)
+            if before.isdigit():
+                assert after == b"X" * len(before)
+            else:
+                assert after == before
+        changed = {i for i in range(len(frame)) if frame[i] != out[i]}
+        assert changed <= covered
+        assert sanitize_frame(out, []) == out
+
+    @pytest.mark.parametrize(("name", "index"), _VEHICLE_ID_CASES)
+    def test_real_frame_masks_the_id_and_nothing_else(
+        self, name: str, index: int
+    ) -> None:
+        frame, count = _with_digit_ids(_fixture_frame(name, index))
+        assert count >= 1
+        is_xor = any(r["key"] for r in _oracle_regions(frame))
+        assert is_xor == ((name, index) in _VEHICLE_ID_XOR)
+        self._check(frame, sanitize_frame(frame, []))
+
+    @pytest.mark.parametrize(("name", "index"), sorted(_VEHICLE_ID_XOR))
+    def test_masked_under_every_key(self, name: str, index: int) -> None:
+        base, _ = _with_digit_ids(_fixture_frame(name, index))
+        for key in range(1, 256):
+            frame = _rekeyed(base, key)
+            assert any(r["key"] == key for r in _oracle_regions(frame))
+            self._check(frame, sanitize_frame(frame, []))
+
+    def test_the_no_vehicle_sentinel_survives(self) -> None:
+        frame = _fixture_frame("c376_relayed_settings_553_20261014", 1)
+        out = sanitize_frame(frame, [])
+        kept = [
+            out[s:e]
+            for s, e, k in _leaves(out, _ORACLE_PATHS)
+            if _xor(out[s:e], k) == b"-1"
+        ]
+        assert kept
+
+    def test_paths_match_the_table(self) -> None:
+        from ecoflow_energy.ecoflow.frame_capture import _VEHICLE_ID_PATHS
+
+        assert {k: [tuple(p) for p in v] for k, v in _VEHICLE_ID_PATHS.items()} == (
+            _ORACLE_PATHS
+        )
+
+    @pytest.mark.parametrize(
+        ("name", "index", "cmd", "path"),
+        [
+            ("bk_pv34_voltage_current", 0, (254, 22), (1300, 1, 1)),
+            ("p351_frames_masked", 0, (32, 50), (58,)),
+        ],
+    )
+    def test_a_digit_field_of_another_device_is_left_alone(
+        self, name: str, index: int, cmd: tuple[int, int], path: tuple[int, ...]
+    ) -> None:
+        seen = 0
+        root = Path(__file__).parent / "fixtures"
+        data = json.loads(next(root.rglob(f"{name}.json")).read_text())
+        for entry in data["frames"]:
+            frame = bytes.fromhex(entry["hex"])
+            for s, e, k in _leaves(frame, {cmd: [path]}):
+                if _xor(frame[s:e], k).isdigit():
+                    seen += 1
+                    assert sanitize_frame(frame, [])[s:e] == frame[s:e]
+        assert seen
+
+    def test_synthetic_frames(self) -> None:
+        def frame(cmd: tuple[int, int], field: int, value: bytes) -> bytes:
+            return _header(cmd[0], cmd[1], encode_field_bytes(field, value))
+
+        plain = frame((209, 8), 13, b"7351")
+        assert sanitize_frame(plain, []) == plain.replace(b"7351", b"XXXX")
+        for same in (
+            frame((209, 8), 15, b"7351"),  # path nobody registered
+            frame((1, 1), 13, b"7351"),  # command nobody registered
+            frame((209, 8), 13, b"abcd"),  # registered, but not digits
+        ):
+            assert sanitize_frame(same, []) == same
+        no_cmd = encode_field_bytes(
+            1, encode_field_bytes(1, encode_field_bytes(13, b"7351"))
+        )
+        assert sanitize_frame(no_cmd, []) == no_cmd
+
+    def test_the_helper_reads_plaintext_under_a_command_and_skips_ciphertext(
+        self,
+    ) -> None:
+        from ecoflow_energy.ecoflow.frame_capture import _vehicle_id_fields
+
+        wire = encode_field_bytes(13, b"7351") + encode_field_bytes(14, b"-1")
+        assert _vehicle_id_fields(wire, (209, 8)) == [(2, 6)]
+        assert _vehicle_id_fields(wire, (209, 9)) == []
+        # A header that declares the key but sends these bytes plain: read as
+        # ciphertext they would be fields of a path by chance, and the helper
+        # does not walk them. The id stays on the wire, the one accepted limit.
+        declared = _enc_header(209, 8, pdata_plain=_xor(wire, 7), seq=7)
+        assert _vehicle_id_fields(declared) == []
+        undeclared = _header(209, 8, wire)
+        assert len(_vehicle_id_fields(undeclared)) == 1
+
+    @pytest.mark.parametrize(
+        "junk", [b"", b"\xff" * 12, b"\x0a\x05\x08", bytes(range(64))]
+    )
+    def test_the_helper_never_raises(self, junk: bytes) -> None:
+        from ecoflow_energy.ecoflow.frame_capture import _vehicle_id_fields
+
+        assert isinstance(_vehicle_id_fields(junk), list)
+        assert isinstance(_vehicle_id_fields(junk, (241, 3)), list)
+
+    def test_a_number_at_an_id_path_is_left_alone(self) -> None:
+        # 48 is one byte, the digit `0`; only a string field can be an id.
+        frame = _header(209, 8, encode_field_varint(13, 48))
+        assert sanitize_frame(frame, []) == frame
+
+    def test_a_long_id_is_masked_whole_and_its_neighbour_tag_survives(self) -> None:
+        # Sixteen digits fit the serial shape, and the tag of a varint field 6
+        # is `0`: a serial pass that ran first would take the tag with the id.
+        # No cap on the length either, or the tail of a long value stays.
+        digits = b"7351" * 4
+        tail = encode_field_varint(6, 5)
+        plain = _header(209, 8, encode_field_bytes(13, digits) + tail)
+        assert sanitize_frame(plain, []) == plain.replace(digits, b"X" * 16)
+
+    def test_a_field_that_claims_more_than_its_message_holds_is_left_alone(
+        self,
+    ) -> None:
+        # Field 1 of the inner message claims four bytes and has two; the two
+        # bytes after the whole field are digits too and are not its own.
+        inner = b"\x0a\x04" + b"73"
+        message = encode_field_bytes(4, encode_field_bytes(7, inner)) + b"51"
+        frame = _header(241, 3, message)
+        assert sanitize_frame(frame, []) == frame
+
+    @pytest.mark.parametrize("seq", [None, 256, 512])
+    def test_a_declared_key_that_is_zero_leaves_the_bytes_plain(
+        self, seq: int | None
+    ) -> None:
+        # The device leaves `seq` out when it is 0 and the key is then 0; a
+        # `seq` of 256 has a low byte of 0 too. Either way the id is plain on
+        # the wire, and the frame walk must read it and not skip the header.
+        field = encode_field_bytes(13, b"7351")
+        frame = _enc_header(209, 8, pdata_plain=field, seq=seq)
+        out = sanitize_frame(frame, [])
+        assert out == frame.replace(b"7351", b"XXXX")
+        assert len(out) == len(frame)
+        assert sanitize_frame(out, []) == out
+
+    def test_a_header_without_a_seq_is_read_by_the_frame_walk(self) -> None:
+        from ecoflow_energy.ecoflow.frame_capture import _vehicle_id_fields
+
+        field = encode_field_bytes(13, b"7351")
+        assert (
+            len(_vehicle_id_fields(_enc_header(209, 8, pdata_plain=field, seq=None)))
+            == 1
+        )
+        # With a `seq` the same bytes are ciphertext until the key is undone.
+        assert _vehicle_id_fields(_enc_header(209, 8, pdata_plain=field, seq=7)) == []
+
+    def test_a_keyed_region_without_a_command_is_not_read_as_a_frame(self) -> None:
+        # The header names no command, so its plaintext has no command to be
+        # read under. The plaintext is itself a frame with a 209/8 header
+        # carrying digits: read as a whole frame it would be masked, and it
+        # is not a vehicle command, so it must stay as it is.
+        inner = _header(209, 8, encode_field_bytes(13, b"7351"))
+        key = 7
+        header = (
+            encode_field_varint(6, 1)
+            + encode_field_varint(14, key)
+            + encode_field_bytes(1, _xor(inner, key))
+        )
+        frame = encode_field_bytes(1, header)
+        assert sanitize_frame(frame, []) == frame
+
+
+# --- Network address ---------------------------------------------------------
+#
+# Every address is built here at run time. Text uses the documentation ranges,
+# numbers are made-up private hosts, so no literal address sits in the tree.
+
+
+def _dotted(*octets: int) -> bytes:
+    return ".".join(str(n) for n in octets).encode()
+
+
+def _lan_varint(*octets: int) -> bytes:
+    """An address as a device sends it: first octet low, int32 sign-extended."""
+    value = int.from_bytes(bytes(octets), "little", signed=True)
+    return encode_varint(value % 2**64)
+
+
+def _zero_of(size: int) -> bytes:
+    return b"\x80" * (size - 1) + b"\x00"
+
+
+# A value that completes a field behind each tag byte 0x30 to 0x39, by the wire
+# type in its low three bits (3, 4, 6 and 7 carry nothing a walk could read).
+_AFTER_DIGIT_TAG = {
+    0: b"\x05",
+    1: b"\x01" * 8,
+    2: b"\x02\x01\x02",
+    5: b"\x01" * 4,
+}
+# Last numbers a digit can still extend (up to 255), then ones it cannot.
+_DIGIT_TAG_CASES = [(n, tag) for n in (7, 20, 25) for tag in range(0x30, 0x3A)] + [
+    (n, tag) for n in (99, 100, 255) for tag in (0x30, 0x32, 0x38)
+]
+
+
+def _address_then_tag(value: bytes, tag: int) -> bytes:
+    """Field 2 holding `value`, followed by field 6 or 7 as `tag` names it."""
+    after = _AFTER_DIGIT_TAG.get(tag & 7, b"\x01")
+    return encode_field_bytes(2, value) + bytes([tag]) + after
+
+
+def _device_order_frame(pdata: bytes, key: int) -> tuple[bytes, int, int]:
+    """One XOR header with `pdata` first, and where the masked region sits."""
+    wire = _xor(pdata, key)
+    header = (
+        encode_field_bytes(1, wire)
+        + encode_field_varint(2, 53)
+        + encode_field_varint(6, 1)
+        + encode_field_varint(8, 254)
+        + encode_field_varint(9, 39)
+        + encode_field_varint(14, key)
+    )
+    frame = encode_field_bytes(1, header)
+    start = frame.index(wire)
+    return frame, start, start + len(wire)
+
+
+class TestLanAddressMasking:
+    """A unit reports its own network address, as text or as a number (ADR-037)."""
+
+    @pytest.mark.parametrize(
+        "frame_of",
+        [
+            lambda a: _header(
+                254, 39, encode_field_bytes(75, encode_field_bytes(2, a))
+            ),
+            lambda a: b'{"params": {"ip": "' + a + b'"}}',
+        ],
+        ids=["proto", "json"],
+    )
+    @pytest.mark.parametrize(
+        "address",
+        [_dotted(192, 0, 2, 7), _dotted(198, 51, 100, 255)],
+        ids=["short", "long"],
+    )
+    def test_text_is_masked_whole_and_keeps_its_length(
+        self, frame_of: Any, address: bytes
+    ) -> None:
+        frame = frame_of(address)
+        out = sanitize_frame(frame, [])
+        assert out == frame_of(b"X" * len(address))
+        assert len(out) == len(frame)
+        assert sanitize_frame(out, []) == out
+
+    @pytest.mark.parametrize(("last", "tag"), _DIGIT_TAG_CASES)
+    def test_a_digit_tag_after_an_address_field_survives(
+        self, last: int, tag: int
+    ) -> None:
+        """The tags of fields 6 and 7 are the digits `0` to `9`.
+
+        A shape alone reads such a tag as part of a last number of 7, 20 or 25,
+        and leaves an address ending in 99, 100 or 255 in place.
+        """
+        address = _dotted(192, 0, 2, last)
+        masked = b"X" * len(address)
+        frame = _header(254, 39, _address_then_tag(address, tag))
+
+        out = sanitize_frame(frame, [])
+
+        assert out == _header(254, 39, _address_then_tag(masked, tag))
+        assert sanitize_frame(out, []) == out
+        if tag & 7 in (0, 1, 2, 5):  # the wire types a field walk can read
+            message = _address_then_tag(masked, tag)
+            fields = _wire_fields(message, 0, len(message))
+            assert [(f[0], f[1]) for f in fields] == [(2, 2), (tag >> 3, tag & 7)]
+
+    @pytest.mark.parametrize("last", [7, 255])
+    def test_a_two_byte_tag_field_is_read_by_its_length(self, last: int) -> None:
+        address = _dotted(198, 51, 100, last)
+        after = encode_field_varint(6, 1)
+        assert len(encode_varint(75 << 3 | 2)) == 2 and after[:1] == b"0"
+        frame = _header(254, 39, encode_field_bytes(75, address) + after)
+
+        out = sanitize_frame(frame, [])
+
+        masked = encode_field_bytes(75, b"X" * len(address)) + after
+        assert out == _header(254, 39, masked)
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            _header(254, 39, _address_then_tag(_dotted(0, 0, 0, 0), 0x30)),
+            b"ip " + _dotted(0, 0, 0, 0) + b" unset",
+            _header(254, 39, _address_then_tag(_dotted(0, 0, 0, 0) + b".", 0x30)),
+        ],
+        ids=["field", "free_text", "field_with_a_dot"],
+    )
+    def test_the_unset_address_stays(self, frame: bytes) -> None:
+        assert sanitize_frame(frame, []) == frame
+
+    @pytest.mark.parametrize(
+        ("address", "frame_of"),
+        [
+            (_dotted(192, 0, 2, 123), lambda a: b'{"ip":"' + a + b'"}'),
+            (_dotted(192, 0, 2, 123), lambda a: b'\n{"ip":"' + a + b'"}'),
+            (
+                _dotted(192, 0, 2, 5),
+                lambda a: _header(
+                    254, 39, encode_field_bytes(2, b"host " + a + b" up")
+                ),
+            ),
+        ],
+        ids=["json", "json_after_newline", "inside_a_string"],
+    )
+    def test_free_text_is_masked_by_its_shape(
+        self, address: bytes, frame_of: Any
+    ) -> None:
+        out = sanitize_frame(frame_of(address), [])
+        assert out == frame_of(b"X" * len(address))
+
+    @pytest.mark.parametrize(
+        "run",
+        [_dotted(192, 0, 2, 7, 8), _dotted(8, 192, 0, 2, 7)],
+        ids=["longer_after", "longer_before"],
+    )
+    def test_a_longer_dotted_run_stays(self, run: bytes) -> None:
+        frame = b"version " + run + b" "
+        assert sanitize_frame(frame, []) == frame
+
+    @pytest.mark.parametrize(
+        "address",
+        [_dotted(192, 0, 2, 7), _dotted(255, 255, 255, 255)],
+        ids=["short", "longest"],
+    )
+    def test_a_field_ending_in_a_dot_is_masked_with_the_dot(
+        self, address: bytes
+    ) -> None:
+        value = address + b"."
+        frame = _header(254, 39, _address_then_tag(value, 0x30))
+        out = sanitize_frame(frame, [])
+        assert out == _header(254, 39, _address_then_tag(b"X" * len(value), 0x30))
+        assert sanitize_frame(out, []) == out
+
+    def test_the_shortest_address_field_is_masked_before_a_digit_tag(self) -> None:
+        """Seven characters is the shortest quad.
+
+        No documentation range holds one, so this made-up one is outside them.
+        """
+        address = _dotted(1, 2, 3, 4)
+        assert len(address) == 7
+        frame = _header(254, 39, _address_then_tag(address, 0x30))
+        out = sanitize_frame(frame, [])
+        assert out == _header(254, 39, _address_then_tag(b"X" * 7, 0x30))
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [(b"see .", b" now"), (b"host ", b". next"), (b"see .", b". next")],
+        ids=["dot_before", "dot_after", "dot_both"],
+    )
+    @pytest.mark.parametrize(
+        "address",
+        [_dotted(192, 0, 2, 7), _dotted(198, 51, 100, 200)],
+        ids=["9_chars", "14_chars"],
+    )
+    def test_an_address_beside_a_dot_is_masked_plain_and_under_every_key(
+        self, address: bytes, before: bytes, after: bytes
+    ) -> None:
+        plain = before + address + after
+        masked = before + b"X" * len(address) + after
+        assert sanitize_frame(plain, []) == masked
+
+        pdata = encode_field_bytes(2, plain)
+        at = pdata.index(address)
+        for key in range(1, 256):
+            frame, start, end = _device_order_frame(pdata, key)
+            once = sanitize_frame(frame, [])
+            assert len(once) == len(frame)
+            inner = _xor(once[start:end], key)
+            assert inner[at : at + len(address)] == b"X" * len(address), key
+            # A longer address in free text has the limit the next test pins.
+            if len(address) == 9:
+                assert inner == encode_field_bytes(2, masked), key
+                assert sanitize_frame(once, []) == once, key
+
+    @pytest.mark.parametrize(
+        ("address", "before", "after", "stable"),
+        [
+            (_dotted(198, 51, 100, 200), b"host ", b" up", False),
+            (_dotted(198, 51, 100, 20), b"ip ", b" ", False),
+            (_dotted(198, 51, 100, 200), b"http://", b"/x", False),
+            (_dotted(198, 51, 100, 200), b"ip:", b" ", False),
+            (_dotted(192, 0, 2, 7), b"host ", b" up", True),
+            (_dotted(198, 51, 100, 200), b"", b"", True),
+        ],
+        ids=["host_14", "ip_13", "url_14", "colon_14", "host_9", "whole_field_14"],
+    )
+    def test_a_second_pass_never_uncovers_an_address_under_a_key(
+        self, address: bytes, before: bytes, after: bytes, stable: bool
+    ) -> None:
+        """Some 13 and 14 character cases in free text are not byte stable.
+
+        What has to hold under every key: no byte of the address comes back, the
+        length stays and nothing outside the XOR-masked region moves. A second
+        pass can write the filler straight onto the wire, so a byte is then the
+        filler either under the key or on the wire.
+        """
+        pdata = encode_field_bytes(2, before + address + after)
+        at = pdata.index(address)
+        for key in range(1, 256):
+            frame, start, end = _device_order_frame(pdata, key)
+            once = sanitize_frame(frame, [])
+            twice = sanitize_frame(once, [])
+            assert len(once) == len(twice) == len(frame)
+            first = _xor(once[start:end], key)[at : at + len(address)]
+            assert first == b"X" * len(address), key
+            wire = twice[start + at : start + at + len(address)]
+            second = _xor(twice[start:end], key)[at : at + len(address)]
+            assert all(ord("X") in pair for pair in zip(wire, second, strict=True)), key
+            for out in (once, twice):
+                assert out[:start] == frame[:start], key
+                assert out[end:] == frame[end:], key
+            if stable:
+                assert twice == once, key
+
+    def test_the_numeric_pass_reads_the_frame_before_the_serial_pass(self) -> None:
+        """The serial pass takes the tag of the field behind a serial.
+
+        Field 8 starts with the byte `B`, so after that pass the walk no longer
+        reaches field 1641.
+        """
+        head = encode_field_bytes(2, _CASE_E_SERIAL)
+        head += encode_field_bytes(8, b"\x07\x07") + encode_varint(1641 << 3)
+        frame = _header(254, 22, head + _lan_varint(192, 168, 1, 20))
+
+        out = sanitize_frame(frame, [])
+
+        assert len(out) == len(frame)
+        assert encode_varint(1641 << 3) + _zero_of(5) in out
+        assert _lan_varint(192, 168, 1, 20) not in out
+
+    def test_the_accepted_limits_of_the_text_form(self) -> None:
+        """Two accepted limits, pinned so that a change to either shows.
+
+        A control byte from 7 to 16 before an address in free text is read as a
+        length, and the digits past it stay. An address that ends a longer
+        string takes a digit tag after it into its last number.
+        """
+        tabbed = b"\t" + _dotted(192, 0, 2, 12) + b"3"
+        assert sanitize_frame(tabbed, []) == b"\t" + b"X" * 9 + b"23"
+
+        address = _dotted(192, 0, 2, 5)
+        tail = encode_field_bytes(6, b"\x01\x02")
+        frame = _header(254, 39, encode_field_bytes(2, b"host " + address) + tail)
+        assert tail[:1] == b"2"
+        out = sanitize_frame(frame, [])
+        assert out == frame.replace(address + b"2", b"X" * (len(address) + 1))
+
+    @pytest.mark.parametrize(("last", "tag"), _DIGIT_TAG_CASES)
+    def test_an_address_field_under_every_key_is_masked_and_stays_masked(
+        self, last: int, tag: int
+    ) -> None:
+        address = _dotted(192, 0, 2, last)
+        dirty = encode_field_bytes(75, _address_then_tag(address, tag))
+        clean = encode_field_bytes(75, _address_then_tag(b"X" * len(address), tag))
+
+        for key in range(1, 256):
+            frame = _enc_header(254, 39, pdata_plain=dirty, seq=key)
+            once = sanitize_frame(frame, [])
+            assert len(once) == len(frame)
+            assert sanitize_frame(once, []) == once, f"key {key:#x}: second pass"
+            unmasked = _unmask_pdata(_decode_first_header(once))
+            assert unmasked == clean, f"key {key:#x}"
+
+    @pytest.mark.parametrize(
+        ("cmd", "number", "octets", "size"),
+        [
+            ((254, 22), 1641, (10, 0, 0, 1), 4),
+            ((254, 22), 1642, (192, 168, 1, 20), 5),
+            ((2, 1), 29, (192, 168, 1, 200), 10),
+            ((2, 1), 29, (172, 16, 0, 1), 4),
+            ((2, 1), 29, (169, 254, 7, 99), 5),
+        ],
+    )
+    def test_a_numeric_address_becomes_a_zero_of_the_same_length(
+        self, cmd: tuple[int, int], number: int, octets: tuple[int, ...], size: int
+    ) -> None:
+        value = _lan_varint(*octets)
+        assert len(value) == size
+        tag = encode_varint(number << 3)
+        tail = encode_field_varint(8, 5)
+        frame = _header(*cmd, tag + value + tail)
+
+        out = sanitize_frame(frame, [])
+
+        assert out == _header(*cmd, tag + _zero_of(size) + tail)
+        assert len(out) == len(frame)
+        assert sanitize_frame(out, []) == out
+        # Both readers of the integration get 0 and stop where the value ended.
+        at = out.index(tag + _zero_of(size)) + len(tag)
+        assert _read_varint(memoryview(out), at) == (0, at + size)
+        assert _DecodeVarint(out, at) == (0, at + size)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            encode_varint(0),
+            encode_varint(2**24 - 1),
+            _lan_varint(10, 0, 0, 0),
+            _lan_varint(172, 15, 0, 1),
+            _lan_varint(172, 32, 0, 1),
+            _lan_varint(100, 64, 0, 1),
+            _lan_varint(192, 169, 0, 1),
+            _lan_varint(192, 0, 2, 7),
+            # Too wide for an int32, though its low 32 bits read as an address.
+            encode_varint(2**32 + int.from_bytes(bytes((10, 0, 0, 1)), "little")),
+        ],
+        ids=[
+            "zero",
+            "small",
+            "no_host",
+            "below_172_16",
+            "above_172_31",
+            "isp_range",
+            "next_to_192_168",
+            "documentation",
+            "wider_than_int32",
+        ],
+    )
+    def test_any_other_value_at_a_registered_place_stays(self, value: bytes) -> None:
+        frame = _header(2, 1, encode_varint(29 << 3) + value)
+        assert _lan_address_fields(frame) == []
+        assert sanitize_frame(frame, []) == frame
+
+    def test_generated_message_classes_read_a_masked_frame(self) -> None:
+        """Stand-ins for the over-long zero, not classes of a parser path.
+
+        Neither the Smart Plug nor the Stream parser uses a generated class for
+        these commands. `JTS1BpStaReport` declares a field 29 (`bp_full_cap`)
+        and does not declare field 1641, so it covers a known and an unknown one.
+        """
+        # A declared field after each address shows where the parser resumed.
+        after = encode_field_varint(2, 55)
+        plug_tag, stream_tag = encode_varint(29 << 3), encode_varint(1641 << 3)
+        frame = _header(
+            2, 1, plug_tag + _lan_varint(192, 168, 1, 200) + after
+        ) + _header(254, 22, stream_tag + _lan_varint(192, 168, 1, 20) + after)
+
+        out = sanitize_frame(frame, [])
+
+        assert out == _header(2, 1, plug_tag + _zero_of(10) + after) + _header(
+            254, 22, stream_tag + _zero_of(5) + after
+        )
+        envelope = HeaderMessage()
+        envelope.ParseFromString(out)
+        assert [(h.cmd_func, h.cmd_id) for h in envelope.header] == [
+            (2, 1),
+            (254, 22),
+        ]
+        for header in envelope.header:
+            report = JTS1BpStaReport()
+            report.ParseFromString(header.pdata)
+            assert (report.bp_full_cap, report.bp_soc) == (0, 55)
+
+    @pytest.mark.parametrize("source", ["stream_fixture", "plug_synthetic"])
+    def test_a_numeric_address_under_every_key_is_masked_and_stays_masked(
+        self, source: str
+    ) -> None:
+        if source == "stream_fixture":
+            cmd = (254, 22)
+            headers, _ = decode_header_message(_pv34_frames()[0])
+            clean_pdata = next(
+                bytes.fromhex(h["pdata"])
+                for h in headers
+                if (h["cmd_func"], h["cmd_id"]) == cmd
+            )
+            # The committed frame holds zeros; put made-up addresses back.
+            dirty = bytearray(clean_pdata)
+            spans = [
+                (start, end)
+                for number, wire_type, _, start, end in _wire_fields(
+                    clean_pdata, 0, len(clean_pdata)
+                )
+                if number in (1641, 1642) and wire_type == 0
+            ]
+            assert len(spans) == 2
+            for start, end in spans:
+                assert clean_pdata[start:end] == _zero_of(end - start)
+                last = {4: 2, 5: 20}[end - start]
+                dirty[start:end] = _lan_varint(192, 168, 1, last)
+            dirty_pdata = bytes(dirty)
+        else:
+            cmd = (2, 1)
+            tag = encode_varint(29 << 3)
+            head = encode_field_varint(8, 120) + tag
+            tail = encode_field_varint(10, 345)
+            dirty_pdata = head + _lan_varint(192, 168, 1, 200) + tail
+            clean_pdata = head + _zero_of(10) + tail
+        assert len(dirty_pdata) == len(clean_pdata)
+        assert dirty_pdata != clean_pdata
+
+        for key in range(1, 256):
+            frame = _enc_header(*cmd, pdata_plain=dirty_pdata, seq=key)
+            clean = _enc_header(*cmd, pdata_plain=clean_pdata, seq=key)
+            once = sanitize_frame(frame, [])
+            assert len(once) == len(frame)
+            assert sanitize_frame(once, []) == once, f"key {key:#x}: second pass"
+            assert once == sanitize_frame(clean, []), f"key {key:#x}"
+            unmasked = _unmask_pdata(_decode_first_header(once))
+            assert _lan_address_fields(unmasked, cmd) == [], f"key {key:#x}"
+
+    @pytest.mark.parametrize(
+        "tail", [b"", encode_field_varint(6, 1)], ids=["at_the_end", "before_a_digit"]
+    )
+    def test_one_pass_masks_a_long_address_and_its_neighbour(self, tail: bytes) -> None:
+        """Both address text passes run before the anchored pass.
+
+        The 15 `X` it writes fullmatch `_SERIAL_RUN` and so anchor their
+        message; a later pass would leave the neighbour for a second call. Only
+        three-digit octets reach 15 characters, so this is the broadcast one.
+        """
+        address = _dotted(255, 255, 255, 255)
+        name = b"neighbourname1"
+        assert len(address) == 15 and len(name) == 14
+
+        def message(first: bytes, second: bytes) -> bytes:
+            return (
+                encode_field_varint(1, 1)
+                + encode_field_bytes(2, first)
+                + encode_field_bytes(3, second)
+                + tail
+            )
+
+        once = _plain_passes(message(name, address), [])
+
+        assert once == message(b"X" * 14, b"X" * 15)
+        assert _plain_passes(once, []) == once
+
+
+# --- Network names in JSON frames --------------------------------------------
+
+# Built here at run time: a hardware address from the documentation range of
+# RFC 7042 and a made-up network name.
+_DOC_MAC = bytes((0x00, 0x00, 0x5E, 0x00, 0x53, 0xA1)).hex()
+_DOC_SSID = "Test" + "Net"
+
+
+def _compact_json(value: Any, *, ensure_ascii: bool = True) -> bytes:
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=ensure_ascii)
+    return text.encode()
+
+
+def _status_frame(device: str, ssid: str, ap_ssid: str, mac: str) -> bytes:
+    """A JSON status frame with every place a network name or id is sent."""
+    return _compact_json(
+        {
+            "id": f"testdev-{device}",
+            "src": f"testdev-{device}",
+            "dst": f"testdev-{device}/rpc",
+            "result": {
+                "sta": {"ssid": ssid, "rssi": -41},
+                "ap": {"ssid": f"Testdev-{ap_ssid}"},
+                "mac": mac,
+            },
+        }
+    )
+
+
+def _dirty_status_frame() -> bytes:
+    return _status_frame(_DOC_MAC, _DOC_SSID, _DOC_MAC.upper(), _DOC_MAC.upper())
+
+
+def _clean_status_frame() -> bytes:
+    """`_dirty_status_frame` with every value that has to go overwritten."""
+    suffix = "X" * len(_DOC_MAC)
+    ap_value = "X" * len(f"Testdev-{_DOC_MAC}")
+    out = _status_frame(suffix, "X" * len(_DOC_SSID), suffix, suffix)
+    return out.replace(f"Testdev-{suffix}".encode(), ap_value.encode())
+
+
+class TestJsonNetworkMasking:
+    """Network names and ids in a JSON frame (ADR-038)."""
+
+    def test_every_name_and_id_goes_and_the_frame_still_parses(self) -> None:
+        frame = _dirty_status_frame()
+
+        out = sanitize_frame(frame, [])
+
+        assert out == _clean_status_frame()
+        assert len(out) == len(frame)
+        parsed = json.loads(out)
+        assert parsed["id"] == "testdev-" + "X" * 12
+        assert parsed["result"]["sta"]["rssi"] == -41
+
+    def test_whitespace_around_the_colon_is_read(self) -> None:
+        frame = b'{"ssid" :\r\n\t "TestNet","mac": "abc"}'
+
+        out = sanitize_frame(frame, [])
+
+        assert out == b'{"ssid" :\r\n\t "XXXXXXX","mac": "XXX"}'
+
+    @pytest.mark.parametrize(
+        ("value", "ensure_ascii"),
+        [
+            ('Te"st', True),
+            ('Test"', True),
+            ("Test\\", True),
+            ("T\u00fcst", True),
+            ("T\u00fcst", False),
+        ],
+        ids=["quote", "quote_last", "backslash_last", "u_escape", "utf8"],
+    )
+    @pytest.mark.parametrize("key", ["ssid", "mac"])
+    def test_an_escaped_value_is_masked_to_its_true_end(
+        self, key: str, value: str, ensure_ascii: bool
+    ) -> None:
+        frame = _compact_json({key: value, "rssi": -41}, ensure_ascii=ensure_ascii)
+        inner = _compact_json(value, ensure_ascii=ensure_ascii)[1:-1]
+
+        out = sanitize_frame(frame, [])
+
+        assert out == frame.replace(inner, b"X" * len(inner))
+        assert json.loads(out) == {key: "X" * len(inner), "rssi": -41}
+
+    @pytest.mark.parametrize(
+        ("cut", "expected"),
+        [
+            (b'{"ssid":"Test', b'{"ssid":"XXXX'),
+            (b'{"ssid":"Test\\', b'{"ssid":"XXXXX'),
+            (b'{"ssi', b'{"ssi'),
+            (b'{"ssid"', b'{"ssid"'),
+            (b'{"ssid":', b'{"ssid":'),
+            (b'{"ssid":"', b'{"ssid":"'),
+        ],
+        ids=[
+            "inside_value",
+            "after_backslash",
+            "inside_key",
+            "after_key",
+            "after_colon",
+            "after_quote",
+        ],
+    )
+    def test_a_cut_frame_shows_nothing_of_the_value(
+        self, cut: bytes, expected: bytes
+    ) -> None:
+        assert sanitize_frame(cut, []) == expected
+
+    @pytest.mark.parametrize(
+        "frame",
+        [
+            b'{"ssid":null,"mac":12,"sta":{"ssid":true},"ap":{"mac":{"a":"b"}}}',
+            b'{"name":"Kitchen","lat":52.5}',
+            f'{{"SSID":"abc","bssid":"{_DOC_MAC}","staMac":"abc","ssid2":"abc"}}'.encode(),
+            rb'{"body":"{\"ssid\":\"abc\"}"}',
+        ],
+        ids=["no_string", "name_and_lat", "other_keys", "escaped_nested_key"],
+    )
+    def test_what_is_not_a_listed_string_stays(self, frame: bytes) -> None:
+        assert sanitize_frame(frame, []) == frame
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            b"t-1700000000000",
+            b"t-1700000000000/rpc",
+            f"testdev-{_DOC_MAC[:-1]}".encode(),
+            f"testdev-{_DOC_MAC}z".encode(),
+            f"testdev-{_DOC_MAC} ".encode(),
+            f"testdev{_DOC_MAC}".encode(),
+        ],
+        ids=[
+            "ms_timestamp",
+            "ms_timestamp_slash",
+            "eleven_hex",
+            "letter_behind",
+            "space_behind",
+            "no_hyphen",
+        ],
+    )
+    def test_a_suffix_of_another_shape_stays(self, value: bytes) -> None:
+        frame = b'{"id":"' + value + b'"}'
+        assert sanitize_frame(frame, []) == frame
+
+    def test_a_twelve_digit_date_time_is_masked_as_an_accepted_limit(self) -> None:
+        frame = b'{"id":"run-202611291200"}'
+
+        assert sanitize_frame(frame, []) == b'{"id":"run-XXXXXXXXXXXX"}'
+
+    def test_json_inside_a_protobuf_field_is_masked_up_to_the_next_tag(
+        self,
+    ) -> None:
+        after = encode_field_varint(2, 55)
+        assert after[0] < 0x20
+
+        def frame_with(value: bytes) -> bytes:
+            text = encode_field_bytes(1, b'{"ssid":"' + value)
+            return _header(254, 22, text + after)
+
+        out = sanitize_frame(frame_with(b"TestNet"), [])
+
+        assert out == frame_with(b"XXXXXXX")
+
+    def test_sanitizing_twice_changes_nothing(self) -> None:
+        once = sanitize_frame(_dirty_status_frame(), [])
+
+        assert sanitize_frame(once, []) == once
+
+    def test_the_names_under_every_key_stay_masked(self) -> None:
+        """A second pass may write the filler straight onto the wire.
+
+        So the invariants for values of any length are that no value byte comes
+        back, the length stays and nothing outside the XOR-masked region moves.
+        """
+        dirty, clean = _dirty_status_frame(), _clean_status_frame()
+        masked = [
+            i for i, (a, b) in enumerate(zip(dirty, clean, strict=True)) if a != b
+        ]
+        for key in range(1, 256):
+            frame, start, end = _device_order_frame(dirty, key)
+            once = sanitize_frame(frame, [])
+            twice = sanitize_frame(once, [])
+            assert len(once) == len(twice) == len(frame)
+            plain = _xor(once[start:end], key)
+            assert all(plain[i] == ord("X") for i in masked), key
+            plain_twice = _xor(twice[start:end], key)
+            assert all(
+                ord("X") in (plain_twice[i], twice[start + i]) for i in masked
+            ), key
+            for out in (once, twice):
+                assert out[:start] == frame[:start], key
+                assert out[end:] == frame[end:], key
+
+    @pytest.mark.parametrize("name", [_DOC_SSID, _DOC_SSID + "1"], ids=["7", "8"])
+    def test_a_short_name_under_every_key_is_stable(self, name: str) -> None:
+        """Up to 8 characters; from 9 a second pass moves the JSON around it."""
+        dirty = _compact_json({"ssid": name, "rssi": -41})
+        clean = _compact_json({"ssid": "X" * len(name), "rssi": -41})
+        for key in range(1, 256):
+            frame, start, end = _device_order_frame(dirty, key)
+            once = sanitize_frame(frame, [])
+            assert _xor(once[start:end], key) == clean, key
+            assert sanitize_frame(once, []) == once, f"key {key:#x}: second pass"
+
+    def test_a_cut_through_a_suffix_stores_none_of_it(self) -> None:
+        head = b'{"id":"testdev-'
+        payload = head + _DOC_MAC.encode() + b'","rssi":-41}'
+
+        entry = build_frame_entry("t/property", payload, [], len(head) + 6)
+
+        assert entry["truncated"] is True
+        assert bytes.fromhex(entry["hex"]) == head + b"X" * 6
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            (b'{"id":"', b'"}'),
+            (b'{"dst":"', b'/rpc"}'),
+        ],
+        ids=["quote_behind", "slash_behind"],
+    )
+    def test_a_uuid_in_json_still_goes_whole(self, before: bytes, after: bytes) -> None:
+        """The last group of a UUID is a hyphen and 12 hex digits too."""
+        uuid = _synthetic_uuid()
+
+        out = sanitize_frame(before + uuid + after, [])
+
+        assert out == before + b"X" * len(uuid) + after
+
+    def test_a_uuid_before_field_4_still_goes_whole(self) -> None:
+        """The tag of a length-delimited field 4 is the byte of a quote."""
+        uuid = _synthetic_uuid()
+        after = encode_field_bytes(4, b"ab")
+        assert after[:1] == b'"'
+
+        def frame_with(value: bytes) -> bytes:
+            return _header(254, 22, encode_field_bytes(1, value) + after)
+
+        out = sanitize_frame(frame_with(uuid), [])
+
+        assert out == frame_with(b"X" * len(uuid))
+
+    def test_a_cut_behind_a_backslash_keeps_the_next_tag(self) -> None:
+        after = encode_field_varint(2, 55)
+
+        def frame_with(value: bytes) -> bytes:
+            return encode_field_bytes(1, b'{"ssid":"' + value) + after
+
+        out = sanitize_frame(frame_with(b"Test\\"), [])
+
+        assert out == frame_with(b"XXXXX")
+        assert _read_varint(memoryview(out), len(out) - 1) == (55, len(out))
+
+    def test_a_cut_value_before_a_later_field_is_masked_past_its_tag(
+        self,
+    ) -> None:
+        """Accepted limit: only the tag of fields 1 to 3 is a control byte."""
+        text = encode_field_bytes(1, b'{"ssid":"Test')
+        after = encode_field_varint(5, 55)
+        assert min(after) >= 0x20
+
+        out = sanitize_frame(text + after, [])
+
+        assert out == encode_field_bytes(1, b'{"ssid":"Test')[:-4] + b"XXXXXX"
+
+
+def _synthetic_uuid() -> bytes:
+    return "-".join(("a1b2c3d4", "0000", "4000", "8000", _DOC_MAC)).encode()
+
+
+# The stand-in for a named identifier the caller passes to the sanitizer.
+_NAMED = "test_password"
+
+
+def _older_shapes() -> dict[str, bytes]:
+    """One made-up value for every shape an earlier pass masks."""
+    serial = "TESTSERIAL000001"
+    colon = ":".join(_DOC_MAC[i : i + 2] for i in range(0, 12, 2))
+    uuid = _synthetic_uuid().decode()
+    shapes = {
+        "named": _NAMED,
+        "mac_colon": colon,
+        "mac_hyphen": colon.replace(":", "-"),
+        "mac_eight_octets": colon + ":00:01",
+        "address": ".".join(("192", "0", "2", "7")),
+        "serial": serial,
+        "uuid": uuid,
+        "uuid_upper": uuid.upper(),
+        "uuid_behind_a_name": "model-" + uuid,
+        "hex_joined_to_serial": f"{_DOC_MAC}-{serial}",
+        "serial_then_hex": f"{serial}-{_DOC_MAC}",
+        "time_zone": "Europe/Testville",
+        "coordinates": "-71.1234,42.1234",
+    }
+    return {name: value.encode() for name, value in shapes.items()}
+
+
+def _older_frames() -> dict[str, bytes]:
+    """Every shape in every place a new pass reads, and the masks by place."""
+    frames: dict[str, bytes] = {}
+    for name, value in _older_shapes().items():
+        frames[f"{name}-quote"] = b'{"id":"' + value + b'"}'
+        frames[f"{name}-slash"] = b'{"id":"' + value + b'/rpc"}'
+        frames[f"{name}-suffix"] = b'{"id":"model-' + value + b'"}'
+        frames[f"{name}-ssid"] = b'{"ssid":"' + value + b'"}'
+        frames[f"{name}-mac"] = b'{"mac":"' + value + b'"}'
+        frames[f"{name}-field4"] = _header(
+            254, 22, encode_field_bytes(1, value) + encode_field_bytes(4, b"ab")
+        )
+    serial = encode_field_bytes(1, b"TESTSERIAL000001")
+    for name, neighbour in (
+        ("anchored", b"neighbour_01"),
+        ("anchored_suffix", f"model-{_DOC_MAC}".encode()),
+        ("anchored_json", b'{"ssid":"TestNet"}'),
+    ):
+        pdata = serial + encode_field_bytes(2, neighbour)
+        frames[name] = _header(254, 22, pdata + encode_field_bytes(4, b"ab"))
+    frames["delimited"] = _header(254, 22, encode_field_bytes(3, b"ABCDEF012345"))
+    frames["vehicle_id"] = _header(2, 133, encode_field_bytes(4, b"1234"))
+    frames["numeric_address"] = _header(
+        254,
+        22,
+        encode_field_bytes(1, b'{"ssid":"TestNet"}')
+        + encode_varint(1641 << 3)
+        + _lan_varint(192, 168, 1, 20),
+    )
+    return frames
+
+
+@pytest.mark.parametrize("name", sorted(_older_frames()))
+def test_the_json_passes_switch_no_older_mask_off(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every byte masked without the two JSON passes is masked with them."""
+    frame = _older_frames()[name]
+    on = sanitize_frame(frame, [_NAMED])
+    monkeypatch.setattr(frame_capture, "_mask_json_network_values", lambda raw: raw)
+    monkeypatch.setattr(frame_capture, "_JOINED_MAC_SUFFIX", re.compile(rb"(?!)()"))
+    off = sanitize_frame(frame, [_NAMED])
+
+    # A bare value with no pass of its own in this place proves nothing.
+    assert off != frame, "the older passes found nothing to compare"
+    assert len(on) == len(off) == len(frame)
+    shrunk = [i for i, byte in enumerate(frame) if off[i] != byte and on[i] == byte]
+    assert shrunk == []
+
+
+# A JSON value cut off inside a protobuf field, with no closing quote.
+_CUT_VALUE = b'{"ssid":"Te'
+_LATER_FIELDS = (5, 9, 15)
+
+
+def _assert_stable(frame: bytes, out: bytes) -> None:
+    assert len(out) == len(frame)
+    assert sanitize_frame(out, []) == out
+
+
+@pytest.mark.parametrize("later", _LATER_FIELDS)
+def test_a_cut_value_keeps_the_name_beside_a_serial_masked(later: int) -> None:
+    name = b"neighbour_01"
+    pdata = (
+        encode_field_bytes(1, b"TESTSERIAL000001")
+        + encode_field_bytes(2, _CUT_VALUE)
+        + encode_field_bytes(later, name)
+    )
+    frame = _header(254, 22, pdata)
+
+    out = sanitize_frame(frame, [])
+
+    assert name not in out
+    _assert_stable(frame, out)
+
+
+@pytest.mark.parametrize("later", _LATER_FIELDS)
+def test_a_cut_value_keeps_a_whole_field_identifier_masked(later: int) -> None:
+    identifier = b"ABCDEF012345"
+    pdata = encode_field_bytes(2, _CUT_VALUE) + encode_field_bytes(later, identifier)
+    frame = _header(254, 22, pdata)
+
+    out = sanitize_frame(frame, [])
+
+    assert identifier not in out
+    _assert_stable(frame, out)
+
+
+@pytest.mark.parametrize("before", ["cmd_func", "cmd_id"])
+@pytest.mark.parametrize("value", ["numeric_address", "vehicle_id"])
+def test_a_cut_value_keeps_the_masks_by_place(value: str, before: str) -> None:
+    """The cut value runs over a command tag of the header that names the place."""
+    if value == "numeric_address":
+        command, tag = (2, 1), encode_varint(29 << 3)
+        dirty = _lan_varint(192, 168, 1, 20)
+        clean = _zero_of(len(dirty))
+    else:
+        command, tag = (209, 8), encode_varint(13 << 3 | 2) + encode_varint(4)
+        dirty, clean = b"1234", b"XXXX"
+    cut = encode_field_bytes(25, _CUT_VALUE)
+    func = encode_field_varint(8, command[0])
+    ident = encode_field_varint(9, command[1])
+    tail = cut + func + ident if before == "cmd_func" else func + cut + ident
+    frame = encode_field_bytes(1, encode_field_bytes(1, tag + dirty) + tail)
+
+    out = sanitize_frame(frame, [])
+
+    assert tag + clean in out
+    _assert_stable(frame, out)
+
+
+# A linked group id as a Stream reports it (field 984 of 254/21), a dummy.
+_GROUP_ID = 987_654_321
+_GROUP_ROLE = 1
+
+
+def _group_report() -> bytes:
+    """The plaintext of one 254/21 report: group id and role, nothing else."""
+    return encode_field_varint(984, _GROUP_ID) + encode_field_varint(990, _GROUP_ROLE)
+
+
+def _group_id_value(pdata: bytes) -> int | None:
+    """Field 984 of one plaintext 254/21 payload, or None when absent."""
+    for field_num, _wire_type, raw in _iter_fields(pdata):
+        if field_num == 984:
+            return _DecodeVarint(raw, 0)[0]
+    return None
+
+
+class TestLinkedGroupIdMasking:
+    """The linked group id is tied to the owner's account (#753)."""
+
+    def test_plain_report_reads_zero_and_keeps_role_and_length(self) -> None:
+        frame = _header(254, 21, _group_report())
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        pdata = bytes.fromhex(decode_header_message(out)[0][0]["pdata"])
+        assert _group_id_value(pdata) == 0
+        role = parse_stream_proto_message(frame)["linked_system_role"]
+        assert role is not None
+        assert parse_stream_proto_message(out)["linked_system_role"] == role
+        assert sanitize_frame(out, []) == out
+
+    def test_xor_masked_report_reads_zero_under_its_key(self) -> None:
+        frame = _enc_header(254, 21, pdata_plain=_group_report(), seq=7)
+        assert _group_id_value(_unmask_pdata(decode_header_message(frame)[0][0])) == (
+            _GROUP_ID
+        )
+        out = sanitize_frame(frame, [])
+        assert len(out) == len(frame)
+        assert _group_id_value(_unmask_pdata(decode_header_message(out)[0][0])) == 0

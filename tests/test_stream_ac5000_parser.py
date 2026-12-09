@@ -319,15 +319,72 @@ class TestDualCtSolarNode:
         assert result is not None
         assert result["solar_w"] == pytest.approx(150.0)
 
-    def test_field_15_does_not_reach_battery_power(self) -> None:
-        """`f12.15` would be solar to battery by position and is in no frame.
+    @pytest.mark.parametrize(
+        ("other_edges", "solar_2_w", "expected_batt_w"),
+        [
+            (b"", 420, 420.0),
+            (encode_field_varint(4, 100), 500, 400.0),
+            (encode_field_varint(7, 80), 320, 400.0),
+        ],
+    )
+    def test_solar_2_to_battery_edge_counts_towards_battery_power(
+        self, other_edges: bytes, solar_2_w: int, expected_batt_w: float
+    ) -> None:
+        """Synthetic `f12` frame: `12.15` adds Dual CT solar charge to `batt_w`."""
+        inner = _sub(12, other_edges + encode_field_varint(15, solar_2_w))
+        base = _sub(12, other_edges or encode_field_varint(6, 0))
+        with_edge = parse_stream_ac5000_message(_build_frame(254, 39, inner))
+        without_edge = parse_stream_ac5000_message(_build_frame(254, 39, base))
+        assert with_edge is not None
+        assert without_edge is not None
+        assert with_edge["batt_w"] == pytest.approx(expected_batt_w)
+        assert with_edge["batt_charge_power_w"] == pytest.approx(expected_batt_w)
+        assert with_edge["batt_discharge_power_w"] == 0.0
+        # Difference against the same frame without `12.15` proves the new term.
+        diff = with_edge["batt_w"] - without_edge["batt_w"]
+        assert diff == pytest.approx(float(solar_2_w))
+        assert "_solar_2_to_batt_w" not in with_edge
 
-        The same rule as field 8: map it when a capture shows it.
-        """
-        inner = _sub(12, encode_field_varint(4, 100) + encode_field_varint(15, 500))
-        result = parse_stream_ac5000_message(_build_frame(254, 39, bytes(inner)))
-        assert result is not None
-        assert result["batt_w"] == pytest.approx(-100.0)
+    def test_idle_solar_2_to_battery_edge_returns_to_other_edges(self) -> None:
+        """Synthetic frames: omitting `12.15` in a later `f12` clears it to 0."""
+        charging = _sub(12, encode_field_varint(7, 100) + encode_field_varint(15, 500))
+        grid_only = _sub(12, encode_field_varint(7, 100))
+        discharging = _sub(12, encode_field_varint(4, 150))
+
+        first = parse_stream_ac5000_message(_build_frame(254, 39, charging))
+        second = parse_stream_ac5000_message(_build_frame(254, 39, grid_only))
+        third = parse_stream_ac5000_message(_build_frame(254, 39, discharging))
+        # Two headers in one bundle also exercise `_ZERO_FILL_PATHS` directly.
+        bundle = _build_frame(254, 39, charging) + _build_frame(254, 39, grid_only)
+        bundled = parse_stream_ac5000_message(bundle)
+        assert first is not None
+        assert second is not None
+        assert third is not None
+        assert bundled is not None
+        assert first["batt_w"] == pytest.approx(600.0)
+        assert second["batt_w"] == pytest.approx(100.0)
+        assert third["batt_w"] == pytest.approx(-150.0)
+        assert bundled["batt_w"] == pytest.approx(100.0)
+
+    def test_existing_fixtures_keep_identical_battery_power(self) -> None:
+        """None of the recorded fixtures carry `12.15`, so `batt_w` is unchanged."""
+        dual_ct_batt = [p["batt_w"] for _, p in _dual_ct_frames() if "batt_w" in p]
+        assert dual_ct_batt == pytest.approx([-216.0, -219.0, -249.0, -147.0, -168.0])
+        checked = 0
+        for path in (GET_REPLY, PUSHES, ES21_PV, DUAL_CT_596, ULTRA_PAIR):
+            for frame in _load(path):
+                edges = _raw_group(frame, 12)
+                if not edges:
+                    continue
+                assert 15 not in edges, path.name
+                parsed = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+                assert parsed is not None
+                into = edges.get(2, 0) + edges.get(7, 0) + edges.get(9, 0)
+                out = edges.get(4, 0) + edges.get(5, 0) + edges.get(19, 0)
+                assert parsed["batt_w"] == pytest.approx(into - out), path.name
+                assert "_solar_2_to_batt_w" not in parsed
+                checked += 1
+        assert checked >= 20
 
 
 class TestDerivedValues:
@@ -908,6 +965,70 @@ class TestRejectsGarbage:
 
 class TestCaptureReplay:
     """Replay of the real masked captures through the production entry point."""
+
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            (
+                PUSHES,
+                {
+                    0: (1556, 599, 957),
+                    1: (1556, 599, 957),
+                    7: (1510, 599, 911),
+                    10: (1416, 599, 817),
+                    11: (1435, 600, 835),
+                    13: (1517, 599, 918),
+                    14: (1668, 600, 1068),
+                    17: (1606, 599, 1007),
+                    18: (1514, 599, 915),
+                    22: (1366, 598, 768),
+                    24: (0, -593, 0),
+                    25: (0, -356, 0),
+                    26: (0, -356, 0),
+                    29: (0, -60, 0),
+                },
+            ),
+            (
+                ES21_PAIR,
+                {0: (0, 2391, 0), 1: (0, 2409, 0), 2: (3, 2401, 3), 3: (11, 2390, 11)},
+            ),
+        ],
+    )
+    def test_grid_charge_preserves_existing_flows(
+        self, path: Path, expected: dict[int, tuple[int, int, int]]
+    ) -> None:
+        keys = ("grid_import_power_w", "batt_w", "home_from_grid_w")
+        frames = _load(path)
+        assert len(frames) > max(expected)
+        for index, frame in enumerate(frames):
+            result = parse_stream_ac5000_message(bytes.fromhex(frame["hex"])) or {}
+            assert ("batt_charge_from_grid_w" in result) == ("batt_w" in result), index
+            if index in expected:
+                assert tuple(result[key] for key in keys) == expected[index], index
+
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            (PUSHES, 599.0),
+            (FIXTURES / "es22_681_task_toggle_masked.json", 8.0),
+            (ES21_PAIR_BOTH, 0.0),
+        ],
+    )
+    def test_grid_charge_uses_the_flow_edge(self, path: Path, expected: float) -> None:
+        result = parse_stream_ac5000_message(bytes.fromhex(_load(path)[0]["hex"]))
+        assert result is not None
+        assert result["batt_charge_from_grid_w"] == expected
+
+    def test_grid_charge_is_absent_without_the_flow_block(self) -> None:
+        frames = _load(FIXTURES / "es21_frames_masked.json")
+        result = parse_stream_ac5000_message(bytes.fromhex(frames[0]["hex"]))
+        assert result is not None
+        assert "batt_charge_from_grid_w" not in result
+
+        # Frame 3 carries the flow block: the same capture does yield the key.
+        with_flow = parse_stream_ac5000_message(bytes.fromhex(frames[3]["hex"]))
+        assert with_flow is not None
+        assert with_flow["batt_charge_from_grid_w"] == 0.0
 
     def test_a_real_two_task_frame_reports_both_tasks(self) -> None:
         """The 2026-08-03 22:21:59 get_reply, two app-created tasks in one f40.
@@ -2545,3 +2666,40 @@ def test_ac_power_closes_the_unit_balance(path: Path, entries: int) -> None:
         checked += 1
     # Pinned per recording, so a walker that stops early fails here.
     assert checked == entries
+
+
+class TestSolarClampCounterSource:
+    """Issue #596: the clamp node alone feeds the Third-Party Solar Energy
+    counter, filled with 0 W whenever `f11` arrives and absent otherwise."""
+
+    def test_the_clamp_reading_is_field_8_alone(self) -> None:
+        clamp = {ts: p["solar_clamp_w"] for ts, p in _dual_ct_frames() if "home_w" in p}
+        assert clamp == {
+            "15:19:48": pytest.approx(86.0),
+            "15:20:18": pytest.approx(66.0),
+            "15:21:18": pytest.approx(49.0),
+            "15:21:36": pytest.approx(46.0),
+            "15:23:48": pytest.approx(36.0),
+        }
+
+    def test_an_f11_frame_without_field_8_reads_zero(self) -> None:
+        # A clampless unit in daylight: `f11.9` carries solar, `.8` is absent,
+        # which is also what a clamp unit sends at night.
+        seen = 0
+        for frame in _load(ES21_PV):
+            parsed = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+            if parsed is None or "solar_w" not in parsed:
+                continue
+            assert parsed["solar_clamp_w"] == 0.0, frame["ts_iso"]
+            seen += 1
+        assert seen
+
+    def test_a_frame_without_f11_carries_no_clamp_reading(self) -> None:
+        seen = 0
+        for frame in _load(PUSHES):
+            parsed = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+            if parsed is None or "solar_w" in parsed or "batt_w" not in parsed:
+                continue
+            assert "solar_clamp_w" not in parsed, frame["ts_iso"]
+            seen += 1
+        assert seen

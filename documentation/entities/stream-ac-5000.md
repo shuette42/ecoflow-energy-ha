@@ -8,7 +8,7 @@ Full list of all entities created for the STREAM AC 5000.
 
 **This is not the Stream entity set.** Despite the shared product name, an `ES22` speaks a different protocol from the BK-series Stream devices: it sends none of their telemetry messages and describes power as a flow matrix rather than as individual readings. It therefore has its own device type, parser and entity list. See [Stream](stream.md) for the BK series.
 
-**Totals:** 65 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
+**Totals:** 70 sensors, 2 binary sensors, 2 switches, 7 numbers, 1 select
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow STREAM AC 5000 > Entities** (click the filter icon and show disabled entities).
 
@@ -27,13 +27,17 @@ Full list of all entities created for the STREAM AC 5000.
 | BMS SoC | % | diagnostic | disabled | Pack-level SoC, straight from the BMS, and also this unit's own rather than the system figure. It runs slightly above Battery SOC (Precise) directly above it. The two names are easy to confuse |
 | Battery SoH | % | - | enabled | State of health |
 | Battery Cycles | - | - | enabled | Charge cycles the BMS has counted for this unit's pack. It tracks the lifetime energy through the pack divided by its capacity |
-| Battery Power | W | - | enabled | Signed battery power (positive = charging, negative = discharging), derived from the flows the device reports, including the charge from its own PV strings where it has them. With units linked this is the system figure, the sum across them |
+| Expansion Battery 1 SOC | % | - | *accessory* | Created when the unit reports the expansion battery's state of charge. 0% is a valid reading |
+| Expansion Battery 1 Temp | °C | - | *accessory* | Created when the unit reports the expansion battery's temperature. 0 °C is a valid reading |
+| Battery Power | W | - | enabled | Signed battery power (positive = charging, negative = discharging), derived from the flows the device reports, including the charge from its own PV strings where it has them and from a Smart Meter Dual CT (`ES81`) solar clamp. With units linked this is the system figure, the sum across them |
 | Unit Battery Power | W | diagnostic | disabled | This unit's own share of the battery power above, positive = charging, negative = discharging. On a single unit it repeats that reading, which is why it is off by default. This is the figure the app shows under the unit's name |
 | Unit Battery Charge Power | W | diagnostic | disabled | This unit's own charging power (always >= 0), split from Unit Battery Power |
 | Unit Battery Discharge Power | W | diagnostic | disabled | This unit's own discharging power (always >= 0), split from Unit Battery Power |
 | Battery Charge Power | W | - | enabled | Charging power (always >= 0). It is split from Battery Power, so with units linked it is the group figure: this unit plus every linked unit, such as a STREAM Ultra X. This unit's own share is Unit Battery Charge Power above |
 | Battery Discharge Power | W | - | enabled | Discharging power (always >= 0). The group figure with units linked, like Battery Charge Power above. This unit's own share is Unit Battery Discharge Power |
 | Battery Charge/Discharge State | - | diagnostic | disabled | `standby`, `charging` or `discharging` |
+
+Battery Voltage, Battery Current, Battery Temp, Max MOSFET Temp, the capacity readings, Battery Cycles, Battery SoH and the cell readings describe the unit's own battery.
 
 **Battery Power counts the flows, not the pack.** It is the figure the app's flow chart shows, and the unit's own consumption is not one of those flows. On one owner's unit the pack supplied a steady 45 to 61 W while the unit stood idle, and Battery Power showed little or none of it. At the backup reserve the same unit reported part of that consumption as a charge from the grid: for a minute Battery Power read 26 to 45 W charging, and in the one report that carried both readings it read 45 W charging while the pack was discharging at about 61 W. Battery Current, under Battery Diagnostics, shows the pack's real direction, but only for this unit's own pack: with units linked, Battery Power is the sum across them, so compare the two only while the linked unit's battery is idle. Battery Charge Energy and Battery Discharge Energy are integrated from Battery Power and carry the same gap. A load on the AC socket was not part of it: at the reserve the socket ran from the grid, and apart from a brief rise in the second a load of about 100 W was plugged in, the pack drew no more than before.
 
@@ -49,8 +53,9 @@ Full list of all entities created for the STREAM AC 5000.
 | Grid Export Power | W | - | enabled | Power fed into the grid, derived from the flow matrix. It counts what the battery, the PV strings of this unit or of a linked Stream, and third-party solar feed in |
 | Home From Battery | W | diagnostic | disabled | House load covered by the battery |
 | Home From Grid | W | diagnostic | disabled | House load covered by the grid |
+| Battery Charge From Grid | W | diagnostic | disabled | Battery charging from the grid, from the unit's flow report. Included in Grid Import Power and counted in Battery Power. With units linked this is the group figure, like Battery Charge Energy. At the backup reserve it can include the unit's own consumption, see [the note on Battery Power](#sensors---battery) |
 | Home From Solar | W | diagnostic | *accessory*, disabled | House load covered by solar from the PV strings of this unit or of a linked Stream, or from the solar clamp of a Smart Meter Dual CT (`ES81`). Created once solar has fed the house. It reads 0 W at night |
-| Third-Party Solar Power | W | - | *accessory* | Solar the app attributes to panels that are not wired to this unit. It shows this as "Other" beside the unit's own strings and adds the two for its solar total. The app notes that third-party solar is not detected accurately: the figure is what is left of the house's solar after home consumption, so it is inferred rather than measured. On a unit with no PV wired to the EcoFlow it is the whole solar reading. On a unit whose solar is measured by a Smart Meter Dual CT (`ES81`) with a solar clamp, the unit reports the clamp's figure here instead, close to what the app showed on one owner's unit. Solar from the clamp that charges the battery is not in Battery Power yet. See the note below |
+| Third-Party Solar Power | W | - | *accessory* | Solar the app attributes to panels that are not wired to this unit. It shows this as "Other" beside the unit's own strings and adds the two for its solar total. The app notes that third-party solar is not detected accurately: the figure is what is left of the house's solar after home consumption, so it is inferred rather than measured. On a unit with no PV wired to the EcoFlow it is the whole solar reading. On a unit whose solar is measured by a Smart Meter Dual CT (`ES81`) with a solar clamp, the unit reports the clamp's figure here instead, close to what the app showed on one owner's unit. Solar from the clamp that charges the battery is included in Battery Power. See the note below |
 
 ## Sensors - PV Strings
 
@@ -104,17 +109,17 @@ A template can read one task, for example whether the second task in the list is
 {{ state_attr('sensor.stream_ac_5000_scheduled_tasks', 'tasks')[1].enabled }}
 ```
 
-The list follows the unit's own report. After a power change made in Home Assistant, the Scheduled Charge Power number shows the new value at once, and the list follows within about two minutes. The state is unknown until the unit has reported its task list.
+The list follows the unit's own report. After a power change made in Home Assistant, the Scheduled Charge Power number shows the new value at once, and the list follows once the unit sends its next task list. The state is unknown until the unit has reported its task list.
 
 ### Scheduled Task switches
 
 Each schedule task the unit holds gets its own switch, named **Scheduled Charge Task N** or **Scheduled Discharge Task N**. The switch is on while the task is switched on in the unit and off while it is switched off. Turning it on or off from Home Assistant sends a single-task update whose entry matches what the EcoFlow app writes for that task (the app itself sends the whole task list), and only that task changes: its time window, power, charging source and SoC target stay as they are. Switches appear on their own as the unit reports its tasks, without a restart, and are enabled by default. Enhanced Mode only, on the STREAM AC 5000 (`ES22`) and the STREAM 5000 (`ES21`).
 
 - **N is the unit's own task number, not the task's position in the app list.** After tasks have been deleted the two can differ. The `slot` field in the `tasks` attribute of the Scheduled Tasks sensor shows the number each switch uses.
-- **A deleted task and a new one can share a switch.** If a task is deleted and a task of the same kind is created again and the unit gives it the same number, that switch controls the new task, so an automation aimed at it then acts on the new task. A click always acts on the task the switch is showing at that moment.
+- **A deleted task and a new one can share a switch.** If a task is deleted and a task of the same kind is created again and the unit gives it the same number, its switch controls the new task, so an automation aimed at it then acts on the new task. A click always acts on the task the switch is showing at that moment.
 - **Weekly and monthly tasks are refused for now.** The switch of a task that repeats weekly or monthly reports an error when it is used, and nothing is sent. A daily task or a task that runs once can be switched.
-- **The state can take up to about two minutes to settle.** The switch is a read-back of what the unit reports, not of what was last sent. After a switch from Home Assistant it shows the new state at once and holds it for a few seconds. If the unit has not reported the change by then, the switch can show the old state until the unit's next task list, which arrives within about two minutes.
-- **A task that disappears makes its switch unavailable.** The switch is kept, not removed, so an automation that names it does not break. It is also unavailable until the unit has reported its task list.
+- **The state follows the unit's task list.** The switch is a read-back of what the unit reports, not of what was last sent. After a switch from Home Assistant it shows the new state at once and holds it for a few seconds. If the unit has not reported the change by then, the switch can show the old state until the unit sends a new task list or the integration reloads.
+- **A task that disappears loses its switch.** When the unit's task list no longer holds a task, its switch is removed from Home Assistant, and an automation that names it reports a missing entity. The unit takes a new task number whenever the Scheduled Charge Power and the Scheduled Discharge Power swap, so a switch kept for every number would pile up with each swap. A task that comes back gets its switch again under the same entity id if that id is still free, and recent Home Assistant versions restore the name and area as well. A list the integration could not read removes nothing, and every switch is unavailable until the unit has reported its task list. Updating from 1.28.0 removes the switches that were left behind, as soon as the unit reports its task list.
 - **Pre-release.** The task entry is rebuilt from an app session recorded on a STREAM AC 5000. Whether the unit accepts a single-task update with it from Home Assistant is still to be confirmed on hardware, and the STREAM 5000 has no recording of it at all.
 
 ## Sensors - Battery Diagnostics
@@ -135,26 +140,35 @@ Each schedule task the unit holds gets its own switch, named **Scheduled Charge 
 
 ## Sensors - Energy Dashboard
 
-All seven are integrated from the matching power reading, so they only ever count up.
+All nine are integrated from a power reading, so they only ever count up.
 
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
 | Battery Charge Energy | kWh | - | enabled | Lifetime energy into the battery. With units linked this is the group: it counts this unit and every linked unit, such as a STREAM Ultra X, because it is integrated from Battery Charge Power |
+| Battery Charge Energy From Grid | kWh | - | enabled | Lifetime energy into the battery from the grid, integrated from Battery Charge From Grid. It counts from the update on, earlier days are not filled in. With units linked this is the group figure, like Battery Charge Energy. Not the energy stored and not the charging cost: see [the note on Battery Power](#sensors---battery). Grid Import Energy already contains it, so adding both as grid consumption in the Energy Dashboard counts it twice. |
 | Battery Discharge Energy | kWh | - | enabled | Lifetime energy out of the battery. The group figure with units linked, like Battery Charge Energy above |
 | Unit Battery Charge Energy | kWh | diagnostic | disabled | Lifetime energy into this unit's own battery, without the linked units. With units linked, Battery Charge Energy above counts the whole group |
 | Unit Battery Discharge Energy | kWh | diagnostic | disabled | Lifetime energy out of this unit's own battery, without the linked units |
 | Grid Import Energy | kWh | - | enabled | Lifetime energy drawn from the grid |
 | Grid Export Energy | kWh | - | enabled | Lifetime energy fed into the grid |
 | Home Energy | kWh | diagnostic | disabled | Lifetime house consumption |
+| Third-Party Solar Energy | kWh | - | *accessory* | Lifetime solar measured by the solar clamp of a Smart Meter Dual CT (`ES81`). Created only on a unit that reports that clamp, so a unit without one never gets it. It counts the clamp's own reading, never the inferred Third-Party Solar Power figure, and reads no further at night once the clamp reports nothing. A clamp removed later leaves the counter in place, reading no further, because a report without the clamp looks the same as a report at night |
 
-**Linked units in the Energy Dashboard: use one set, never both.** With a STREAM Ultra X (or another unit) linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy already contain the Ultra X. Adding them next to the Ultra X's own Battery Charge Energy and Battery Discharge Energy counts the Ultra X twice. Pick one of the two:
+**Linked units in the Energy Dashboard: use one set, never both.** With units linked, the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy count the whole group. Each unit computes them from the system's flow report. Which units carry that group figure depends on what is linked:
 
-- **The group figure alone.** Add only the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy. Leave the Ultra X's out of the battery section.
-- **Each battery by itself.** Enable the STREAM AC 5000's Unit Battery Charge Energy and Unit Battery Discharge Energy (both are disabled by default) and add them together with the Ultra X's Unit Battery Charge Energy and Unit Battery Discharge Energy (enabled by default on a Stream, Enhanced Mode only). The Ultra X's own Battery Charge Energy and Battery Discharge Energy no longer count while it is linked, because it does not compute the system figure. Leave the STREAM AC 5000's Battery Charge Energy and Battery Discharge Energy out.
+- **A STREAM Ultra X (or another Stream) linked.** Only the STREAM AC 5000 carries it. The Stream's own Battery Charge Energy and Battery Discharge Energy stop counting while it is linked, because it does not compute the system figure.
+- **Two STREAM AC 5000 or STREAM 5000 units linked.** Both units receive the same flow report, so both carry it. Each unit's Battery Charge Energy and Battery Discharge Energy count the whole pair, and adding both counts the pair twice.
+
+Pick one of the two set-ups:
+
+- **The group figure alone.** Add Battery Charge Energy and Battery Discharge Energy of one STREAM AC 5000 only. Leave every other unit's battery counters out of the battery section.
+- **Each battery by itself.** Enable Unit Battery Charge Energy and Unit Battery Discharge Energy on every STREAM AC 5000 (both are disabled by default). Add them together with a linked Stream's Unit Battery Charge Energy and Unit Battery Discharge Energy (enabled by default on a Stream, Enhanced Mode only). Leave every Battery Charge Energy and Battery Discharge Energy out. This needs Unit Battery Power to show a value on each STREAM AC 5000's device page.
 
 In one owner's data the two sets differed by about 5 percent, in either direction. The same applies to the power readings: Battery Charge Power is the group, Unit Battery Charge Power is this unit's share, so while both units charge the group value is higher than what the app shows under the STREAM AC 5000's own name. The Ultra X's Unit Battery counters exist in Enhanced Mode only.
 
-There is deliberately no Solar Energy counter, see the note below.
+**Linked units sharing one solar clamp: add one counter per clamp.** Third-Party Solar Energy counts the clamp on the unit that reports it. If more than one linked unit shows this counter for the same physical clamp, add only one of them to the Energy Dashboard, otherwise the same production counts twice.
+
+Third-Party Solar Power and the PV strings deliberately have no counter of their own, see the note below. Third-Party Solar Energy above counts only the clamp's measurement.
 
 ## Binary Sensors
 
@@ -236,7 +250,7 @@ Max Charge SoC and Min Discharge SoC are one setting on the wire, so changing ei
 ## Notes
 
 - **Grid import and export come from the flow matrix, not from the meter.** The device reports the grid split as separate paths, so both counters are non-negative by construction, which is what the Energy Dashboard needs. Grid Power carries the signed meter reading alongside them.
-- **Third-party solar can appear on a unit with no PV wired to the EcoFlow.** The device derives this figure from the house flows, and the app shows it too, under "Other" in its solar breakdown. It is reported here as the device reports it. On an installation whose PV is a separate system this figure is the EcoFlow's inference, not a measurement of that system, unless a Smart Meter Dual CT (`ES81`) measures that system with its solar clamp, in which case the figure comes from the clamp. That is also why there is no lifetime Solar Energy counter: a counter of that kind only ever goes up and cannot be corrected later, so an inferred figure would permanently credit the Energy Dashboard with production that never happened. Third-Party Solar Power carries the same information without that risk.
+- **Third-party solar can appear on a unit with no PV wired to the EcoFlow.** The device derives this figure from the house flows, and the app shows it too, under "Other" in its solar breakdown. It is reported here as the device reports it. On an installation whose PV is a separate system this figure is the EcoFlow's inference, not a measurement of that system, unless a Smart Meter Dual CT (`ES81`) measures that system with its solar clamp, in which case the figure comes from the clamp. That is also why Third-Party Solar Power has no lifetime counter of its own: a counter of that kind only ever goes up and cannot be corrected later, so an inferred figure would permanently credit the Energy Dashboard with production that never happened. The one solar counter, Third-Party Solar Energy, counts only the clamp's measurement and exists only on a unit with that clamp.
 - **Cycle count is not reported.** One field looks like one but was observed at 497, 499 and 1311 within minutes, so it is left out rather than exposed as a counter that would read as a meter reset.
 - **The schedule arrives whole.** Every task list the device sends carries all its tasks, an empty one included, so a task deleted in the app takes its readings to unknown with the next list. Until the first list after a start has arrived, a power write is refused as "not ready" for a moment instead of guessing what the schedule holds.
 - **A task set to zero watts reports zero, not nothing.** Zero is a real setpoint on this device rather than an absence, and the wire format leaves a zero out altogether, so a task parked at 0 W arrives with its settings block and no power inside it. It is read back as the zero it is. That matters more than it sounds: the power reading is what says a task of that kind exists at all, so a task whose power went missing would never be replaced and a later setpoint would land on top of it.

@@ -19,6 +19,7 @@ from ecoflow_energy.ecoflow.parsers.delta3_proto import (
     parse_delta3_bms_heartbeat,
     parse_delta3_cms_heartbeat,
     parse_delta3_display_property,
+    parse_delta3_get_reply,
 )
 from ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
     Delta3BmsHeartbeat,
@@ -530,6 +531,25 @@ class TestAcChargePowerLimit:
         # this device a Delta 3 rather than a new device class.
         assert "cms_batt_soc" in parsed or "soc_pct" in parsed
 
+    def test_real_capture_from_a_delta_3_classic(self) -> None:
+        """Decode a P322 status message from the owner's diagnostics (#747)."""
+        import json
+
+        fixture = (
+            Path(__file__).parent / "fixtures" / "delta3" / "p322_status_frame.json"
+        )
+        frame = bytes.fromhex(json.loads(fixture.read_text())["frame_hex"])
+
+        result = decode_proto_runtime_frame(frame, device_type=DEVICE_TYPE_DELTA3)
+        parsed = parse_delta3_display_property(
+            {k: v for k, v in result.mapped.items() if not k.startswith("_")}
+        )
+
+        assert result.mapped["_is_delta3_display"] is True
+        assert parsed["cms_batt_soc"] == 83
+        assert parsed["ac_in_w"] == 0
+        assert parsed["ac_charge_power_limit_w"] == 500
+
 
 class TestAcChargeMode:
     """Field 124 of the status frame, the read-back for the charge mode.
@@ -689,3 +709,162 @@ def test_a_unit_without_an_extra_battery_is_untouched() -> None:
 
     # The pre-declaration shape: no `num` on the wire at all.
     assert parse_delta3_bms_heartbeat({"temp": 21, "cycles": 42})["bms_temp_c"] == 21.0
+
+
+# --- bundled full-read answer on the get_reply topic (#791) ---
+
+
+def _bundle_bms(num: int, temp: int, accu_chg_wh: int) -> bytes:
+    msg = Delta3BmsHeartbeat(num=num, temp=temp, cycles=7)
+    msg.accu_chg_energy = accu_chg_wh
+    return _build_frame(32, 50, msg.SerializeToString())
+
+
+def _bundle_cms(soc: int) -> bytes:
+    msg = Delta3CmsHeartbeat()
+    msg.v1p0.lcd_show_soc = soc
+    return _build_frame(32, 2, msg.SerializeToString())
+
+
+class TestGetReplyBundle:
+    """One get_reply envelope carries 254/21, 32/2 and 32/50 copies together."""
+
+    def _bundle(self) -> bytes:
+        return (
+            _build_frame(254, 21, _build_display_message().SerializeToString())
+            + _bundle_cms(51)
+            + _bundle_bms(0, 36, 12_956)
+            + _bundle_cms(98)
+            + _bundle_bms(1, 32, 11_113)
+        )
+
+    def test_state_of_charge_never_comes_from_a_bundle(self):
+        """The status copy in a bundle holds a placeholder, the heartbeats disagree."""
+        bundle = self._bundle()
+        # Positive control: both sources in this bundle do carry a SoC.
+        decoded = decode_proto_runtime_headers(bundle, device_type=DEVICE_TYPE_DELTA3)
+        assert parse_delta3_display_property(_fields(decoded[0]))["cms_batt_soc"] == 86
+        assert parse_delta3_cms_heartbeat(_fields(decoded[1]))["cms_batt_soc"] == 51
+
+        parsed = parse_delta3_get_reply(bundle)
+
+        assert parsed is not None
+        assert "cms_batt_soc" not in parsed
+
+    def test_status_values_and_limits_are_read(self):
+        parsed = parse_delta3_get_reply(self._bundle())
+
+        assert parsed["max_charge_soc_pct"] == 100
+        assert parsed["min_discharge_soc_pct"] == 5
+        assert parsed["ac_in_w"] == 500
+
+    def test_only_the_built_in_pack_reaches_the_battery_keys(self):
+        parsed = parse_delta3_get_reply(self._bundle())
+
+        assert parsed["bms_temp_c"] == 36.0
+        assert parsed["bms_accu_chg_energy_kwh"] == 12.956
+
+    def test_a_heartbeat_only_bundle_yields_nothing(self):
+        assert parse_delta3_get_reply(_bundle_cms(51) + _bundle_cms(98)) is None
+
+    def test_no_delta3_header_returns_none(self):
+        assert parse_delta3_get_reply(_build_frame(241, 36, b"\x08\x01")) is None
+
+    def test_a_repeated_status_copy_keeps_the_first(self):
+        later = _build_display_message()
+        later.cms_max_chg_soc = 80
+        bundle = self._bundle() + _build_frame(254, 21, later.SerializeToString())
+
+        assert parse_delta3_get_reply(bundle)["max_charge_soc_pct"] == 100
+
+    def test_a_failing_parser_keeps_the_other_headers(self, monkeypatch):
+        from ecoflow_energy.ecoflow.parsers import delta3_proto
+
+        def _boom(_fields):
+            raise ValueError("broken status copy")
+
+        monkeypatch.setattr(delta3_proto, "parse_delta3_display_property", _boom)
+
+        parsed = parse_delta3_get_reply(self._bundle())
+
+        assert parsed is not None
+        assert parsed["bms_temp_c"] == 36.0
+        assert "max_charge_soc_pct" not in parsed
+
+    def test_the_discharge_time_never_comes_from_a_bundle(self):
+        """Nothing refreshes a full read, so its runtime estimate would freeze."""
+        msg = _build_display_message()
+        msg.cms_chg_dsg_state = 1
+        msg.cms_dsg_rem_time = 774
+        frame = _build_frame(254, 21, msg.SerializeToString())
+        # Positive control: the push parser does read it from this frame.
+        decoded = decode_proto_runtime_headers(frame, device_type=DEVICE_TYPE_DELTA3)
+        assert (
+            parse_delta3_display_property(_fields(decoded[0]))["dsg_remain_time_min"]
+            == 774
+        )
+
+        parsed = parse_delta3_get_reply(frame)
+
+        assert parsed is not None
+        assert "dsg_remain_time_min" not in parsed
+
+    def test_a_later_status_copy_fills_keys_the_first_lacks(self):
+        first = Delta3DisplayProperty()
+        first.cms_batt_soc = 50
+        later = _build_display_message()
+        later.cms_max_chg_soc = 80
+        bundle = _build_frame(254, 21, first.SerializeToString()) + _build_frame(
+            254, 21, later.SerializeToString()
+        )
+
+        assert parse_delta3_get_reply(bundle)["max_charge_soc_pct"] == 80
+
+    def test_a_non_finite_value_keeps_the_rest_of_the_header(self):
+        msg = _build_display_message()
+        msg.pow_get_ac_out_list.pow_get_ac_out_item[0] = float("inf")
+        bundle = _build_frame(254, 21, msg.SerializeToString()) + _bundle_bms(
+            0, 36, 12_956
+        )
+
+        parsed = parse_delta3_get_reply(bundle)
+
+        assert parsed["max_charge_soc_pct"] == 100
+        assert parsed["bms_temp_c"] == 36.0
+
+    def test_a_failing_envelope_decode_returns_none(self, monkeypatch):
+        from ecoflow_energy.ecoflow.proto import runtime
+
+        def _overflow(_payload, device_type):
+            raise OverflowError("length varint past 2**63")
+
+        monkeypatch.setattr(runtime, "decode_proto_runtime_headers", _overflow)
+
+        assert parse_delta3_get_reply(self._bundle()) is None
+
+    def test_every_header_reaches_the_unknown_field_sink(self):
+        status = _build_display_message().SerializeToString() + encode_field_varint(
+            9000, 7
+        )
+        seen: list[dict] = []
+
+        parse_delta3_get_reply(
+            _build_frame(254, 21, status) + _bundle_bms(0, 36, 12_956),
+            on_header=seen.append,
+        )
+
+        assert len(seen) == 2
+        assert seen[0]["_cmd_key"] == "254/21"
+        assert 9000 in seen[0]["_unknown_fields"]
+
+    def test_the_two_pack_recording_yields_pack_0_only(self):
+        parsed = parse_delta3_get_reply(_TWO_PACK_FIXTURE.read_bytes())
+
+        assert parsed is not None
+        assert parsed["bms_temp_c"] == _MAIN_TEMP_C
+        assert parsed["bms_accu_chg_energy_kwh"] == _MAIN_LIFETIME_CHARGE_KWH
+        assert "cms_batt_soc" not in parsed
+
+
+def _fields(result) -> dict:
+    return {k: v for k, v in result.mapped.items() if not k.startswith("_")}

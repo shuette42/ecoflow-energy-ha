@@ -1,12 +1,20 @@
 # Smart Meter - Entity Reference
 
-Full list of all entities created for the EcoFlow Smart Meter (`BK21` series).
+Full list of all entities created for the EcoFlow Smart Meter (`BK21`) and Smart Meter Dual CT (`ES81`).
 
-**Totals:** 18 sensors, 3 binary sensors
+**Totals:** 19 sensors, 3 binary sensors (18 sensors on `BK21`, 18 sensors on `ES81`)
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Smart Meter > Entities**.
 
 The meter is read-only. It reports through the account connection only, so it needs **Enhanced Mode**; the Developer API answers for it with an empty response, which is why a Standard Mode setup skips it and says so in the log.
+
+## Smart Meter Dual CT (ES81)
+
+The Dual CT uses 18 of the 19 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. Besides the grid measurements, **Solar Clamp Power** reports what a solar clamp on the second CT channel measures. The entity is created once that clamp reads non-zero and is kept from then on, so a unit without a solar clamp does not get it. After a restart or a reconnect it shows unknown until the meter reports the clamp again. The per-phase values of the second channel and Wi-Fi signal diagnostics are not exposed.
+
+A linked STREAM shows the same clamp in its Third-Party Solar Power. The lifetime counter stays on the STREAM (Third-Party Solar Energy), so the Energy Dashboard keeps one solar source.
+
+The import and export counter values can differ from the app. Choose one source for overlapping grid readings when a linked STREAM also exposes the meter's measurements.
 
 The phases are keyed L1, L2 and L3 on the wire and lettered A, B and C in the EcoFlow app. The entity names follow the app.
 
@@ -20,6 +28,7 @@ The phases are keyed L1, L2 and L3 on the wire and lettered A, B and C in the Ec
 | Phase A Power | W | - | enabled | Active power on phase A |
 | Phase B Power | W | - | enabled | Active power on phase B |
 | Phase C Power | W | - | enabled | Active power on phase C |
+| Solar Clamp Power | W | - | *accessory* | `ES81` only. Power measured by the solar clamp, positive while the panels produce. Created once the clamp reads non-zero |
 | Phase A Voltage | V | - | enabled | Line voltage on phase A |
 | Phase B Voltage | V | - | enabled | Line voltage on phase B |
 | Phase C Voltage | V | - | enabled | Line voltage on phase C |
@@ -61,6 +70,8 @@ None. The meter measures and reports; it has nothing to set.
 ---
 
 ## Notes
+
+The recording notes below describe the original BK21 qualification.
 
 **Where the readings come from.** Support was built from a recording an owner took on 2026-08-31 with the EcoFlow app open beside it, and the values above match what the app showed at that moment: 407 W total, 318 W on phase B and 89 W on phase C with phase A idle, and 1345 Wh imported. The meter sends a short frame every few seconds and a full one less often; voltages, currents, the power factor and the connection flags only appear in the full frames, so those entities update more slowly than the power readings. A second recording of 18 hours and 40 minutes spanning local midnight, together with a short deliberate export test, settled the six energy counters: none of them reset at midnight, and the export test moved only the export counter and the exporting phase's net figure.
 

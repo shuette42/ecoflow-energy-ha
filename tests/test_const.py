@@ -26,7 +26,7 @@ from ecoflow_energy.const import (
     OCEAN2_CONTROLS,
     POWEROCEAN_BINARY_SENSORS,
     POWEROCEAN_SENSORS,
-    POWERPULSE_CONTROL_PREFIXES,
+    POWERPULSE_CONTROLS,
     RAW_FRAME_BUNDLE_HARD_CAP,
     RAW_FRAME_BUNDLE_MAX_BYTES,
     RAW_FRAME_KEYS_MAX,
@@ -37,12 +37,13 @@ from ecoflow_energy.const import (
     RAW_FRAME_WINDOW_KEYS_MAX,
     RAW_FRAME_WINDOW_WRITE_RESERVE,
     SCHEDULE_MAX_INDEX,
+    SMARTMETER_SENSORS,
     SMARTPLUG_NUMBERS,
     SMARTPLUG_SENSORS,
     SMARTPLUG_SWITCHES,
     STREAM_AC5000_CONTROL_PREFIXES,
     STREAM_BINARY_SENSORS,
-    STREAM_CONTROL_PREFIXES,
+    STREAM_NUMBER_CONTROLS,
     STREAM_NUMBERS,
     STREAM_OUTLET_CONTROL_PREFIXES,
     STREAM_SENSORS,
@@ -52,6 +53,7 @@ from ecoflow_energy.const import (
     WAVE3_SELECTS,
     WAVE3_SENSORS,
     WAVE3_SWITCHES,
+    filter_defs_for_serial,
     get_delta_profile,
     get_device_name,
     get_device_type,
@@ -263,6 +265,11 @@ class TestDeviceTypeRouting:
     def test_delta3_classic_by_p321_sn_prefix(self) -> None:
         assert get_device_type("", "P321TEST00000001") == "delta3"
 
+    def test_p322_delta3_with_empty_product_name(self) -> None:
+        """The app API leaves the product name empty on this DELTA 3 Classic."""
+        assert get_device_type("", "P322TEST00000001") == "delta3"
+        assert get_device_name("", "P322TEST00000001") == "DELTA 3 Classic (0001)"
+
     def test_base_delta3_by_p231_sn_prefix(self) -> None:
         """#182: the base DELTA 3 pushes the same frames as a Max Plus and
         decodes through the same binding, so it shares the device type."""
@@ -377,16 +384,31 @@ class TestDeviceTypeRouting:
             ), powerstream_keyword
             assert get_device_type(powerstream_keyword, "") == "powerstream"
 
-    def test_bk21_is_the_smart_meter(self) -> None:
-        """The Smart Meter is reached by prefix only (#331).
+    @pytest.mark.parametrize(
+        ("prefix", "name"),
+        [("BK21", "Smart Meter"), ("ES81", "Smart Meter Dual CT")],
+    )
+    def test_smart_meter_models_are_reached_by_prefix(
+        self, prefix: str, name: str
+    ) -> None:
+        """An empty app product name still selects the shared Smart Meter path."""
+        serial = f"{prefix}TEST00000001"
+        assert get_device_type("", serial) == "smart_meter"
+        assert _SN_PREFIX_MAP[prefix] == "smart_meter"
+        assert get_device_name("", serial) == f"{name} (0001)"
 
-        Its product name arrives empty from the app API, and "Smart Meter"
-        matches none of the keyword lists, so without the prefix entry the
-        device is skipped as unsupported.
-        """
-        assert get_device_type("", "BK21TEST00000001") == "smart_meter"
-        assert _SN_PREFIX_MAP["BK21"] == "smart_meter"
-        assert get_device_name("", "BK21TEST00000001") == "Smart Meter (0001)"
+    def test_the_two_smart_meters_differ_in_two_readings(self) -> None:
+        def keys(serial: str) -> set[str]:
+            return {
+                definition.key
+                for definition in filter_defs_for_serial(SMARTMETER_SENSORS, serial)
+            }
+
+        assert "grid_power_factor" in keys("BK21TEST00000001")
+        assert "ct2_solar_w" not in keys("BK21TEST00000001")
+        assert keys("ES81TEST00000001") == (
+            keys("BK21TEST00000001") - {"grid_power_factor"}
+        ) | {"ct2_solar_w"}
 
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:
         # The BK prefixes are enumerated one by one on purpose: a family
@@ -581,7 +603,7 @@ class TestPowerOceanSensors:
     def test_existing_sensors_count(self):
         """Core sensor count, excluding optional Plus and extended EMS fields.
 
-        Includes the accessory readings (heating rod, wallbox, the 32
+        Includes the accessory readings (heating rod, heat pump, wallbox, the 32
         scheduled-charge slots, the 32 feed-to-grid schedule slots and the
         six per-inverter readings of a parallel pair): they are defined on the
         PowerOcean and gated at entity creation, not here.
@@ -595,7 +617,7 @@ class TestPowerOceanSensors:
         }
         ems_extended = _PO_EMS_EXTENDED
         original = [k for k in non_pack if k not in ems_extended and k not in mppt_plus]
-        assert len(original) == 148, f"Expected 148 core sensors, got {len(original)}"
+        assert len(original) == 156, f"Expected 156 core sensors, got {len(original)}"
 
     def test_mppt_plus_sensor_count(self):
         """6 PowerOcean Plus MPPT sensors (strings 3 and 4)."""
@@ -606,19 +628,53 @@ class TestPowerOceanSensors:
         )
 
     def test_pack_sensors_count(self):
-        """120 pack sensors (5 packs x 24 sensors)."""
+        """144 pack sensors (6 packs x 24 sensors)."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
         pack_keys = [k for k in keys if k.startswith("pack")]
-        assert len(pack_keys) == 120, f"Expected 120 pack sensors, got {len(pack_keys)}"
+        assert len(pack_keys) == 144, f"Expected 144 pack sensors, got {len(pack_keys)}"
 
     def test_pack_sensors_per_pack(self):
         """Each pack has exactly 24 sensors."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
-        for n in range(1, 6):
+        for n in range(1, 7):
             pack_keys = [k for k in keys if k.startswith(f"pack{n}_")]
             assert len(pack_keys) == 24, (
                 f"Expected 24 sensors for pack{n}, got {len(pack_keys)}"
             )
+
+    def test_sixth_pack_sensors_exist_and_are_all_disabled(self):
+        """Pack 6 has exactly 24 sensors, none enabled by default."""
+        pack6 = [s for s in POWEROCEAN_SENSORS if s.key.startswith("pack6_")]
+        assert len(pack6) == 24
+        assert all(s.disabled_by_default is True for s in pack6)
+
+    def test_pack_count_comes_from_the_parser_constant(self):
+        """The sensor list follows the one pack limit of the parser module."""
+        from ecoflow_energy.const import POWEROCEAN_MAX_PACKS
+        from ecoflow_energy.ecoflow.parsers.powerocean_http import MAX_PACKS
+
+        keys = {s.key for s in POWEROCEAN_SENSORS}
+        assert MAX_PACKS == 6
+        assert POWEROCEAN_MAX_PACKS == MAX_PACKS
+        # The sensor list ends exactly at the shared limit, so a second
+        # literal in const.py would show here as a missing or extra pack.
+        assert f"pack{MAX_PACKS}_soc" in keys
+        assert f"pack{MAX_PACKS + 1}_soc" not in keys
+
+    def test_only_the_first_pack_has_enabled_sensors(self):
+        """The enabled pack sensors are exactly the seven Pack 1 core ones."""
+        enabled = {
+            s.key
+            for s in POWEROCEAN_SENSORS
+            if s.key.startswith("pack") and not s.disabled_by_default
+        }
+        assert len(enabled) == 7
+        assert all(key.startswith("pack1_") for key in enabled)
+        assert "pack1_soc" in enabled
+        assert "pack1_power_w" in enabled
+        assert "pack1_soh" in enabled
+        for n in range(2, 7):
+            assert not any(key.startswith(f"pack{n}_") for key in enabled)
 
     def test_ems_extended_count(self):
         """28 EMS/system extended sensors."""
@@ -628,9 +684,9 @@ class TestPowerOceanSensors:
         assert len(found) == 28, f"Expected 28 EMS extended sensors, got {len(found)}"
 
     def test_total_sensor_count(self):
-        """Total PowerOcean sensors = 148 + 6 + 120 + 28 = 302."""
+        """Total PowerOcean sensors = 156 + 6 + 144 + 28 = 334."""
         keys = _extract_sensor_keys("POWEROCEAN_SENSORS")
-        assert len(keys) == 302, f"Expected 302 total sensors, got {len(keys)}"
+        assert len(keys) == 334, f"Expected 334 total sensors, got {len(keys)}"
 
     def test_only_soc_has_battery_device_class(self):
         """Only the primary soc_pct should have device_class='battery'.
@@ -816,6 +872,49 @@ class TestStreamEntities:
                 assert s.device_class != "battery", (
                     f"{s.key} has device_class='battery' but is not the primary SoC"
                 )
+
+
+class TestStreamAC5000GridCharge:
+    def test_counter_is_only_integrated_for_stream_ac_5000(self) -> None:
+        from ecoflow_energy import const
+
+        power_key = "batt_charge_from_grid_w"
+        energy_key = "batt_charge_from_grid_energy_kwh"
+        assert const.STREAMAC5000_POWER_TO_ENERGY[power_key] == energy_key
+        for name, mapping in vars(const).items():
+            if (
+                name.endswith("_POWER_TO_ENERGY")
+                and name != "STREAMAC5000_POWER_TO_ENERGY"
+            ):
+                assert energy_key not in mapping.values(), name
+            if name.endswith("_ENERGY_FROM_API"):
+                assert energy_key not in {target for _, target in mapping}, name
+
+    def test_sensor_definitions(self) -> None:
+        from ecoflow_energy.const import STREAMAC5000_SENSORS
+
+        sensors = {sensor.key: sensor for sensor in STREAMAC5000_SENSORS}
+        power = sensors["batt_charge_from_grid_w"]
+        assert power.name == "Battery Charge From Grid"
+        assert power.unit == "W"
+        assert power.device_class == "power"
+        assert power.state_class == "measurement"
+        assert power.entity_category == "diagnostic"
+        assert power.disabled_by_default is True
+        assert power.icon == "mdi:battery-charging-outline"
+        assert power.suggested_display_precision == 0
+        assert power.accessory is False
+
+        energy = sensors["batt_charge_from_grid_energy_kwh"]
+        assert energy.name == "Battery Charge Energy From Grid"
+        assert energy.unit == "kWh"
+        assert energy.device_class == "energy"
+        assert energy.state_class == "total_increasing"
+        assert energy.entity_category is None
+        assert energy.disabled_by_default is False
+        assert energy.icon == "mdi:transmission-tower-import"
+        assert energy.suggested_display_precision == 2
+        assert energy.accessory is False
 
 
 class TestDelta3Energy:
@@ -1548,9 +1647,9 @@ class TestWave3Sensors:
         _SN_PREFIX_DISPLAY_NAMES,
         POWEROCEAN_SCHEDULE_POWER_MAX_W,
         _SN_PREFIX_EXCLUDED_KEYS,
-        STREAM_CONTROL_PREFIXES,
+        STREAM_NUMBER_CONTROLS,
         STREAM_OUTLET_CONTROL_PREFIXES,
-        POWERPULSE_CONTROL_PREFIXES,
+        POWERPULSE_CONTROLS,
         STREAM_AC5000_CONTROL_PREFIXES,
         OCEAN2_CONTROLS,
         OCEAN2_AC_SIGN_INVERTED,
@@ -1602,3 +1701,44 @@ def test_only_the_heating_rod_power_sensors_write_on_report() -> None:
             "heating_rod_power_from_grid_w",
         ]
     )
+
+
+# --- #725: one table decides which PowerPulse 2 variants may be written to
+
+
+@pytest.mark.parametrize(
+    ("serial", "expected"),
+    [
+        ("C371TEST00000001", True),
+        ("C376TEST00000001", True),
+        ("C374TEST00000001", True),
+        ("C375TEST00000001", False),
+    ],
+)
+def test_supports_powerpulse_controls_follows_the_table(
+    serial: str, expected: bool
+) -> None:
+    from ecoflow_energy.const import supports_powerpulse_controls
+
+    assert supports_powerpulse_controls(serial) is expected
+
+
+def test_powerpulse_declared_current_range_is_derived_from_the_table() -> None:
+    from ecoflow_energy.const import POWERPULSE2_MAX_CURRENT_RANGE_A
+
+    assert POWERPULSE2_MAX_CURRENT_RANGE_A == (6, 32)
+
+
+def test_only_the_c371_row_withholds_the_settings_controls() -> None:
+    from ecoflow_energy.const import powerpulse_control_allowed
+
+    withheld = {
+        prefix
+        for prefix, row in POWERPULSE_CONTROLS.items()
+        if not row.settings_controls
+    }
+    assert withheld == {"C371"}
+    assert not powerpulse_control_allowed("C371TEST00000001", "ev_plug_and_play")
+    assert not powerpulse_control_allowed("C371TEST00000001", "ev_phase_setting")
+    assert powerpulse_control_allowed("C371TEST00000001", "ev_max_current_a")
+    assert powerpulse_control_allowed("C376TEST00000001", "ev_plug_and_play")

@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 import time
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..const import (
+    CONNECTION_BOUND_KEYS,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_WAVE3,
@@ -24,6 +25,7 @@ from ..const import (
     STALE_THRESHOLD_S,
     WAVE3_SOFT_UNAVAILABLE_S,
     WAVE3_STALE_THRESHOLD_S,
+    prefix_connection_bound_keys,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -163,6 +165,55 @@ class AvailabilityMixin(_Base):
             "running"
         )
 
+    def _drop_connection_bound_values(self) -> bool:
+        """Set every reported connection-bound value to unknown.
+
+        Both stores are written: the sensors read `data`, which is a copy of
+        the persistent store. A key never reported is not created. Returns
+        whether a value changed.
+        """
+        changed = False
+        keys = CONNECTION_BOUND_KEYS + prefix_connection_bound_keys(self.device_sn)
+        for key in keys:
+            if self._device_data.get(key) is None:
+                continue
+            self.set_device_value(key, None)
+            if self.data is not None and key in self.data:
+                self.data[key] = None
+            changed = True
+        return changed
+
+    def _on_mqtt_status(self, event: str, _code: Any, _reason: str) -> None:
+        """MQTT client status callback (paho network thread).
+
+        A broker disconnect ends the connection that reported the
+        connection-bound values, so they are dropped right away. The health
+        check alone would miss a reconnect that completes between two of its
+        runs. Only the disconnect acts here: a frame or a connect never
+        changes those values.
+        """
+        if event != "disconnected":
+            return
+        # Same guards as the frame dispatch in mqtt_ingest: the paho thread
+        # outlives the event loop at shutdown, and the loop can close between
+        # the check and the post.
+        if self._shutdown or self.hass.loop.is_closed():
+            return
+        try:
+            self.hass.loop.call_soon_threadsafe(
+                self._drop_connection_bound_on_disconnect
+            )
+        except RuntimeError:
+            _LOGGER.debug(
+                "Dropped a disconnect for %s: the event loop closed mid-dispatch",
+                self.device_tag,
+            )
+
+    def _drop_connection_bound_on_disconnect(self) -> None:
+        """Event-loop half of the disconnect callback."""
+        if self._drop_connection_bound_values():
+            self.async_update_listeners()
+
     def _check_stale(self) -> None:
         """Check MQTT data freshness and manage graduated availability.
 
@@ -286,6 +337,7 @@ class AvailabilityMixin(_Base):
                         f"age={age_str}, attempts={reconnect_attempts}",
                     )
                     self._device_available = False
+                    self._drop_connection_bound_values()
                     self._snapshot = DeviceSnapshot(
                         data={},
                         captured_at=self._snapshot.captured_at,
@@ -310,9 +362,19 @@ class AvailabilityMixin(_Base):
                 self._last_stale_reconnect_ts = 0.0
                 self._stale_reactivate_tried = False
 
+            # The broker session is gone: what it reported about the current
+            # connection no longer holds.
+            if not mqtt_connected and self._drop_connection_bound_values():
+                self.async_update_listeners()
+
         # Tier 2+3: try MQTT reconnect if disconnected
         if self._mqtt_client is not None and not mqtt_connected:
             self.hass.async_add_executor_job(self._mqtt_client.try_reconnect)
+
+        # A PowerHeat that stopped reporting turns unknown even when no other
+        # frame arrives to run the check in `_apply_data` (#707).
+        if self._expire_heatpump_on_timer(time.monotonic()):
+            self.async_update_listeners()
 
         # Re-schedule unless shutting down
         self._stale_check_unsub = self.hass.loop.call_later(

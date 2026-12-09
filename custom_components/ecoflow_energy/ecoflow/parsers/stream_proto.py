@@ -175,7 +175,8 @@ _STREAM_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         # #677, switches outlet 1 alone (write field 380) and 980 follows it
         # both ways within two seconds while 982 stays put. 982 as outlet 2
         # rests on the same message and on an owner's report of 982 following
-        # the right socket of a BK11 (#659); no recording switches it yet.
+        # the right socket of a BK11 (#659); recordings of a BK61 (#753) and a
+        # BK12 (#761) show 982 following the outlet 2 write.
         # The Standard Mode quota of a BK31 and a BK61 carries the same two
         # fields as `relay2Onoff` / `relay3Onoff` (#659), but no BK31
         # telemetry frame exists in this repo. Fields 380/381 used to feed the same two
@@ -185,6 +186,9 @@ _STREAM_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         # but not 980/982 would disprove this and reopen the question.
         980: ("ac_outlet_1_enabled", _TYPE_INT),
         982: ("ac_outlet_2_enabled", _TYPE_INT),
+        # The unit's role in a linked system (`distributed_device_status`),
+        # mapped to its labels in _finalize_stream_state (#753).
+        990: ("_linked_system_role_raw", _TYPE_INT),
         992: ("sys_grid_connection_power_w", _TYPE_FLOAT),
         # Live LED brightness percentage. The set/ack value (field 384) is
         # intentionally NOT mapped to the same key: it carries the slider
@@ -261,6 +265,16 @@ _GRID_CONNECTION_STATE = {
     1: "grid_in",
     2: "not_online",
     3: "feed_grid",
+}
+
+# Field 990 values. In two recordings of one group exactly one unit reported 1,
+# and the app sent the system settings to it (#753). 0 is `ELECTION` in the
+# app's enum, seen only on a chained Stream AC Pro; reading it as "not leading"
+# is an assumption.
+_LINKED_SYSTEM_ROLE = {
+    0: "not_leading",
+    1: "main",
+    2: "secondary",
 }
 
 
@@ -527,6 +541,10 @@ def _finalize_stream_state(parsed: dict[str, Any]) -> dict[str, Any]:
     grid_state_raw = result.pop("_grid_connection_state_raw", None)
     if isinstance(grid_state_raw, int):
         result["grid_connection_state"] = _GRID_CONNECTION_STATE.get(grid_state_raw)
+
+    role_raw = result.pop("_linked_system_role_raw", None)
+    if isinstance(role_raw, int):
+        result["linked_system_role"] = _LINKED_SYSTEM_ROLE.get(role_raw)
 
     batt_voltage_mv = result.pop("_batt_voltage_mv", None)
 

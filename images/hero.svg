@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="378" viewBox="0 0 520 378" role="img" aria-labelledby="h-title h-desc">
+  <title id="h-title">EcoFlow Energy for Home Assistant</title>
+  <desc id="h-desc">Solar, battery, grid and home power in the Home Assistant Energy Dashboard, over three connection modes: Standard (official API, about 30 seconds), Enhanced (app sign-in, about 2 to 4 seconds), and Local (three-phase PowerOcean, Modbus/TCP, no cloud, about 2 seconds).</desc>
+  <defs>
+    <linearGradient id="h-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090F1C"/>
+    </linearGradient>
+    <radialGradient id="h-glow" cx="50%" cy="48%" r="36%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="h-chart" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="h-hub" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#142C44"/>
+      <stop offset="100%" stop-color="#0E2034"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Opaque card base for light and dark pages -->
+  <rect width="520" height="378" rx="20" fill="#0B1220"/>
+  <rect x="1" y="1" width="518" height="376" rx="19" fill="url(#h-bg)" stroke="#24344D" stroke-width="1.5"/>
+  <rect x="1" y="1" width="518" height="376" rx="19" fill="url(#h-glow)"/>
+
+  <!-- Header -->
+  <g font-family="-apple-system, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif">
+    <text x="24" y="50" fill="#F8FAFC" font-size="28" font-weight="600">EcoFlow Energy</text>
+    <text x="264" y="50" fill="#94A3B8" font-size="18" font-weight="500">for Home Assistant</text>
+    <text x="24" y="78" fill="#CBD5E1" font-size="16" font-weight="400">Solar, battery, grid &amp; home power monitoring.</text>
+  </g>
+
+  <!-- Energy flow channels (soft glow + crisp conduit) -->
+  <g fill="none" stroke-linecap="round">
+    <g stroke-width="6" opacity="0.18">
+      <path d="M154 139 C172 139 174 156 187 156" stroke="#FBBF24"/>
+      <path d="M159 217 C174 217 174 200 187 200" stroke="#34D399"/>
+      <path d="M333 156 C346 156 348 139 361 139" stroke="#A78BFA"/>
+      <path d="M328 200 C346 200 348 217 361 217" stroke="#38BDF8"/>
+    </g>
+    <g stroke-width="2.2">
+      <path d="M154 139 C172 139 174 156 186 156" stroke="#FBBF24"/>
+      <path d="M160 217 C174 217 174 200 186 200" stroke="#34D399"/>
+      <path d="M334 156 C346 156 348 139 360 139" stroke="#A78BFA"/>
+      <path d="M328 200 C346 200 348 217 360 217" stroke="#38BDF8"/>
+    </g>
+  </g>
+  <!-- Directional arrowheads: Solar -> Hub, Battery <-> Hub, Grid <-> Hub, Hub -> Home -->
+  <path d="M191 156 l-7 -4.5 v9 z" fill="#FBBF24"/>
+  <path d="M191 200 l-7 -4.5 v9 z M155 217 l7 -4.5 v9 z" fill="#34D399"/>
+  <path d="M329 156 l7 -4.5 v9 z M365 139 l-7 -4.5 v9 z" fill="#A78BFA"/>
+  <path d="M365 217 l-7 -4.5 v9 z" fill="#38BDF8"/>
+
+  <!-- Energy flow nodes -->
+  <g fill="#131F33" stroke="#263752" stroke-width="1.2">
+    <rect x="20" y="106" width="134" height="66" rx="14"/>
+    <rect x="20" y="184" width="134" height="66" rx="14"/>
+    <rect x="366" y="106" width="134" height="66" rx="14"/>
+    <rect x="366" y="184" width="134" height="66" rx="14"/>
+  </g>
+  <!-- Icon badges inside nodes -->
+  <rect x="30" y="123" width="32" height="32" rx="9" fill="#241E14" stroke="#6B5322"/>
+  <rect x="30" y="201" width="32" height="32" rx="9" fill="#0E2923" stroke="#1E5E4B"/>
+  <rect x="376" y="123" width="32" height="32" rx="9" fill="#1E1B36" stroke="#493D7A"/>
+  <rect x="376" y="201" width="32" height="32" rx="9" fill="#0D2538" stroke="#1E5578"/>
+
+  <!-- Central Energy Dashboard hub -->
+  <rect x="192" y="110" width="136" height="136" rx="18" fill="url(#h-hub)" stroke="#38BDF8" stroke-width="1.5"/>
+  <rect x="208" y="124" width="104" height="52" rx="10" fill="#0B1220" stroke="#26496B"/>
+  <g stroke="#1E334D" stroke-width="1">
+    <line x1="218" y1="138" x2="302" y2="138"/>
+    <line x1="218" y1="150" x2="302" y2="150"/>
+    <line x1="218" y1="162" x2="302" y2="162"/>
+  </g>
+  <path d="M218 164 L234 158 L248 161 L264 146 L280 149 L298 135 L298 168 L218 168 Z" fill="url(#h-chart)"/>
+  <path d="M218 164 L234 158 L248 161 L264 146 L280 149 L298 135" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="298" cy="135" r="3" fill="#F8FAFC" stroke="#38BDF8" stroke-width="1.5"/>
+
+  <!-- Node icons -->
+  <g fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Solar -->
+    <g transform="translate(46 139)" stroke="#FBBF24">
+      <circle r="4.5"/>
+      <path d="M0-10v2.2m0 15.6V10M-10 0h2.2m15.6 0H10M-7-7l1.6 1.6m10.8 10.8L7 7m0-14-1.6 1.6M-5.4 5.4-7 7"/>
+    </g>
+    <!-- Battery -->
+    <g transform="translate(46 217)" stroke="#34D399">
+      <rect x="-9" y="-5.5" width="16" height="11" rx="2"/>
+      <path d="M9.5-2.5v5M-5 0h3m3 0h3"/>
+    </g>
+    <!-- Grid -->
+    <g transform="translate(392 139)" stroke="#A78BFA">
+      <path d="M0-9.5 L6.5 9.5 M0-9.5 L-6.5 9.5 M-6-3 H6 M-7.5 2.5 H7.5 M-4.5 6 H4.5"/>
+    </g>
+    <!-- Home -->
+    <g transform="translate(392 217)" stroke="#38BDF8">
+      <path d="M-9-1 L0-9 L9-1 M-6.5-2.5 V8.5 H6.5 V-2.5 M-2 8.5 V3 H2 V8.5"/>
+    </g>
+  </g>
+
+  <!-- Node labels -->
+  <g font-family="-apple-system, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif">
+    <g fill="#F8FAFC" font-size="16" font-weight="600">
+      <text x="72" y="137">Solar</text>
+      <text x="72" y="215">Battery</text>
+      <text x="418" y="137">Grid</text>
+      <text x="418" y="215">Home</text>
+    </g>
+    <g fill="#94A3B8" font-size="15.2" font-weight="400">
+      <text x="72" y="156">PV in</text>
+      <text x="72" y="234">In / out</text>
+      <text x="418" y="156">In / out</text>
+      <text x="418" y="234">Load</text>
+    </g>
+    <g text-anchor="middle" font-size="17" font-weight="600">
+      <text x="260" y="204" fill="#F8FAFC">Energy</text>
+      <text x="260" y="226" fill="#38BDF8">Dashboard</text>
+    </g>
+  </g>
+
+  <!-- Three connection mode cards -->
+  <g fill="#131F33" stroke-width="1.3">
+    <rect x="20" y="270" width="152" height="88" rx="14" stroke="#493D7A"/>
+    <rect x="184" y="270" width="152" height="88" rx="14" stroke="#1E5578"/>
+    <rect x="348" y="270" width="152" height="88" rx="14" stroke="#1E5E4B"/>
+  </g>
+  <!-- Top accent bars -->
+  <rect x="31" y="270" width="44" height="3" rx="1.5" fill="#A78BFA"/>
+  <rect x="195" y="270" width="44" height="3" rx="1.5" fill="#38BDF8"/>
+  <rect x="359" y="270" width="44" height="3" rx="1.5" fill="#34D399"/>
+
+  <!-- Mode icons -->
+  <g fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(148 293)" stroke="#A78BFA">
+      <circle cx="-3" cy="-2" r="3.5"/>
+      <path d="M0 0.5 L6.5 7 M4.5 5 L7 2.5"/>
+    </g>
+    <g transform="translate(312 293)" stroke="#38BDF8">
+      <path d="M1.5-7.5 L-5.5 1 H0.5 L-1.5 7.5 L5.5-1 H-0.5 Z"/>
+    </g>
+    <g transform="translate(476 293)" stroke="#34D399">
+      <rect x="-3" y="-7.5" width="6" height="4" rx="1"/>
+      <path d="M0-3.5 V1 M-6 6 V1 H6 V6 M-8.5 6 H-3.5 M3.5 6 H8.5"/>
+    </g>
+  </g>
+
+  <!-- Mode labels -->
+  <g font-family="-apple-system, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif">
+    <g font-size="16" font-weight="600">
+      <text x="31" y="298" fill="#A78BFA">Standard</text>
+      <text x="195" y="298" fill="#38BDF8">Enhanced</text>
+      <text x="359" y="298" fill="#34D399">Local</text>
+    </g>
+    <g fill="#F8FAFC" font-size="15.2" font-weight="500">
+      <text x="31" y="322">~30 s · Cloud</text>
+      <text x="195" y="322">~2-4 s · Cloud</text>
+      <text x="359" y="322">~2 s · No cloud</text>
+    </g>
+    <g fill="#94A3B8" font-size="15.2" font-weight="400">
+      <text x="31" y="342">Official API</text>
+      <text x="195" y="342">App sign-in</text>
+      <text x="359" y="342">Modbus/TCP</text>
+    </g>
+  </g>
+</svg>

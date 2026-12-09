@@ -44,7 +44,6 @@ from .const import (
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_UNKNOWN,
-    ENHANCED_ONLY_DEVICE_TYPES,
     MODE_ENHANCED,
     MODE_LOCAL,
     MODE_STANDARD,
@@ -52,6 +51,7 @@ from .const import (
     get_device_name,
     get_device_type,
     raw_capture_window_open,
+    requires_enhanced_mode,
 )
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
 from .ecoflow.iot_api import IoTApiClient
@@ -109,6 +109,27 @@ class OptionsFlowMixin(_Base):
         if device_type == DEVICE_TYPE_UNKNOWN:
             device_type = device.get("device_type", "")
         return device_type
+
+    @classmethod
+    def _stored_option_label(cls, stored: dict[str, dict[str, Any]], sn: str) -> str:
+        """Label a stored device for the picker without a fresh device list.
+
+        Prefix-derived name first, same order as _device_label: the type
+        table alone would label an ES21 "STREAM AC 5000" and a P231 "Delta 3
+        Series". The marker comes from the same helper the fresh-list label
+        uses, so whether a device came from the fresh list or only from the
+        entry cannot change what it is called.
+        """
+        device_type = cls._stored_device_type(stored, sn)
+        name = get_device_name("", sn) or DEVICE_TYPE_DISPLAY_NAMES.get(
+            device_type, short_serial(sn)
+        )
+        label = f"{name} ({short_serial(sn)}){unsupported_suffix(device_type)}"
+        if device_type == DEVICE_TYPE_POWERSTREAM:
+            label += " - requires Standard Mode"
+        if requires_enhanced_mode(device_type, sn):
+            label += " - requires Enhanced Mode"
+        return label
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -197,10 +218,13 @@ class OptionsFlowMixin(_Base):
             new_mode = user_input.get(CONF_MODE, current_mode)
             selected_sns = user_input.get(CONF_DEVICES, current_device_sns)
 
+            # Stored first, fresh on top: a device the fresh list names keeps
+            # its fresh classification, one it lacks keeps its stored type.
             known_devices = {
                 d["sn"]: d
                 for d in (
-                    self._all_devices or self.config_entry.data.get(CONF_DEVICES, [])
+                    *self.config_entry.data.get(CONF_DEVICES, []),
+                    *self._all_devices,
                 )
             }
             selected_powerstream = any(
@@ -208,8 +232,7 @@ class OptionsFlowMixin(_Base):
                 for sn in selected_sns
             )
             selected_enhanced_only = any(
-                self._stored_device_type(known_devices, sn)
-                in ENHANCED_ONLY_DEVICE_TYPES
+                requires_enhanced_mode(self._stored_device_type(known_devices, sn), sn)
                 for sn in selected_sns
             )
 
@@ -254,42 +277,15 @@ class OptionsFlowMixin(_Base):
                     self._pending_raw_capture = user_input[CONF_RAW_CAPTURE]
                 return self._save_options(new_mode, selected_sns)
 
-        if self._all_devices:
-            device_options = {d["sn"]: _device_label(d) for d in self._all_devices}
-        else:
-            stored = {d["sn"]: d for d in self.config_entry.data.get(CONF_DEVICES, [])}
-            # Prefix-derived name first, same order as _device_label: the
-            # type table alone would label an ES21 "STREAM AC 5000" and a
-            # P231 "Delta 3 Series" whenever this fallback branch renders.
-            # The marker comes from the same helper the fresh-list branch
-            # uses, so which of the two branches rendered cannot change
-            # what a device is called.
-            stored_types = {
-                sn: self._stored_device_type(stored, sn) for sn in current_device_sns
-            }
-            device_options = {
-                sn: (
-                    f"{
-                        get_device_name('', sn)
-                        or DEVICE_TYPE_DISPLAY_NAMES.get(
-                            stored_types[sn], short_serial(sn)
-                        )
-                    }"
-                    f" ({short_serial(sn)})"
-                    f"{unsupported_suffix(stored_types[sn])}"
-                    f"{
-                        ' - requires Standard Mode'
-                        if stored_types[sn] == DEVICE_TYPE_POWERSTREAM
-                        else ''
-                    }"
-                    f"{
-                        ' - requires Enhanced Mode'
-                        if stored_types[sn] in ENHANCED_ONLY_DEVICE_TYPES
-                        else ''
-                    }"
-                )
-                for sn in current_device_sns
-            }
+        stored = {d["sn"]: d for d in self.config_entry.data.get(CONF_DEVICES, [])}
+        device_options = {d["sn"]: _device_label(d) for d in self._all_devices}
+        # Every stored serial is a default of the picker, so every one must
+        # also be an option: Home Assistant rejects a submitted value outside
+        # the options, and a stored device the fresh list does not name made
+        # every save fail and kept a plug from being unticked (#772).
+        for sn in current_device_sns:
+            if sn not in device_options:
+                device_options[sn] = self._stored_option_label(stored, sn)
 
         schema: dict[Any, Any] = {
             vol.Required(CONF_MODE, default=current_mode): vol.In(

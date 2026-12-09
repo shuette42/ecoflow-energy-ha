@@ -39,8 +39,11 @@ Field notes:
 - `plugInInfoPvVol` is the PV input voltage. It is exposed as a
   disabled-by-default diagnostic because the per-string breakdown, not
   the summed voltage, is what users are after.
-- BMS extras such as `cycles` are present in the payload but have no
-  sensor definition yet and are therefore not mapped.
+- Pack temperature, voltage, capacities, cycle count and cell extrema were
+  observed on Stream Max MQTT pushes. Both JSON paths require an explicit
+  integer `num` of 0 for these pack readings. The feed-in power limit is
+  independent of the pack index. `bmsMaxCellTemp` stays unmapped as a second
+  source.
 - The `gridConnection*` keys, `powGetSchuko2` and `relay2Onoff` /
   `relay3Onoff` are the JSON names of fields the protobuf path already
   maps (`grid_connection_power` 616, `grid_connection_vol` 613,
@@ -60,6 +63,7 @@ Field notes:
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -87,6 +91,28 @@ STREAM_HTTP_FIELD_MAP: dict[str, str] = {
     "gridConnectionVol": "ac_voltage_v",
     "gridConnectionAmp": "ac_current_a",
     "gridConnectionFreq": "ac_frequency_hz",
+}
+
+# Readings Enhanced Mode takes from protobuf (the feed-in limit is field
+# 521 there), so a JSON payload fills them in Standard Mode only. Same unit
+# and no scaling, as in the map above.
+_STREAM_PROTO_SHARED_FIELD_MAP: dict[str, str] = {
+    "feedGridModePowLimit": "feed_grid_power_limit_w",
+}
+
+# The battery fields describe the pack identified by `num` in this payload.
+# Pack voltage is reported in mV and converted to V when parsed.
+_STREAM_BATTERY_FIELD_MAP: dict[str, str] = {
+    "temp": "batt_temp_c",
+    "vol": "batt_voltage_v",
+    "remainCap": "batt_remain_cap_mah",
+    "fullCap": "batt_full_cap_mah",
+    "cycles": "bms_cycles",
+    "maxCellVol": "batt_max_cell_vol_mv",
+    "maxCellTemp": "batt_max_cell_temp_c",
+    "minCellTemp": "batt_min_cell_temp_c",
+    "minCellVol": "batt_min_cell_vol_mv",
+    "designCap": "batt_design_cap_mah",
 }
 
 # AC socket relays, the same fields the protobuf path reads as 980 and 982.
@@ -124,15 +150,28 @@ STREAM_FEED_IN_MODE_KEY = "feedGridMode"
 STREAM_FEED_IN_STATE_KEY = "feed_in_control_enabled"
 _FEED_IN_MODE_TO_ENABLED: dict[int, bool] = {2: True, 1: False}
 
+# `gridConnectionSta` arrives as the state name in Standard Mode pushes (#702:
+# `PANEL_GRID_IN` on a STREAM Max; `PANEL_FEED_GRID` on a STREAM Max and a
+# `BK02` Stream Micro). Unrecognized values are reported as unknown.
+STREAM_GRID_STATE_KEY = "gridConnectionSta"
+_GRID_STATE_NAMES: dict[str, str] = {
+    "PANEL_GRID_IN": "grid_in",
+    "PANEL_FEED_GRID": "feed_grid",
+}
+
 
 # Every quota key `parse_stream_quota` reads. Anything else in a push is
 # dropped there, and `unmapped_stream_quota_keys` names it instead.
 _STREAM_READ_KEYS: frozenset[str] = frozenset(
     (
         *STREAM_HTTP_FIELD_MAP,
+        *_STREAM_PROTO_SHARED_FIELD_MAP,
+        *_STREAM_BATTERY_FIELD_MAP,
         *STREAM_HTTP_INT_FIELD_MAP,
         *STREAM_HTTP_RELAY_MAP,
         STREAM_FEED_IN_MODE_KEY,
+        STREAM_GRID_STATE_KEY,
+        "num",
     )
 )
 # A key is reported by name only, and only when it looks like a field name:
@@ -182,6 +221,83 @@ def unmapped_stream_quota_keys(raw: Any) -> tuple[list[str], list[str]]:
     return names, withheld
 
 
+# Push keys whose values the diagnostics download shows (#702). This fixed
+# list lets a Standard Mode download show battery and grid readings alongside
+# their pack index. It excludes `bmsSn` because its value is a serial number.
+STREAM_PUSH_PEEK_KEYS: tuple[str, ...] = (
+    "vol",
+    "temp",
+    "amp",
+    "remainCap",
+    "fullCap",
+    "designCap",
+    "cycles",
+    "cycleSoh",
+    "maxCellTemp",
+    "minCellTemp",
+    "maxCellVol",
+    "minCellVol",
+    "bmsMaxCellTemp",
+    "cellVol",
+    "cellTemp",
+    "num",
+    "f32ShowSoc",
+    "gridConnectionSta",
+    "gridConnectionAmp",
+    "invIl1Rms",
+    "feedGridModePowLimit",
+)
+PEEK_STRING_MAX = 32
+PEEK_LIST_HEAD = 4
+
+
+def _is_number(value: Any) -> bool:
+    """Return True for a finite int or float that is not a bool."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
+
+
+def _peek_value(value: Any) -> Any:
+    """Return a value as the peek shows it, or None to drop it.
+
+    Numbers, bools and strings up to 32 characters pass as they are. A list
+    becomes its length plus its first four finite numbers. NaN, infinity and
+    anything else are dropped.
+    """
+    if isinstance(value, bool) or _is_number(value):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= PEEK_STRING_MAX else None
+    if isinstance(value, list):
+        head = [item for item in value[:PEEK_LIST_HEAD] if _is_number(item)]
+        return {"len": len(value), "head": head}
+    return None
+
+
+def peek_stream_quota_values(raw: Any) -> tuple[dict[str, Any], bool, int | None]:
+    """Return the allow-listed values of a Stream quota push, for diagnostics.
+
+    Returns the present `STREAM_PUSH_PEEK_KEYS` with their shown values,
+    whether `soh` sat in the same payload (the BMS heartbeat it comes from),
+    and the payload's integer `num`, or None. `raw` is the payload the parser
+    reads, already taken out of `param`/`params`.
+    """
+    if not isinstance(raw, dict):
+        return {}, False, None
+    values: dict[str, Any] = {}
+    for key in STREAM_PUSH_PEEK_KEYS:
+        if key not in raw:
+            continue
+        shown = _peek_value(raw[key])
+        if shown is not None:
+            values[key] = shown
+    num = raw.get("num")
+    if isinstance(num, bool) or not isinstance(num, int):
+        num = None
+    return values, "soh" in raw, num
+
+
 def _feed_in_enabled(value: Any) -> bool | None:
     """Return the feed-in state for a `feedGridMode` value, None if unknown.
 
@@ -199,22 +315,19 @@ def _numeric(value: Any) -> float | None:
 
     Booleans are rejected on purpose: `bool` is a subclass of `int` in
     Python and a flag arriving on a power key would otherwise be
-    published as 0 W / 1 W.
+    published as 0 W / 1 W. NaN and infinity are not readings.
     """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    return None
+    return float(value) if _is_number(value) else None
 
 
-def parse_stream_quota(raw: dict) -> dict[str, Any]:
+def parse_stream_quota(raw: dict, *, proto_readings: bool = True) -> dict[str, Any]:
     """Parse a Stream JSON quota payload into flat sensor keys.
 
-    Maps the keys listed in STREAM_HTTP_FIELD_MAP and derives the
-    charge/discharge split from the signed battery power, mirroring what
-    the protobuf parser produces. Unmapped and non-numeric entries are
-    dropped.
+    Both MQTT pushes and HTTP quota responses use the same field maps.
+    The signed battery power also yields separate charge and discharge
+    readings, matching the protobuf parser. `proto_readings=False` skips
+    the pack readings, feed-in limit and grid connection state, which
+    Enhanced Mode reads from protobuf.
     """
     if not isinstance(raw, dict):
         return {}
@@ -227,6 +340,35 @@ def parse_stream_quota(raw: dict) -> dict[str, Any]:
         value = _numeric(raw[quota_key])
         if value is not None:
             result[sensor_key] = value
+
+    if proto_readings:
+        for quota_key, sensor_key in _STREAM_PROTO_SHARED_FIELD_MAP.items():
+            value = _numeric(raw.get(quota_key))
+            if value is not None:
+                result[sensor_key] = value
+
+    if proto_readings and STREAM_GRID_STATE_KEY in raw:
+        state = raw[STREAM_GRID_STATE_KEY]
+        result["grid_connection_state"] = (
+            _GRID_STATE_NAMES.get(state) if isinstance(state, str) else None
+        )
+
+    num = raw.get("num")
+    if proto_readings and type(num) is int and num == 0:
+        for quota_key, sensor_key in _STREAM_BATTERY_FIELD_MAP.items():
+            value = _numeric(raw.get(quota_key))
+            if value is None:
+                continue
+            # A zero on the lifetime cycle counter would register as a reset,
+            # and a fraction is no count (0.4 would round to that zero).
+            if quota_key == "cycles" and (value <= 0 or value != int(value)):
+                continue
+            if quota_key == "vol":
+                result[sensor_key] = value / 1000
+            elif quota_key in ("temp", "maxCellTemp", "minCellTemp"):
+                result[sensor_key] = value
+            else:
+                result[sensor_key] = int(round(value))
 
     for quota_key, sensor_key in STREAM_HTTP_INT_FIELD_MAP.items():
         if quota_key not in raw:

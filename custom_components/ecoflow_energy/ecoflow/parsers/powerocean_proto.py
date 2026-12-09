@@ -24,6 +24,7 @@ from .powerocean_http import (
     _WORK_MODE_MAP,
     EMS_WORK_STATES,
     ENERGY_TOTAL_PLACEHOLDER_WH,
+    MAX_PACKS,
     PARALLEL_UNIT_MAX,
     drop_invalid_percentages,
 )
@@ -198,6 +199,9 @@ EMS_CHANGE_TO_SENSOR: dict[str, str] = {
     "eth_wan_stat": "ethernet_status",
     "iot_4g_sta": "cellular_status",
     "grid_is_energized": "grid_is_energized",
+    # Field 152, integer percent as sent (no scaling); the same key the
+    # Standard Mode quota `emsCtrlLedBright` fills (Discussion #638).
+    "ems_ctrl_led_bright": "ems_led_brightness",
     "ems_work_state": "ems_work_state",
     # Previously undecoded, both cmd_id=8 fields.
     "ems_sg_ready_en": "ems_sg_ready_enabled",
@@ -592,7 +596,7 @@ def remap_bp_keys(
         len(all_packs),
         len(real_packs),
     )
-    for pos, pack_data in enumerate(real_packs[:5], 1):
+    for pos, pack_data in enumerate(real_packs[:MAX_PACKS], 1):
         # Stable pack numbering via SN. Mid-session the device sends one
         # pack per heartbeat, so positional indexing would assign every pack
         # to pack1; using bp_sn as key gives each physical battery a
@@ -613,7 +617,7 @@ def remap_bp_keys(
         else:
             # No SN available - fall back to positional index
             idx = pos
-        if idx > 5:
+        if idx > MAX_PACKS:
             continue
         prefix = f"pack{idx}"
         for proto_key, sensor_suffix in BP_PACK_SENSOR_MAP.items():
@@ -835,6 +839,94 @@ def remap_heating_rod_power_source_keys(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# --- PowerHeat heat pump on the PowerOcean Plus (211/1 and 96/41, #707) ---
+
+# (sub-message, field) -> key. Each reading was matched to the app on one
+# PowerOcean Plus at one moment, with the neighbouring frames agreeing. The
+# zones' field 2 is a stored set point that does not match the app and is not
+# read; the report's serial and its state fields are not read either.
+HEATPUMP_TEMP_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("hp_master", "temp_ambient", "heatpump_outdoor_temp_c"),
+    ("hp_master", "temp_inlet", "heatpump_return_temp_c"),
+    ("hp_master", "temp_outlet", "heatpump_flow_temp_c"),
+    ("sector_a", "temp_curr", "heatpump_zone_a_temp_c"),
+    ("sector_b", "temp_curr", "heatpump_zone_b_temp_c"),
+    ("sector_dhw", "temp_target", "heatpump_hot_water_target_temp_c"),
+    ("sector_dhw", "temp_curr", "heatpump_hot_water_temp_c"),
+)
+HEATPUMP_TEMP_KEYS: tuple[str, ...] = tuple(key for _, _, key in HEATPUMP_TEMP_FIELDS)
+HEATPUMP_POWER_KEY = "heatpump_power_w"
+HEATPUMP_KEYS: frozenset[str] = frozenset((*HEATPUMP_TEMP_KEYS, HEATPUMP_POWER_KEY))
+
+# The coordinator's note that a 211/1 report arrived. Not a reading:
+# `_apply_data` pops it before the store and restarts the heat pump clock.
+HEATPUMP_REPORT_KEY = "heatpump_report_seen"
+
+# Outside this range a temperature is a placeholder, not a reading: a heat
+# pump on another PowerOcean model sends -3270.0 for a zone it does not use.
+_HEATPUMP_TEMP_MIN_C = -50.0
+_HEATPUMP_TEMP_MAX_C = 120.0
+
+
+def remap_heatpump_keys(raw: dict[str, Any]) -> dict[str, float | None]:
+    """Remap a PowerHeat report (cmd_func 211, cmd_id 1).
+
+    The seven temperatures are floats in degC as sent. A field left out of a
+    sub-message that is present reads 0.0: the device sends a full report on
+    every push and its encoder omits a zero (the outdoor temperature went
+    missing for minutes while it sat between 0.2 and 0.3 degC). A sub-message
+    that is absent from this full report publishes `None` for its keys, so a
+    zone reported before and gone now reads unknown instead of keeping its
+    last value. A value outside -50 to 120 degC is published as `None` too.
+    The coordinator drops a `None` for a key that never held a value.
+
+    The omitted-zero rule holds only inside a sub-message that carries at
+    least one of its temperatures on the wire: one with a switch state alone
+    publishes nothing for its keys, and a report without any temperature on
+    the wire publishes nothing at all, so it neither reads 0.0 nor restarts
+    the heat pump clock.
+    """
+    sent = {
+        sub_name: {f for s, f, _ in HEATPUMP_TEMP_FIELDS if s == sub_name} & sub.keys()
+        for sub_name in {s for s, _, _ in HEATPUMP_TEMP_FIELDS}
+        if isinstance(sub := raw.get(sub_name), dict)
+    }
+    if not any(sent.values()):
+        return {}
+    result: dict[str, float | None] = {}
+    for sub_name, field_name, key in HEATPUMP_TEMP_FIELDS:
+        sub = raw.get(sub_name)
+        if not isinstance(sub, dict):
+            result[key] = None
+            continue
+        if not sent[sub_name]:
+            continue
+        value = sub.get(field_name, 0.0)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        value = float(value)
+        if not _HEATPUMP_TEMP_MIN_C <= value <= _HEATPUMP_TEMP_MAX_C:
+            result[key] = None
+        else:
+            result[key] = value
+    return result
+
+
+def remap_heatpump_power(raw: dict[str, Any]) -> dict[str, float]:
+    """Remap a PowerHeat power report (cmd_func 96, cmd_id 41).
+
+    `hp_pwr` is the pump's power in W as sent. Present report, absent field
+    reads 0.0 (the encoder omits a zero); no report part, nothing.
+    """
+    energy = raw.get("hp_energy")
+    if not isinstance(energy, dict):
+        return {}
+    value = energy.get("hp_pwr", 0.0)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return {}
+    return {HEATPUMP_POWER_KEY: float(value)}
+
+
 EV_CHARGING_TO_SENSOR: dict[str, str] = {
     "ev_pwr": "ev_charge_power_w",
     "ev_charging_energy": "ev_session_energy_wh",
@@ -860,6 +952,30 @@ _EV_CHARGE_STATUS_MAP: dict[str, str] = {
 _EV_NO_VEHICLE = "-1"
 
 
+# The wallbox settings the same report carries (#731), each the read-back of
+# one write the app makes (`build_wallbox_param_set_payload`). Integers and
+# booleans, never floats: a switch compares them as they are.
+_EV_SETTING_KEYS: dict[str, str] = {
+    "ev_plug_and_play": "ev_plug_and_play",
+    "work_mode": "ev_charge_mode_raw",
+    "use_grid_first": "ev_battery_discharge_block",
+    "switch_bits": "ev_continuous_charging",
+}
+
+
+def _ev_setting_value(proto_key: str, value: int) -> bool | int:
+    """Type one wallbox setting: the mode stays a number, the rest on/off.
+
+    Continuous charging is bit 0 of the switch bits; no other bit was ever
+    seen set on this wallbox, and none of them is this switch.
+    """
+    if proto_key == "work_mode":
+        return value
+    if proto_key == "switch_bits":
+        return bool(value & 1)
+    return value != 0
+
+
 def remap_ev_charging_keys(raw: dict[str, Any]) -> dict[str, Any]:
     """Remap a PowerPulse charging report (cmd_func 209, cmd_id 8).
 
@@ -871,13 +987,24 @@ def remap_ev_charging_keys(raw: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
 
     for proto_key, value in raw.items():
+        if proto_key == "ev_sn":
+            if isinstance(value, str) and value:
+                result["ev_charger_sn"] = value
+            continue
+        setting_key = _EV_SETTING_KEYS.get(proto_key)
+        if setting_key is not None:
+            if type(value) is int:
+                result[setting_key] = _ev_setting_value(proto_key, value)
+            continue
         sensor_key = EV_CHARGING_TO_SENSOR.get(proto_key)
         if sensor_key is None:
             continue
         if sensor_key == "ev_charge_status":
             mapped = _EV_CHARGE_STATUS_MAP.get(str(value))
             # An unknown state would crash the enum sensor with "not in list
-            # of options", so it is dropped rather than passed through.
+            # of options", so it is dropped rather than passed through. The
+            # last known status therefore stays in place for every later
+            # reader of it.
             if mapped is not None:
                 result[sensor_key] = mapped
             continue

@@ -19,10 +19,12 @@ from ..const import (
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_WAVE3,
     DOMAIN,
+    HEATPUMP_STALE_THRESHOLD_S,
     POWEROCEAN_SCHEDULE_ARMED_LATCH_S,
     POWERPULSE2_CHARGE_ACTION_CONFIRMED,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     STREAM_OWN_UNIT_ENTRY_HOLD_S,
+    is_delta3_ultra,
     remaining_time_is_battery_only,
 )
 from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
@@ -30,12 +32,16 @@ from ..ecoflow.parsers.powerocean_proto import (
     EMS_CHANGE_DEV_SOC_KEY,
     HEATING_ROD_BARE_SHARE_REPORT_KEY,
     HEATING_ROD_POWER_SOURCE_TO_SENSOR,
+    HEATPUMP_KEYS,
+    HEATPUMP_POWER_KEY,
+    HEATPUMP_REPORT_KEY,
 )
 from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_POWER_KEY,
     RELAYED_WALLBOX_SETTINGS_KEY,
 )
 from ..ecoflow.parsers.stream_ac5000_proto import (
+    SOLAR_CLAMP_POWER_KEY,
     UNIT_POWER_BY_SN_KEY,
     UNIT_PV_BY_SN_KEY,
     UNIT_PV_ENTRY_SOC_KEY,
@@ -97,6 +103,71 @@ else:
 
 class StateApplyMixin(_Base):
     """Mixin applying parsed data to coordinator state."""
+
+    # Set in the coordinator's __init__ (#707).
+    _heatpump_report_ts: float | None
+
+    def _resolve_heatpump_clock(self, parsed: dict[str, Any], now: float) -> bool:
+        """Keep a PowerHeat's readings tied to its own report (#707).
+
+        A 211/1 report restarts the clock. Its power travels on 96/41, which
+        is kept only while that clock runs: a PowerOcean without a heat pump
+        may still send 96/41, and a power reading must not outlive the pump.
+        Once no report arrived for `HEATPUMP_STALE_THRESHOLD_S`, every heat
+        pump reading in the store is written as `None` so it reads unknown.
+        Removing the key would not do that: a sensor with no key falls back
+        to its restored value. Expiry is checked before a new report restarts
+        the clock, so a reading from before the silence never survives it.
+        A `None` for a key that never held a value is dropped: it would create
+        an entity that has never shown anything. Returns True when it dropped
+        a reading.
+        """
+        report = parsed.pop(HEATPUMP_REPORT_KEY, None) is not None
+        expired = self._expired_heatpump_readings(now)
+        if report:
+            self._heatpump_report_ts = now
+        dropped = False
+        if self._heatpump_report_ts is None:
+            dropped = parsed.pop(HEATPUMP_POWER_KEY, None) is not None
+        for key, value in expired.items():
+            parsed.setdefault(key, value)
+        for key in HEATPUMP_KEYS:
+            if key in parsed and parsed[key] is None and key not in self._device_data:
+                del parsed[key]
+                dropped = True
+        return dropped
+
+    def _expired_heatpump_readings(self, now: float) -> dict[str, None]:
+        """Stop the heat pump clock once it ran out, and name what to clear.
+
+        Returns a `None` for every heat pump reading the store holds when the
+        last report is older than `HEATPUMP_STALE_THRESHOLD_S`, else nothing.
+        """
+        if (
+            self._heatpump_report_ts is None
+            or now - self._heatpump_report_ts <= HEATPUMP_STALE_THRESHOLD_S
+        ):
+            return {}
+        self._heatpump_report_ts = None
+        return {key: None for key in HEATPUMP_KEYS if key in self._device_data}
+
+    def _expire_heatpump_on_timer(self, now: float) -> bool:
+        """Clear the heat pump readings when no frame arrives to do it (#707).
+
+        Called from the periodic availability check, so a heat pump that went
+        silent together with everything else still turns unknown. Writes both
+        stores, like `_drop_connection_bound_values`; the caller notifies.
+        """
+        cleared = self._expired_heatpump_readings(now)
+        changed = False
+        for key in cleared:
+            if self._device_data.get(key) is None:
+                continue
+            self._device_data[key] = None
+            if self.data is not None and key in self.data:
+                self.data[key] = None
+            changed = True
+        return changed
 
     def _resolve_bare_share_report(self, parsed: dict[str, Any]) -> bool:
         """Turn a bare heating rod share report into 0 W shares, or into nothing.
@@ -821,6 +892,10 @@ class StateApplyMixin(_Base):
         # Without this, the parser overwrites the derived state on every EMS
         # report, causing ~250 false transitions/day (#50).
         parsed.pop("batt_charge_discharge_state", None)
+        if self._resolve_heatpump_clock(parsed, now) and not parsed:
+            # A heat pump power report with no heat pump report behind it
+            # carries nothing to apply (#707).
+            return
         if self._resolve_bare_share_report(parsed) and not parsed:
             # A bare heating rod share report while the rod's power is unknown
             # or above 0 W carries nothing to apply: no listener call, no
@@ -851,6 +926,13 @@ class StateApplyMixin(_Base):
             return
         self._resolve_soc(parsed)
         self._resolve_battery_only_remaining_time(parsed)
+        # DELTA 3 Ultra Plus (#791): a report may leave charging without a
+        # minutes value, which the parser cannot clear.
+        if is_delta3_ultra(self.device_sn) and parsed.get("chg_dsg_state") in (
+            "idle",
+            "discharging",
+        ):
+            parsed.setdefault("chg_remain_time_min", None)
         self._resolve_schedule_armed(parsed)
         self._resolve_wallbox_charge_mode(parsed, now)
         self._resolve_pending_write(parsed)
@@ -895,6 +977,23 @@ class StateApplyMixin(_Base):
         if self.device_type == DEVICE_TYPE_SMARTPLUG:
             self._hold_plug_current_while_off(parsed)
 
+        # STREAM AC 5000 only (#596): the clamp key exists in no other
+        # device's parser or power map. The parser fills the Dual CT solar
+        # clamp reading with 0 W whenever `f11` arrives: the night zero on a
+        # unit with a clamp, and nothing at all on a unit without one. The
+        # zero is kept only once the clamp's counter is known to the
+        # integrator, which is from the first non-zero reading on and survives
+        # a restart through the integrator state, so a unit with no clamp gets
+        # neither the key nor the counter.
+        clamp_energy_key = self._power_to_energy.get(SOLAR_CLAMP_POWER_KEY)
+        if (
+            self.device_type == DEVICE_TYPE_STREAM_AC5000
+            and clamp_energy_key is not None
+            and parsed.get(SOLAR_CLAMP_POWER_KEY) == 0
+            and self._energy_integrator.get_total(clamp_energy_key) is None
+        ):
+            parsed.pop(SOLAR_CLAMP_POWER_KEY)
+
         self._note_value_change(parsed)
 
         self._device_data.update(parsed)
@@ -930,8 +1029,12 @@ class StateApplyMixin(_Base):
                 and isinstance(v, (int, float))
             )
 
-        # Derive battery charge/discharge state from actual power (#50).
-        self._derive_battery_state()
+        # Derive battery charge/discharge state from actual power (#50). A
+        # heat pump report alone carries no battery power, and arriving about
+        # once a second it would fill the rolling average with the cached
+        # value (#707).
+        if not parsed.keys() <= HEATPUMP_KEYS:
+            self._derive_battery_state()
 
         # Integrate power → energy via Riemann sum
         self._integrate_energy(parsed)
@@ -1182,6 +1285,20 @@ class StateApplyMixin(_Base):
         if key not in self._energy_integrator_keys:
             return
         self._energy_integrator.restore_total(key, total_kwh)
+        # A frame applied before this sensor was added (an accessory counter
+        # waits for its first reading) may already have published the stale
+        # file total. Republish the raised total, so the first state Home
+        # Assistant writes is never below the restored one (#596).
+        published = self._device_data.get(key)
+        total = self._energy_integrator.get_total(key)
+        if (
+            isinstance(published, (int, float))
+            and total is not None
+            and round(total, 2) > published
+        ):
+            self._device_data[key] = round(total, 2)
+            if self.data is not None and key in self.data:
+                self.data[key] = round(total, 2)
 
     @property
     def _energy_integrator_keys(self) -> set[str]:
@@ -1342,6 +1459,19 @@ class StateApplyMixin(_Base):
             power_w = parsed.get(power_key)
             if power_w is not None:
                 total = self._energy_integrator.integrate(energy_key, abs(power_w))
+                # Never 0.0 as the first published total of the solar clamp
+                # counter, the one counter whose sensor is created on its
+                # first reading: Home Assistant reads a later 0.0 on a
+                # total_increasing sensor as a meter reset (#596). The counter
+                # appears once it reaches 0.01 kWh. Every other counter keeps
+                # publishing its total, 0.0 included.
+                if (
+                    power_key == SOLAR_CLAMP_POWER_KEY
+                    and total is not None
+                    and round(total, 2) <= 0
+                    and energy_key not in self._device_data
+                ):
+                    continue
             elif energy_key in parsed:
                 # F5 (plan-051-052-energy-guards review): the energy key can
                 # arrive without its power key (e.g.

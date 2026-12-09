@@ -263,6 +263,10 @@ _SN_PREFIX_MAP = {
     # `_SN_PREFIX_EXCLUDED_KEYS`. (#216)
     "D3N1": DEVICE_TYPE_DELTA3,
     "P321": DEVICE_TYPE_DELTA3,
+    # DELTA 3 Classic, listed beside P321 in the EcoFlow app's device list.
+    # The owner's P322 Enhanced Mode diagnostics carry Delta 3 status (254/21),
+    # CMS heartbeat (32/2), and BMS heartbeat (32/50) messages (#747).
+    "P322": DEVICE_TYPE_DELTA3,
     # DELTA 3 Plus. Reported as unsupported by an owner whose capture then
     # showed the existing Delta 3 parser reading his unit completely: the
     # three message types this generation uses are all there, and the values
@@ -288,6 +292,15 @@ _SN_PREFIX_MAP = {
     # AC input passed through to a ~70 W load, a phone on USB-C) and to a
     # 7-cell pack. Read-only on the same terms as the RIVER 3.
     "R631": DEVICE_TYPE_DELTA3,
+    # RIVER 3 Plus Wireless (#704). Its own recording shows the same
+    # 254/21, 32/2 and 32/50 frames. Read-only on the RIVER 3 terms.
+    "R635": DEVICE_TYPE_DELTA3,
+    # DELTA 3 Ultra Plus (#791), routed on its own recording: the same 254/21,
+    # 32/2 and 32/50 frames, and the values check each other (53.2 V over 16
+    # cells inside the reported cell range, 53945 of 59960 mAh against 90 %,
+    # 60000 mAh design). Not yet compared with the app. Read-only, see
+    # `_SN_PREFIX_EXCLUDED_KEYS`.
+    "D511": DEVICE_TYPE_DELTA3,
     # RIVER 2 Max (#585), routed on its own recording: one unit in Enhanced
     # Mode pushes the Delta 2 JSON, dotted `pd.`, `inv.` and `bms_bmsStatus.`
     # keys on `/app/device/property/{sn}` and the same keys in a latestQuotas
@@ -307,8 +320,10 @@ _SN_PREFIX_MAP = {
     # it shares the Stream parser but gets a reduced entity set (see
     # STREAM_MICRO_EXCLUDED_KEYS). BK02 is the same product in the app's
     # device list (#674); it pushes in Standard Mode, so it is not Enhanced-only.
+    # N011 is the US variant (120 V / 60 Hz, #726).
     "BK01": DEVICE_TYPE_STREAM,
     "BK02": DEVICE_TYPE_STREAM,
+    "N011": DEVICE_TYPE_STREAM,
     "BK11": DEVICE_TYPE_STREAM,
     "BK12": DEVICE_TYPE_STREAM,
     "BK31": DEVICE_TYPE_STREAM,
@@ -345,6 +360,8 @@ _SN_PREFIX_MAP = {
     # product name empty like every other BK prefix, so without this entry
     # the unit is classified by name alone and skipped as unsupported.
     "BK21": DEVICE_TYPE_SMART_METER,
+    # Dual CT uses the same telemetry fields and native counter record (#596).
+    "ES81": DEVICE_TYPE_SMART_METER,
     # Single Axis Solar Tracker (#339). Both prefixes map to the one type:
     # the app registry keys `HZ31` (`product_st_fd100`) and `S02F`
     # (`product_st_sp002`) to the same productType 31, and a reporter
@@ -373,7 +390,9 @@ _SN_PREFIX_MAP = {
     "C374": DEVICE_TYPE_POWERPULSE2,
     # PowerPulse 2 (#446): a suspended 2/33 heartbeat and an overnight charge
     # read through the same map; power and session energy matched the app.
-    # Read-only until a write is confirmed (POWERPULSE_CONTROL_PREFIXES).
+    # Controls through one PowerOcean since #725 (app writes read back for the
+    # maximum and custom current up to 32 A and for start/stop); no own-topic
+    # route and no settings or display controls (POWERPULSE_CONTROLS).
     "C371": DEVICE_TYPE_POWERPULSE2,
     # Ocean 2 (#145). Mapped from a 16 h capture on the reporter's own unit
     # and confirmed against a seven hour recording from a second, unrelated
@@ -434,15 +453,21 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     # A base DELTA 3 reports an empty product name through the app API, same
     # as the BK series below (#182).
     "P231": "DELTA 3",
+    # The app API returns an empty product name for P322 DELTA 3 Classic (#747).
+    "P322": "DELTA 3 Classic",
     # Same empty product name from the app API as the base model above.
     "P351": "DELTA 3 Plus",
-    # RIVER 3 family, each on its own recording (#296).
+    # RIVER 3 family, each on its own recording (#296, R635: #704).
     "R655": "RIVER 3",
     "R631": "RIVER 3 Plus",
+    "R635": "RIVER 3 Plus Wireless",
+    # DELTA 3 Ultra Plus (#791).
+    "D511": "DELTA 3 Ultra Plus",
     # The app API reports an empty product name for it (#585).
     "R611": "RIVER 2 Max",
     "BK01": "Stream Micro",
     "BK02": "Stream Micro",
+    "N011": "Stream Micro",
     "BK11": "Stream Ultra",
     "BK12": "Stream Pro",
     "BK31": "Stream AC Pro",
@@ -452,6 +477,7 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     "ES22": "STREAM AC 5000",
     "ES21": "STREAM 5000",
     "BK21": "Smart Meter",
+    "ES81": "Smart Meter Dual CT",
     "RE11": "Ocean 2",
     "RE17": "Ocean 2",
     "RE41": "Ocean 2 Plus",
@@ -563,6 +589,18 @@ def powerocean_soc_surplus_field(sn: str) -> str:
         if prefix.startswith(family):
             return surplus_field
     return "both"
+
+
+# PowerOcean prefixes whose LED brightness write (cmd 96/119) is on record.
+# Only an HJ31 has a recorded app write with acknowledgement and read-back
+# (Discussion #638); other prefixes stay read-only until a frame of their own
+# shows the same write.
+POWEROCEAN_LED_WRITE_PREFIXES: tuple[str, ...] = ("HJ31",)
+
+
+def supports_powerocean_led_write(sn: str) -> bool:
+    """Return True when this PowerOcean gets the LED brightness number."""
+    return bool(sn) and sn[:4].upper() in POWEROCEAN_LED_WRITE_PREFIXES
 
 
 def schedule_power_min_w(online_battery_packs: int | None) -> int:

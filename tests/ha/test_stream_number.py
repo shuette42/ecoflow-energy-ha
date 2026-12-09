@@ -78,20 +78,31 @@ class TestStreamNumberDefs:
         keys = {d.key for d in defs}
         assert "backup_reserve" in keys
 
-    def test_ac_pro_controls_are_bk31_only(self):
-        bk31 = _get_number_defs(DEVICE_TYPE_STREAM, "BK31TEST00000001")
-        other = _get_number_defs(DEVICE_TYPE_STREAM, "BK11TEST00000001")
-        stream_pro = _get_number_defs(DEVICE_TYPE_STREAM, "BK12TEST00000001")
+    @pytest.mark.parametrize(
+        ("prefix", "enhanced", "expected"),
+        [
+            ("BK31", True, _AC_PRO_NUMBER_KEYS | {"backup_reserve"}),
+            ("BK31", False, _AC_PRO_NUMBER_KEYS | {"backup_reserve"}),
+            # The LED alone, Enhanced Mode only (#753).
+            ("BK11", True, {"led_brightness"}),
+            ("BK11", False, set()),
+            ("BK61", True, {"led_brightness"}),
+            ("BK61", False, set()),
+            ("BK12", True, set()),
+            ("BK41", True, set()),
+            ("BK51", True, set()),
+            ("", True, set()),
+        ],
+    )
+    def test_numbers_follow_the_control_table(
+        self, prefix: str, enhanced: bool, expected: set[str]
+    ) -> None:
+        serial = f"{prefix}TEST00000001" if prefix else ""
+        defs = _get_number_defs(DEVICE_TYPE_STREAM, serial, enhanced_mode=enhanced)
+        assert {definition.key for definition in defs} == expected
 
-        assert stream_pro == []
-        assert {definition.key for definition in bk31} == {
-            "stream_charge_limit",
-            "stream_discharge_limit",
-            "led_brightness",
-            "backup_reserve",
-        }
-        # The Backup Reserve number follows the same gate (#561).
-        assert other == []
+    def test_a_micro_filter_keeps_nothing_of_a_led_only_row(self):
+        other = _get_number_defs(DEVICE_TYPE_STREAM, "BK01TEST00000001")
         assert filter_defs_for_serial(other, "BK01TEST00000001") == []
 
     def test_an_unknown_serial_gets_no_write_entities(self):
@@ -376,6 +387,37 @@ class TestStreamLedBrightnessSet:
         assert not isinstance(err.value, ValueError)
         coordinator.async_send_proto_set_command.assert_not_called()
         assert coordinator.data["led_brightness"] == 70
+
+    @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
+    async def test_an_acknowledged_write_leaves_the_reported_level_alone(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        prefix: str,
+    ) -> None:
+        """On the Ultra and Ultra X the write is a test whose proof is the
+        read-back: only field 994 moves the shared level, the number holds the
+        requested value for itself during the short lock."""
+        enhanced_config_entry.add_to_hass(hass)
+        device = {**MOCK_STREAM_DEVICE, "sn": f"{prefix}TEST00000001"}
+        coordinator = EcoFlowDeviceCoordinator(hass, enhanced_config_entry, device)
+        coordinator._device_data = {"led_brightness": 70}
+        coordinator.async_set_updated_data(dict(coordinator._device_data))
+        definition = next(
+            item for item in STREAM_NUMBERS if item.key == "led_brightness"
+        )
+        entity = EcoFlowNumber(coordinator, definition)
+        entity.async_write_ha_state = MagicMock()  # type: ignore[misc]
+        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+
+        await entity.async_set_native_value(10)
+
+        assert entity.native_value == 10
+        assert coordinator.device_data["led_brightness"] == 70
+        assert coordinator.data["led_brightness"] == 70
+        entity._optimistic_lock_until = 0.0
+        entity._handle_coordinator_update()
+        assert entity.native_value == 70
 
 
 class TestStreamSocLimitSet:

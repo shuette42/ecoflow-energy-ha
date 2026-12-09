@@ -240,6 +240,14 @@ SMART_METER_DEVICE = {
     "online": 1,
 }
 
+SMART_METER_DUAL_DEVICE = {
+    "sn": "ES81TEST00000001",
+    "name": "Smart Meter Dual CT",
+    "product_name": "",
+    "device_type": "smart_meter",
+    "online": 1,
+}
+
 SOLAR_TRACKER_DEVICE = {
     "sn": "HZ31TEST00000001",
     "name": "Solar Tracker",
@@ -312,6 +320,11 @@ ENHANCED_ONLY_DEVICE_CASES = [
         SMART_METER_DEVICE,
         "Smart Meter (0001) (BK21...0001) - requires Enhanced Mode",
         id="smart_meter",
+    ),
+    pytest.param(
+        SMART_METER_DUAL_DEVICE,
+        "Smart Meter Dual CT (0001) (ES81...0001) - requires Enhanced Mode",
+        id="smart_meter_dual",
     ),
     pytest.param(
         SOLAR_TRACKER_DEVICE,
@@ -2860,6 +2873,25 @@ class TestDeviceLabel:
         label = _device_label({"sn": "HW52FAKE00000001", "online": 0})
         assert label == "HW52...0001 (offline)"
 
+    @pytest.mark.parametrize(
+        ("sn", "flagged"),
+        [
+            ("D511TEST00000001", True),
+            ("D361TEST00000001", False),
+            ("P231TEST00000001", False),
+            ("P351TEST00000001", False),
+            ("R655TEST00000001", False),
+        ],
+    )
+    def test_delta3_ultra_requires_enhanced_mode(self, sn: str, flagged: bool) -> None:
+        """Only the DELTA 3 Ultra Plus of the Delta 3 family is Enhanced-only (#791)."""
+        from custom_components.ecoflow_energy.config_flow_setup import _device_label
+        from custom_components.ecoflow_energy.const import requires_enhanced_mode
+
+        label = _device_label({"sn": sn, "online": 1, "device_type": "delta3"})
+        assert ("requires Enhanced Mode" in label) is flagged
+        assert requires_enhanced_mode("delta3", sn) is flagged
+
     def test_short_sn_not_truncated(self) -> None:
         """SNs of 8 characters or fewer are used verbatim."""
         from custom_components.ecoflow_energy.config_flow_setup import _device_label
@@ -3447,3 +3479,238 @@ class TestSecretFieldsAreMasked:
             validator = schema[marker]
             assert isinstance(validator, TextSelector)
             assert validator.config["type"] == "password"
+
+
+# ===========================================================================
+# Options: a stored device the fresh device list no longer names (#772)
+# ===========================================================================
+_STREAM_772 = {
+    "sn": "ES21TEST00000001",
+    "name": "STREAM 5000",
+    "product_name": "STREAM 5000",
+    "device_type": "stream_ac5000",
+    "online": 1,
+}
+_PLUG_KEEP_772 = {
+    "sn": "HW52TEST0000000A",
+    "name": "Smart Plug",
+    "product_name": "Smart Plug",
+    "device_type": "smartplug",
+    "online": 1,
+}
+_PLUG_DROP_772 = {
+    "sn": "HW52TEST0000000B",
+    "name": "Smart Plug",
+    "product_name": "Smart Plug",
+    "device_type": "smartplug",
+    "online": 0,
+}
+_DELTA_772 = {
+    "sn": "R351TEST00000001",
+    "name": "Delta 2 Max",
+    "product_name": "Delta 2 Max",
+    "device_type": "delta",
+    "online": 1,
+}
+
+_FETCH_APP_772 = (
+    "custom_components.ecoflow_energy.config_flow_options._async_fetch_app_devices"
+)
+_FETCH_DEV_772 = (
+    "custom_components.ecoflow_energy.config_flow_options.IoTApiClient.get_device_list"
+)
+
+
+class TestOptionsKeepStoredDevicesSelectable:
+    """The device picker offers every device the entry already holds.
+
+    #772: the fresh account list lacked a device the entry stored. The picker
+    started with a selection that was not among its options, Home Assistant
+    rejected every save with the list of allowed serials, and a plug could
+    neither be unticked nor deleted.
+    """
+
+    def _app_entry(self, hass: HomeAssistant) -> MockConfigEntry:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "secret",
+                CONF_USER_ID: "uid123",
+                CONF_DEVICES: [_STREAM_772, _PLUG_KEEP_772, _PLUG_DROP_772, _DELTA_772],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        return entry
+
+    async def test_stored_device_missing_from_list_is_offered(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = self._app_entry(hass)
+        with patch(
+            _FETCH_APP_772,
+            new_callable=AsyncMock,
+            return_value=[_STREAM_772, _PLUG_KEEP_772, _PLUG_DROP_772],
+        ):
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+
+        schema = result["data_schema"]
+        assert schema is not None
+        options = schema.schema[CONF_DEVICES].config["options"]
+        values = [o["value"] for o in options]
+        assert values == [
+            _STREAM_772["sn"],
+            _PLUG_KEEP_772["sn"],
+            _PLUG_DROP_772["sn"],
+            _DELTA_772["sn"],
+        ]
+        # The stored device is named the way the stored-list fallback names it.
+        assert options[3]["label"] == "Delta 2 Max (R351...0001)"
+
+    async def test_untick_a_plug_saves_and_keeps_the_unlisted_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = self._app_entry(hass)
+        with patch(
+            _FETCH_APP_772,
+            new_callable=AsyncMock,
+            return_value=[_STREAM_772, _PLUG_KEEP_772, _PLUG_DROP_772],
+        ):
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            # The frontend submits the stored selection minus the unticked
+            # plug, so the unlisted Delta is still in the value.
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {
+                    CONF_MODE: MODE_ENHANCED,
+                    CONF_DEVICES: [
+                        _STREAM_772["sn"],
+                        _PLUG_KEEP_772["sn"],
+                        _DELTA_772["sn"],
+                    ],
+                    CONF_RAW_CAPTURE: False,
+                },
+            )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.data[CONF_DEVICES] == [_STREAM_772, _PLUG_KEEP_772, _DELTA_772]
+
+    # An unknown serial prefix, so only the record decides the type: a known
+    # prefix classifies by serial alone and would hide which record was read.
+    _UNKNOWN_SN_772 = "ZZ99TEST00000001"
+
+    def _entry_with_unknown_prefix(
+        self, hass: HomeAssistant, stored_type: str
+    ) -> MockConfigEntry:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "secret",
+                CONF_USER_ID: "uid123",
+                CONF_DEVICES: [
+                    _PLUG_KEEP_772,
+                    {
+                        "sn": self._UNKNOWN_SN_772,
+                        "name": "",
+                        "product_name": "",
+                        "device_type": stored_type,
+                        "online": 1,
+                    },
+                ],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        return entry
+
+    async def _submit_enhanced(
+        self, hass: HomeAssistant, entry: MockConfigEntry, fresh: list[dict[str, Any]]
+    ) -> ConfigFlowResult:
+        with patch(_FETCH_APP_772, new_callable=AsyncMock, return_value=fresh):
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            return await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {
+                    CONF_MODE: MODE_ENHANCED,
+                    CONF_DEVICES: [_PLUG_KEEP_772["sn"], self._UNKNOWN_SN_772],
+                    CONF_RAW_CAPTURE: False,
+                },
+            )
+
+    async def test_unlisted_device_keeps_its_stored_type_for_validation(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A stored PowerStream the fresh list lacks still blocks Enhanced."""
+        entry = self._entry_with_unknown_prefix(hass, "powerstream")
+        before = dict(entry.data)
+
+        result = await self._submit_enhanced(hass, entry, [_PLUG_KEEP_772])
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "powerstream_requires_standard"}
+        assert entry.data == before
+
+    async def test_listed_device_is_validated_by_its_fresh_record(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The fresh record wins over the stored one for a listed device."""
+        entry = self._entry_with_unknown_prefix(hass, "powerstream")
+        fresh_record = {
+            "sn": self._UNKNOWN_SN_772,
+            "name": "",
+            "product_name": "",
+            "device_type": "smartplug",
+            "online": 1,
+        }
+
+        result = await self._submit_enhanced(
+            hass, entry, [_PLUG_KEEP_772, fresh_record]
+        )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.data[CONF_DEVICES][1] == fresh_record
+
+    async def test_developer_list_missing_a_stored_device_still_saves(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_ACCESS_KEY: "ak",
+                CONF_SECRET_KEY: "sk",
+                CONF_MODE: MODE_STANDARD,
+                CONF_DEVICES: [_PLUG_KEEP_772, _PLUG_DROP_772],
+            },
+            unique_id="ak",
+        )
+        entry.add_to_hass(hass)
+        with patch(
+            _FETCH_DEV_772,
+            new_callable=AsyncMock,
+            return_value=[
+                {"sn": _PLUG_KEEP_772["sn"], "productName": "Smart Plug", "online": 1}
+            ],
+        ):
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {
+                    CONF_MODE: MODE_STANDARD,
+                    CONF_DEVICES: [_PLUG_KEEP_772["sn"], _PLUG_DROP_772["sn"]],
+                },
+            )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert [d["sn"] for d in entry.data[CONF_DEVICES]] == [
+            _PLUG_KEEP_772["sn"],
+            _PLUG_DROP_772["sn"],
+        ]

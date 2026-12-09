@@ -1316,6 +1316,14 @@ Three structural numbers decide the shape. 535 frames carry more than one header
 
 *Addendum 2026-09-09 (ADR-025), corrected 2026-09-10:* the six passes became seven. The anchored-string pass runs second in `_plain_passes`, right after the named secrets and before every free-running pass (ADR-025 amendment), so every string beside a serial is masked under the XOR mask by the same route; the last pass is still the length-delimited one, and nothing else in this decision moves.
 
+*Addendum 2026-11-20 (ADR-035):* the MAC-address pass joins the list in `_plain_passes`, after the named secrets and before the anchored pass, so a MAC inside an XOR-masked region is masked by the same route.
+
+*Addendum 2026-11-26 (ADR-036):* the wallbox vehicle id pass joins the list in `_plain_passes`, right after the anchored pass and before the serial pass. It is the one pass that needs to know which command a payload belongs to, so the region loop in `sanitize_frame` hands it the command the header names (`_EncRegion.cmd`).
+
+*Addendum 2026-11-29 (ADR-037):* two network address passes join the list in `_plain_passes`: the text pass directly after the MAC pass and before the anchored pass, the numeric pass right after the wallbox vehicle id pass and before the serial pass, with the region's command handed in the same way.
+
+*Addendum 2026-11-29 (ADR-038):* two JSON passes join the list in `_plain_passes`, as the last two, right before the coordinate fill: the key pass for network names, then the pass for the 12 hex digits a hyphen joins to a name.
+
 ---
 
 ### Addendum 2026-09-11: a masked region survives a second pass unchanged
@@ -1698,6 +1706,16 @@ Smart is shown and not written. The app never sends the Smart mode without a dep
 
 **Consequences:** `POWERPULSE2_RELAYED_SETTINGS_MAX_AGE_S` (300 s) and `POWERPULSE2_RELAYED_SETTINGS_WINDOW_S` (60 s); ADR-033's ten-second hold of the settings report over the heartbeat is unchanged. An unconfirmed Charge Mode write on the relayed route now holds the other wallbox writes (start, stop, currents, mode) for up to 60 s instead of 20 s before they stop being refused as in progress.
 
+### Addendum 2026-11-26: a PowerPulse 1 on a PowerOcean gets the same two buttons (#731)
+
+**What arrived.** A timed recording of the app starting and stopping a PowerPulse 1 on a PowerOcean: two starts and two stops, each acknowledged (#731). The PowerPulse 1 has no channel and no device of its own, so the PowerOcean carries both the command and the wallbox status.
+
+**What changes.** The confirming statuses of decision 4 and the allowed state sets of decision 5 carry over unchanged, the windows and the order of the checks do not. Decision 4 names 15 s for a stop and 30 s for a start, this path waits twenty seconds (`POWERGLOW_WRITE_WINDOW_S`) for both, the window of the shared accessory write. Decision 5 refuses a press while another is pending before it reads the gate; on this path the state check comes first, so a press in a state that does not fit is refused for the state even while another press is pending. Start is offered on `finishing` and `preparing`, stop on `charging` and `suspended_charger`, a press in any other state is refused before anything is sent, and a press returns only when the charging status reaches the confirming set of its action, within the twenty-second window. The order state report that arrives before the status moves does not confirm. The command goes out on the PowerOcean's own set topic through the PowerOcean coordinator, so decision 2's invariant (a connection publishes only to its own serial) holds without a sibling. The buttons sit on the PowerOcean device, are created once the PowerOcean reports the wallbox status and only for a PowerPulse 1 serial, and are available while the PowerOcean's connection is up and the wallbox serial it reports is a PowerPulse 1: when it reports a wallbox serial that is not a PowerPulse 1, the buttons become unavailable and a press sends nothing. They do not use decision 3's route count, so two PowerOceans in one entry do not take them away. A PowerPulse 2 that a PowerOcean reports keeps its own pair on its own device. Alternative 2 above rejected the PowerOcean device for a wallbox that has its own device, which does not apply here.
+
+**Left out.** After each start and each stop the app sends a parameter message. It carries a single value, 0, and nothing else (the message definition on file names it an energy target), so it is not sent. What leaving it out does is not known until a press on a unit.
+
+**Consequences:** one builder for the command with the PowerOcean's envelope, the existing pending record and confirmation set reused with the wallbox status as the only source, and two buttons on the PowerOcean device that are not counted in its entity totals.
+
 ## ADR-029: A linked STREAM unit's per-unit reading is applied by the coordinator whose serial it carries, on whichever connection it arrives; the own connection is preferred for 60 s after it last delivered the block
 
 **Status:** Accepted (shipped in v1.22.0, first in the v1.22.0-beta.7 pre-release)
@@ -1945,3 +1963,209 @@ Home Assistant 2026.9 added a shared Modbus connection to its `modbus` integrati
 4. Confirm a mode by battery power. Rejected: the setpoint is a limit the device may undershoot, and a full battery or the Backup Reserve would read as a failed command.
 
 **Consequences:** The core library writes the two registers with function code 16 and refuses every other value. The poll decodes bits 7-10 of `0x0211` and reads `0x023A`. The Local entry gains the select platform. The entity page states that the Backup Reserve still applies, that a change passes through Automatic, and what was measured.
+
+## ADR-035: A MAC address in a recorded frame is masked by its shape, to all `X`, separators included; a longer colon-separated run goes whole; frames only, the text path is not widened
+
+**Status:** Accepted. Amends ADR-016 (the pass list) and ADR-023 (the MAC pass joins the list).
+**Date:** 2026-11-20
+
+**Context:** The diagnostics capture keeps raw frames in a memory buffer and masks them at capture time (`sanitize_frame`); the download skips them (`diagnostics._PRE_SANITIZED_KEYS`). A Stream get_reply carries the MAC address of its network interface as a 17-character colon-separated ASCII string, the whole value of field 1643 of the 254/22 header (not 254/21). Measured with the integration's own header decoder and field walker over 19 local diagnostics downloads (BK11, BK31, BK61): 423 hits in 423 frames, every regex hit was exactly that parsed field, 0 anywhere else. Tracked fixtures: 0 hits. No existing pass touched it: the colons and the lower-case or digit-only octets are outside the serial alphabet, it is not a UUID, and no serial sits beside it for the anchored pass. The text path (`diagnostics._redact_serials`) had 0 MAC hits.
+
+**Decision:**
+1. A shape pass, `_MAC_RUN`: two hex digits, one separator (`:` or `-`, the same one throughout), five more such pairs, and any number of further pairs. One separator throughout keeps a recording window such as `18:41:43-18:48:40` readable.
+2. The whole run is masked to `X`, separators included. With the separators kept, `XX:XX:...` under an XOR key such as 0x0a reads `RR0RR0...` on the wire, a 17-character `[A-Z0-9]` run that `_SERIAL_RUN` rewrites, and `_wire_masked_region` then sees a span that is neither all mask bytes nor a masked serial, so a second pass would corrupt a field the first one had masked (the PowerPulse 2 class of failure in ADR-023). All `X` is what `_mask_serial_run` and `_MASKED_SERIAL_SPAN` already treat as masked. A test re-keys a real frame under every key from 1 to 255 and checks that a second pass changes nothing.
+3. A longer run, such as an eight-octet EUI-64, is masked whole. A pattern that stopped at six octets would leave the rest standing, the partial mask the `_JOINED_HEX_RUN` comment already warns against.
+4. The pass runs directly before the anchored pass in `_plain_passes`, after the named secrets, so it also runs inside an XOR-declared region (ADR-023 decision 6). It has to sit ahead of the anchored pass: the 17 `X` it writes fullmatch `_SERIAL_RUN` and so anchor their message. Run after the anchored pass, the first `sanitize_frame` left a neighbouring string of 8 or more characters in clear and a second one masked it, so the result was not idempotent. Hex digits and separators never carry a length or a tag byte, so masking them first does not blind the field walk. A synthetic message (a varint, a 14-character name, a MAC field) pins the order: one pass masks the name, a second pass changes nothing.
+5. Frames only. `diagnostics._redact_serials` is not widened: it had no MAC hit, and a shape pass on free text would match times and dates written with that shape (ADR-016 decision 6). Amended by ADR-038: the text path gains a list of keys, not a shape. The value under a listed key is replaced whatever its form, so the reason above, a shape that matches times and dates, does not apply; free text on that path is still not searched by shape.
+
+**Measured:** the local corpus sweep of ADR-016 over the tracked fixtures, the local captures and the local diagnostics downloads. Before the change it had no MAC count and every other number below was the baseline. After: MAC-shaped hits in the raw frames 0 / 24 / 644 in the three corpora and 0 / 0 / 0 on the masked output; length mismatches 0, non-string header fields changed 0, readings changed 0 for every parser; gate failures raw/masked and under the mask unchanged. The only other number that moved is the anchored-message count of the tracked fixtures (1915 to 1918), because the three fixture frames that carry the field now hold 17 `X` where they held `XX:XX:XX:XX:XX:XX`, which the anchored pass counts as a serial-shaped neighbour. No false positive over the local corpora.
+
+**Trade-offs:**
+- (+) The address never reaches a public attachment, at any device type, under any XOR key
+- (+) Length preserved, so the field layout and every reading survive
+- (-) Six two-digit groups under one separator in some other field would be masked too. None exists on file; a date and time written as six hyphen-joined two-digit groups would match, and no frame on file carries one
+- (-) Frames recorded before the update are not re-masked: they live in memory only and are gone with the restart that installs it
+
+**Alternatives considered:**
+1. Keep the separators and mask only the octets. Rejected: not idempotent under XOR keys such as 0x0a (decision 2).
+2. Mask only the field 1643 of 254/22 by position. Rejected: another command or another device family can carry the same string, and a position rule needs the parser's field map on the capture path.
+3. Widen `_redact_serials` to the same shape. Rejected: 0 hits on the text path and a false-positive risk on times and dates.
+
+---
+
+## ADR-036: A wallbox vehicle id in a recorded frame is masked by its place, a table of command and field path; only a digits-only value qualifies; frames only
+
+**Status:** Accepted. Amends ADR-023 (the pass joins the list and the region carries its command) and departs from alternative 2 of ADR-035 for this one value, for the reason given under Context.
+**Date:** 2026-11-26
+
+**Context:** A PowerPulse wallbox reports the id of the vehicle it charges and of the owner's default vehicle. The id is the one the vendor's service gives a vehicle the owner added in the app: the app writes it to the wallbox and the wallbox reports it back with its settings and its charging state. It is a record key on the vendor's side, the same in every download of one household, and nothing a reader of a diagnostics download needs. It reached diagnostics downloads attached to public issues (three downloads on #731) and, with the frames taken from such downloads, the tracked fixtures. Measured with a field walker over the tracked fixtures before this change: 299 id fields in 16 fixture files, every one a whole length-delimited string of three or four ASCII digits, in six commands; a further 12 in recorded frames written into two test sources as hex. No pass saw it. Three or four digits are below every shape floor, and in 251 of the 299 fields the message holds no serial for the anchored pass (ADR-025) to use (counted on the fixtures as they were tracked, where a masked serial still anchors its message). A shape cannot carry the rule here: a short digits-only string is also what a Stream sends in a field of its full state report (5 fields on file), and a packed run of small numbers reads as digits too. That is the difference to the MAC address of ADR-035, whose shape is its own boundary.
+
+**Decision:**
+1. One table, `_VEHICLE_ID_PATHS`, keyed by the command a header names (`cmd_func`, `cmd_id`), holding the field paths counted from the start of that command's payload: 209/8 fields 13 and 14 (PowerPulse 1 on a PowerOcean), 209/103 fields 2 and 3 (the write that sets the id), 241/3 path 4.7.1 and 4.7.2 and 241/44 path 1.4.8.5.1 and 1.4.8.5.2 (PowerPulse 2 on a PowerOcean), 2/34 fields 7 and 8, 2/133 field 4 and 2/37 path 1.7 (standalone PowerPulse 2). Six of the seven rows were measured on recorded frames. The 209/103 row has no frame on file and follows that command's layout as the vendor's web client uses it; it is kept because a miss publishes the id and a false hit can only mask a digits-only string in a write.
+2. A field at a registered path is masked only when its whole value is digits, with no upper bound on the length (a cap would leave the front of a long value standing, the partial mask ADR-016 warns against). The wallbox sends `-1` where no vehicle is set; that is not digits and stays, so a reading of "no vehicle" survives the mask. Repeated fields are walked at every occurrence.
+3. A plain frame is walked header by header, each payload under the command its header names. A header that declares the XOR mask is not walked on the wire: ciphertext read as fields can match a path by chance, and the splice of ADR-023 would keep that damage. Its payload is walked after the mask is undone, and `_EncRegion` carries the command for that (`cmd`). A header that declares the mask but carries no `seq` is read as key 0, because a `seq` of zero is not sent on the wire, and is walked as plain. No such frame is on file, and the parse path returns nothing for such a header. A region whose header names no command is handed a stand-in command, so its plaintext is never read as a whole frame.
+4. The pass runs right after the anchored pass and before the serial pass in `_plain_passes`. The serial pass is greedy and can take the tag byte after a serial, which would blind a walk that reads fields (the same reason ADR-025 gives for the anchored pass).
+5. Frames only. The download's data section carries the key name `ev_vehicle_id` and no value, and the Wallbox Vehicle sensor is untouched: `sanitize_frame` runs on the capture copy, never on the path that parses a frame.
+6. The fixture gate imports `_vehicle_id_fields`, so it sees what the product sees, in a plain frame and under the mask, and reports the length of a finding, never the value. It also reads the hex literals of the test sources, because a recorded frame pasted into a test is tracked like a fixture and the gate did not look there. The 16 fixtures and the two test sources were regenerated through `sanitize_frame`, with only the bytes of the id fields written back; nothing was edited by hand.
+
+**Measured:** every byte that changed in the 16 fixtures lies inside an id field of the frame as it was before (118 frames, 1112 bytes, no other value in any file moved). The corpus sweep of ADR-016 before and after, over the tracked fixtures (82 files, 1001 frames at the time) and the local captures (97 files, 8324 frames): length mismatches 0, non-string header fields changed 0, readings changed 0 for every parser, including the PowerOcean wallbox parser and the PowerPulse parser that joined the sweep with this change (125 and 495 frames parsed in the two corpora); every other count line is identical. Repeated after the sixteenth fixture joined (83 files, 1017 frames): length mismatches 0, readings changed 0. The one expected difference is the id itself: 18 of the 19 frames of the local captures that the PowerOcean wallbox parser reads now yield the mask where they yielded the id. A real frame of each XOR-masked kind, re-keyed under every key from 1 to 255, is masked, changes nowhere else and is stable under a second pass.
+
+**Trade-offs:**
+- (+) The id leaves no download, for a PowerPulse 1 and a PowerPulse 2, relayed by a PowerOcean or standalone, plain or under any XOR key
+- (+) No reading moves: the rule can only reach a digits-only string at a named place in a named command
+- (-) A command that carries the id and is not in the table is not masked. The table is one registration, and a new row needs a frame or the command's layout
+- (-) Two frame shapes keep their id, neither on file: a header that declares the XOR mask with a non-zero key but sends plain bytes, and a bundle of several headers that share one payload outside the headers. Both are read here exactly as `_encrypted_regions` already reads them
+- (-) Frames recorded before the update are not re-masked: they live in memory only and are gone with the restart that installs it. Downloads and fixtures already published keep what they held
+
+**Alternatives considered:**
+1. Mask any whole field of three or four digits. Rejected: it hits a Stream's state report (5 fields on file) and any packed run of small numbers, so it would corrupt readings.
+2. Lower the floor of the anchored pass (ADR-025) from eight characters. Rejected: it reaches 48 of the 299 fields, and at a floor of three it also masks 85 other short strings on file.
+3. Mark the field in the parser's routing table. Rejected: the capture also records commands no parser is registered for, and a second registration of the same distinction would drift.
+4. Decode with the generated message classes and blank the two fields. Rejected: not every one of the seven commands has a message definition in the integration, and a frame is most worth keeping when it does not decode.
+
+---
+
+## ADR-037: The unit's network address in a recorded frame is masked by its shape as text and by its place as a number; private and link-local ranges only for the number; `0.0.0.0` stays; frames only
+
+**Status:** Accepted. Amends ADR-023 (two passes join the list), ADR-035 (the text pass follows the MAC pass) and ADR-036 (one walker, two tables).
+**Date:** 2026-11-29
+
+**Context:** A unit reports its own address in the home network, and some reports carry the gateway too. Both reached the raw frames of the diagnostics capture unmasked. Counted over the unique protobuf frames of the tracked fixtures and the local captures, on the wire and under the XOR key:
+
+| Place | Form | Frames tracked / local |
+|---|---|---|
+| 254/22 field 1641, the unit address | varint, 4 or 5 bytes, 192.168/16 | 3 / 528 |
+| 254/22 field 1641 | varint, 5 bytes, 10/8 | 0 / 28 |
+| 254/22 field 1642, the gateway | varint, 4 or 5 bytes, 192.168/16 | 3 / 528 |
+| 254/22 field 1642 | varint, 4 bytes, 10/8 | 0 / 28 |
+| 2/1 field 29, the Smart Plug heartbeat | varint, 4, 5 or 10 bytes, 192.168/16 | 0 / 305 |
+| 254/39 field 75.2 | text of 14 characters | 0 / 4 |
+| 254/39 field 75.2 | the text `0.0.0.0` | 0 / 4 |
+
+Of the 305 Smart Plug values, 262 take 10 bytes: a last octet of 128 or more makes the number a negative int32, sign-extended to 64 bits. Field 29 under command 2/1 also appears in frames of other device families, because `cmd_func` 2 is shared; every value there is below 2^24 (11 tracked and 92 local frames). No value in 172.16/12, 169.254/16 or 100.64/10 is on file. All 1423 address-sized values at the registered places fall in 192.168/16 or 10/8. A looser text pattern (any four groups of one to three digits joined by dots, `0.0.0.0` excluded) finds the same four 254/39 frames and nothing else.
+
+The two forms differ the way ADR-035 and ADR-036 differ. Text is its own boundary and goes by shape. A number has no shape of its own and goes by place plus value.
+
+**Decision:**
+1. Text, by shape, `_IPV4_TEXT`: four numbers from 0 to 255 joined by dots, with no digit next to it and no digit one dot away, on either side, so an address that ends a sentence is masked and a run of five numbers stays. An address that is the whole value of a field, with or without a final dot, is found first by the length byte in front of it and masked to exactly that length; the shape pass then runs for free text, JSON included. The whole match goes to `X`, dots included. Kept dots would leave short `X` groups that can read as a serial-shaped run under an XOR key, and a second pass would then corrupt the field (ADR-035 decision 2). No place row is added for field 75.2: another family or a JSON frame can carry the same text, and a second registration of one value would drift.
+2. `0.0.0.0` stays. It names no host and says the unit had no address at that moment, which a connectivity diagnosis needs, as the "no vehicle" value does in ADR-036 decision 2. Every other quad is masked, loopback and broadcast included.
+3. The text pass, the length step and then the shape step, runs directly after the MAC pass and before the anchored pass. An address of 15 characters is written as 15 `X`, which are serial-shaped and anchor their message. A pass that ran after the anchored one would leave a neighbouring string for a second `sanitize_frame` (ADR-035 decision 4). A test pins the order with such an address beside a 14-character name.
+4. Number, by place, one table `_LAN_ADDRESS_PATHS`: 254/22 fields 1641 and 1642, and 2/1 field 29. A value qualifies only if it is a varint that fits 32 bits, or a sign-extended negative int32, whose four octets (first octet in the low byte) start in 10/8, 172.16/12, 192.168/16 or 169.254/16 and do not have both the third and the fourth octet 0. That rules out every value below 2^16, which covers every other reading on file at these places (amended 2026-11-30: the rule asked for a non-zero last octet before, which left an address ending in .0 under a non-zero third octet unmasked). 172.16/12 is the third private range and 169.254/16 is what a unit picks without DHCP; neither is on file. The gateway is masked under the same rule, because with the unit address it gives the layout of the home network.
+5. Same-length filler: `X` cannot sit in a varint, so `n` value bytes become `n - 1` bytes of `0x80` and one `0x00`, an over-long zero. The integration's varint reader, the protobuf runtime's reader and a generated message class read it as 0 and continue at the same offset; tests cover all three. A second pass reads 0 and finds no address.
+6. One walker. The field walk of ADR-036 now takes a table and a value check, and the wallbox vehicle id and the numeric address are two tables over it. The numeric pass runs right after the vehicle id pass and before the serial pass, so the walk still reads every tag. Plain headers, XOR-masked regions and the single-header payload fallback are read exactly as in ADR-036 decision 3.
+7. Frames only. `sanitize_frame` runs on the capture copy, never on the path that parses a frame, and no entity is built on these fields. The text of the download's data section is not widened by this decision. ADR-038 adds one key to the text path; the decision here is unchanged.
+8. The fixture gate imports `_lan_address_fields` for the number and uses a looser text pattern (no upper bound of 255, digits allowed to follow, a match that starts with `0.0.0.0` excused) on frame bytes, never on a fixture's notes. It also reads the hex literals of the test sources. One tracked fixture carried the number form, in three frames; it was regenerated through `sanitize_frame` with only the bytes of those fields written back (27 bytes, none outside an address field).
+
+**Measured:** the corpus sweep of ADR-016, run before and after over the tracked fixtures, the local captures and one further diagnostics download: output identical, readings changed 0. The 254/22 payload of a recorded frame with made-up addresses put back, and a synthetic Smart Plug frame with a 10-byte value, re-keyed under every key from 1 to 255, are masked and unchanged by a second pass.
+
+**Trade-offs:**
+- (+) The address and the gateway are masked as numbers at the registered places, and a text address as a whole field or in free text, plain or under an XOR key, apart from the limits below
+- (+) Length preserved, and in the frames measured the field layout and every reading survive
+- (-) An address at the end of a longer string, directly followed by a tag byte that is a digit (field 6 or 7), is read by its shape alone. Where the last number can grow by that digit the tag is masked with it and the frame no longer reads from there; where it cannot, the address stays and the fixture gate turns red. An address that is a whole field is read by its length and is not affected. An address followed by a dot at the end of such a string stays before a digit tag, and the gate does not report it. No frame on file carries an address inside a longer string
+- (-) In free text other than JSON, a control byte from 7 to 16 directly before an address can be read as a length, and then the last one or two digits stay. JSON cannot produce this, because it escapes control characters in strings
+- (-) An address of 13 or 14 characters inside free text in an XOR-masked region can change bytes on a second `sanitize_frame` under some keys. The address stays masked (the second pass can write the filler straight onto the wire, which reads as another repeated character under the key) and no byte outside the region moves. A whole-field address is stable. The integration masks a frame once; no frame on file carries such text
+- (-) The `X` run can join the bytes after it. Where upper-case tag bytes and digit values follow an address field, the later serial-shaped pass can read them as one run and mask them too, as can happen after the MAC mask. With made-up frames, an address field of 9, 11, 12 or 13 characters followed by varint fields 9, 10 and 11 holding digit bytes loses 5 bytes past the address. The one field measured with text is followed by the tag of field 3
+- (-) A version written as four dotted numbers, with or without a leading letter, has the shape of an address and is masked. No tracked fixture holds one
+- (-) A text of 15 characters or more, a final dot included, becomes an `X` run that anchors its message, so an identifier-shaped string beside it is masked too; a shorter one leaves that string
+- (-) An address written with zero-padded numbers, such as `010` for ten, is not recognised. No frame on file writes one, and accepting it would widen the shape towards version strings
+- (-) A public address at a registered place is not masked. None is on file
+- (-) The two frame shapes ADR-036 lists as unread keep the numeric address too
+- (-) A value of another family at 2/1 field 29 that happens to fall in an accepted range would be zeroed. 10/8 is the widest of them, 1 in 256 of the values of 2^16 and above; every such value on file from another family is smaller than 2^16
+- (-) A host whose last two octets are both 0, possible only in a network of /15 or larger, stays visible: as a number it cannot be told from a reading below 2^16
+- (-) PowerStream is not registered: no PowerStream protobuf command is registered in the integration and no frame is on file. It is one table line when a frame arrives
+- (-) Frames recorded before the update are not re-masked: they live in memory until the restart that installs it
+- (-) Downloads already published and the repository history keep what they held. One tracked fixture carried the number form and is regenerated with this change
+
+**Alternatives considered:**
+1. Keep the dots and mask only the digits. Rejected: not stable under every XOR key (decision 1).
+2. Mask the text by its place in 254/39 as well, or only there. Rejected: the shape already covers it, and place alone misses the same text elsewhere.
+3. Mask every varint at a registered path, whatever its value. Rejected: it would zero the small readings other families send at 2/1 field 29.
+4. Accept 100.64/10 as well. Rejected: nothing on file, it is a provider range rather than a home network, and about 1 in 1024 large values would match by chance.
+5. Register 254/22 field 1644. Rejected: none of its values on file is in an accepted range or has the shape of a netmask, and its meaning is unknown.
+6. Remove the field, or write a shorter zero. Rejected: it moves every later offset and changes the enclosing lengths.
+
+---
+
+## ADR-038: Network names in a JSON frame are masked by their key, and a MAC joined to a name by its hyphen; the station address in the quota text is masked by its key; the text path gains a key list, not a shape
+
+**Status:** Accepted. Amends ADR-016 (the pass list), ADR-035 (decision 5) and ADR-037 (decision 7).
+**Date:** 2026-11-29
+
+**Context:** Some devices report their state as JSON text instead of protobuf. Such a status frame names the network the unit joined and the unit's own access point under `ssid`, carries a hardware address as 12 hex digits without separators under `mac`, and repeats those 12 digits behind a model name and a hyphen in its ids and topics. No pass saw any of it: a network name has no shape, 12 hex digits are below every shape floor, and the MAC pass of ADR-035 reads only the separated form. Counted over 19055 frames on file, 266 of them JSON: 6 `ssid` values in clear, 6 `ssid` values ending in a hyphen and 12 hex digits, 6 `mac` values, and 31 places where a hyphen, 12 hex digits and a quote or a slash meet. All of them are in one diagnostics download; the other frames have none, protobuf frames included. No other key holds a value of that kind, and no frame on file has a position under a latitude or longitude key.
+
+Separately, the quota section of a diagnostics download carries the unit's own address as a number under a key that ends in `staIpAddr`. A number has no shape the serial pass of that section could find. No frame on file carries the key, and no entity is built on it.
+
+**Decision:**
+1. A key pass for JSON text, `_mask_json_network_values`: the keys `ssid` and `mac`, exact case, at any depth, followed by a string. Every byte of the value goes to `X`, escapes included. The value ends at a quote that no backslash consumed, at a byte below 0x20 (a JSON string holds no raw control byte, RFC 8259 section 7, and a backslash does not take one) or at the end of the payload, so a cut frame shows nothing of it. When JSON text inside a protobuf field is cut, the control byte stops the scan only in front of fields 1 to 3, whose tags are below 0x20. Every pass that reads fields has run by then (decision 3), so the longer run hides bytes and switches no other mask off. Quotes, key and colon stay, so the frame still parses. `null`, numbers, booleans, objects and lists under these keys stay. No other key is added: a widening needs a frame that shows it (ADR-016).
+2. A suffix pass, `_JOINED_MAC_SUFFIX`: exactly 12 hex digits behind a hyphen and in front of a quote or a slash. Only the digits go; the hyphen and the name in front of it stay. This is bounded on both sides, unlike the free 12-digit run ADR-016 rejected, and a millisecond timestamp of 13 digits fails the exact width. The UUID pass runs first, so the last group of a UUID is already masked when this pass runs. On protobuf bytes the quote is also the tag of a length-delimited field 4.
+3. The two JSON passes run last in `_plain_passes`, the key pass first, before the coordinate fill, so a cut value that runs over later tags switches no other mask off. The strings beside a serial, the wallbox vehicle id, the numeric address and the whole-field identifiers have all been read by then, and the coordinate spans are taken from the incoming bytes. The passes also run inside an XOR-masked region. A long name needs no earlier slot: a JSON value never fills a protobuf field alone, so its `X` run does not anchor a message.
+4. The quota text, by key, `diagnostics._NETWORK_KEY_NAMES`: the value under a dictionary key whose last dotted segment is `staIpAddr` is replaced by the redaction marker, whatever its type, at any depth. The segments in front of it name a module, so a second module with the same field is covered. `0`, an empty string, `false`, `null` and the text `0.0.0.0` stay: they say no address is set and name no host. This gives the text path a list of keys, not a shape.
+5. The fixture gate looks for more than the product masks: any key that contains `ssid` or `mac` with a string value or a list that holds one, a hyphen and 12 hex digits whatever follows them, a UUID of which only the last group is masked, and a non-zero number under `lat`, `lon`, `latitude` or `longitude`, on the wire and under the XOR mask. It reports the key and the length, never the value.
+
+**Measured:** the frames on file, sanitized before and after the change. The network name values, the hardware addresses and the suffixes counted above are masked and none stays in clear. Every changed byte lies in a value under one of the two keys or in such a suffix, no frame changes length, no JSON frame that parsed before stops parsing, and every other recorded frame comes out as before. A made-up status frame re-keyed under every key from 1 to 255 keeps every value byte masked through a second pass, with no byte outside the region moved. The two station addresses in the quota text of a diagnostics download are redacted, and no other value of that download changes.
+
+**Trade-offs:**
+- (+) The network names and the hardware address leave no JSON frame, and the station address leaves no quota section
+- (+) Length preserved, and a JSON frame that parsed still parses
+- (-) A key written inside another string with escaped quotes is not matched. None is on file
+- (-) A hardware address or a network name under any other key is not masked. None is on file; the fixture gate turns red for a key that contains `ssid` or `mac`
+- (-) A 12-digit number behind a hyphen and in front of a quote or a slash, such as a date and time, is masked. None is on file, and the cost is twelve characters against a hardware address
+- (-) A cut JSON value inside a protobuf field, in front of field 4 or higher, masks the bytes behind it up to the next quote or control byte; the readings there are lost, no other mask is. No frame on file carries such text
+- (-) A protobuf string that ends in a hyphen and 12 hex digits in front of field 4 is masked, because the tag of that field is the byte of a quote. No protobuf frame on file has one
+- (-) A list under `ssid` or `mac` is not masked. The fixture gate reports one that holds a string. None is on file
+- (-) Each path knows only its own keys: `ssid` and `mac` are masked in recorded frames, `staIpAddr` in the quota text of the download. The same name on the other path stays. None is on file
+- (-) In a stored download that is masked again, a suffix cut below 12 digits stays. The integration masks a frame before it cuts it
+- (-) In an XOR-masked region a second `sanitize_frame` can change bytes next to a masked value under some keys, the kind of limit ADR-037 records for a long address. In made-up frames of one name and one number, a name of up to 8 characters was stable under every key, and one of 9 to 40 characters was not under 8 to 20 of the 255 keys. The bytes that change are the quotes, the colon and the comma around the value, so such a region no longer parses. The value stayed masked, no byte outside the region moved, and the first pass changed only the value. The integration masks a frame once; no frame on file carries JSON text in such a region
+- (-) A name the owner typed under `name` stays: only `null` is on file there, and the download shows the device name by design
+- (-) Positions are not masked: no frame on file has one. The fixture gate reports the first non-zero one
+- (-) The coordinate rule also reads a JSON list of decimal readings as a coordinate pair and overwrites it, so such a frame no longer parses. That is unchanged here; telling the two apart needs a frame of a second device
+- (-) Frames recorded before the update are not re-masked, and downloads already published keep what they held
+
+**Alternatives considered:**
+1. A free 12-digit hex pass. Rejected: it matches millisecond timestamps (ADR-016).
+2. Mask every key that contains `ssid` or `mac`. Rejected: no frame shows another one, and the gate watches for it.
+3. Parse the JSON and write it back. Rejected: it changes lengths, and a cut frame or one that does not parse would stay unmasked.
+4. Search the quota text for addresses by shape. Rejected: the value is a plain number, and a shape on that path matches readings, times and dates.
+5. Write `0` for the station address. Rejected: `0` is the real value for no address and would mislead.
+
+## ADR-039: Stream number controls are admitted per model and per control in one table, not per model for all
+
+**Status:** Accepted.
+**Date:** 2026-11-29
+
+**Context:** One set of serial prefixes admitted a Stream (BK-series) model to the charge and discharge limits, the LED brightness, the Backup Reserve number and the reserve's floor of three points above the discharge limit, all at once. The Stream Ultra (`BK11`) and the Stream Ultra X (`BK61`) have the LED write on record (#753) and none of the rest. Adding them to that set would also send the Backup Reserve with every limit write and claim the three-point floor on hardware where it was never measured. A further parallel set would be one more name for a fact that already has one.
+
+**Decision:**
+1. One table, `STREAM_NUMBER_CONTROLS`, one row per model with `soc_limits`, `led`, `reserve_floor_offset` and `led_enhanced_only`, the pattern of the PowerPulse and Ocean 2 control tables. A prefix without a row gets no Stream number.
+2. Rows: `BK31` admits every number and does not restrict the LED by mode (all four number definitions are `enhanced_only`, so a Standard Mode entry creates none of them), with the floor offset `STREAM_BACKUP_RESERVE_MARGIN` (3, measured on a `BK31`, #264). `BK11` and `BK61` admit the LED alone, in Enhanced Mode only, because every recording of their LED write and read-back is from Enhanced Mode.
+3. Two predicates replace the single gate: `stream_number_allowed(serial, key)` for creating a number, and `stream_reserve_floor_offset(serial)` for the Backup Reserve, its floor and the registry retirement of the old reserve number. The old gate is removed rather than kept as "has a row", because every caller meant "may write the reserve" and would have widened silently.
+4. The outlet and Feed-in sets stay as they are. Folding them in is the same pattern but touches shipped switches.
+
+**Trade-offs:**
+- (+) The LED opens for the Ultra and Ultra X without the reserve floor or the limit writes following it.
+- (+) Admitting the SoC limits on another model later is a row edit, not another set.
+- (+) A stale caller of the removed gate fails at import instead of widening.
+- (-) More lines than a further set, and two shapes of gate in one family until the outlet and Feed-in sets are folded in.
+- (-) The reserve retirement must ask the reserve predicate. Asking "has a row" would keep a retired reserve number on the Ultra and Ultra X.
+
+**Alternatives considered:**
+1. Add `BK11` and `BK61` to the single set. Rejected: it opens the limits and the three-point floor on unproven hardware.
+2. A separate set for the LED, as for the outlets. Rejected: the next control would need yet another set.
+3. Fold every Stream control set into the table now. Deferred: outside the LED change.
+
+## ADR-040: A relayed accessory reading expires to unknown through an explicit None
+
+**Status:** Accepted.
+**Date:** 2026-11-30
+
+**Context:** A PowerOcean Plus relays the readings of a coupled heat pump in its own report. When that report stops, the readings must not look current. In this integration a key that is missing from the device data shows the last restored value again, so removing the keys would freeze the old reading (#707).
+
+**Decision:** After `HEATPUMP_STALE_THRESHOLD_S` without a heat pump report, every heat pump reading is written as `None`. The power reading is accepted only while those reports arrive.
+
+**Trade-offs:**
+- (+) A lost link shows as unknown instead of a stale temperature.
+- (-) The threshold is assumed: no recording shows the link dropping and returning. A report that keeps arriving with frozen values would not trigger it.
+
+**Alternatives considered:**
+1. Remove the keys on expiry. Rejected: the old value comes back from restore.
+2. Mark the entities unavailable. Rejected: availability stays a device-level statement.

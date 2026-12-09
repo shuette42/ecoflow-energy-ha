@@ -38,6 +38,7 @@ from custom_components.ecoflow_energy.const import (
     STREAM_SWITCHES,
     STREAMAC5000_BINARY_SENSORS,
     STREAMAC5000_SENSORS,
+    STREAMFEEDIN_SWITCHES,
     EcoFlowBinarySensorDef,
     EcoFlowNumberDef,
     EcoFlowSensorDef,
@@ -72,6 +73,7 @@ from .conftest import (
     MOCK_SMARTPLUG_DEVICE,
     MOCK_STREAM_DEVICE,
 )
+from .device_info_fields import device_info_field
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -159,7 +161,14 @@ class TestSwitchDefsRouting:
         assert (
             _get_switch_defs(DEVICE_TYPE_STREAM, "BK11TEST00000001") is STREAM_SWITCHES
         )
-        assert _get_switch_defs(DEVICE_TYPE_STREAM, "BK12TEST00000001") == []
+        # The Stream Pro has the outlets (#761), no Feed-in switch.
+        assert (
+            _get_switch_defs(DEVICE_TYPE_STREAM, "BK12TEST00000001") is STREAM_SWITCHES
+        )
+        # The Ultra X has the outlets too (#753), beside its Feed-in switch.
+        assert _get_switch_defs(DEVICE_TYPE_STREAM, "BK61TEST00000001") == (
+            STREAM_SWITCHES + STREAMFEEDIN_SWITCHES
+        )
 
     def test_powerocean_switches_are_the_schedule_slots(self):
         """The only PowerOcean switches are the one per scheduled task on
@@ -172,7 +181,7 @@ class TestSwitchDefsRouting:
             f"{prefix}_{index}_enabled"
             for prefix in POWEROCEAN_SCHEDULE_PREFIXES
             for index in range(1, SCHEDULE_MAX_INDEX + 1)
-        }
+        } | {"ev_plug_and_play", "ev_continuous_charging", "ev_battery_discharge_block"}
         assert all(d.accessory and d.enhanced_only for d in defs)
 
 
@@ -184,9 +193,13 @@ class TestNumberDefsRouting:
         assert _get_number_defs(DEVICE_TYPE_SMARTPLUG) is SMARTPLUG_NUMBERS
 
     def test_powerocean_numbers(self):
+        """Without a serial the LED number is withheld (#638): it exists only
+        on the one prefix a write was recorded on."""
         from custom_components.ecoflow_energy.const import POWEROCEAN_NUMBERS
 
-        assert _get_number_defs(DEVICE_TYPE_POWEROCEAN) is POWEROCEAN_NUMBERS
+        expected = [d for d in POWEROCEAN_NUMBERS if d.key != "ems_led_brightness"]
+        assert len(expected) == len(POWEROCEAN_NUMBERS) - 1
+        assert _get_number_defs(DEVICE_TYPE_POWEROCEAN) == expected
 
     def test_stream_numbers(self) -> None:
         """Without a serial every Stream number is withheld, the Backup
@@ -318,8 +331,8 @@ class TestEcoFlowSensor:
         defn = EcoFlowSensorDef(key="soc", name="SoC")
         sensor = EcoFlowSensor(coordinator, defn)
         info = sensor.device_info
-        assert (DOMAIN, "DAEBK5ZZ12340001") in info["identifiers"]
-        assert info["manufacturer"] == "EcoFlow"
+        assert (DOMAIN, "DAEBK5ZZ12340001") in device_info_field(info, "identifiers")
+        assert device_info_field(info, "manufacturer") == "EcoFlow"
 
     async def test_sensor_entity_category(
         self,
@@ -1366,7 +1379,7 @@ class TestEcoFlowDiagnosticSensor:
         coordinator = _make_coordinator(hass, standard_config_entry)
         sensor = EcoFlowDiagnosticSensor(coordinator, "mqtt_status")
         info = sensor.device_info
-        assert (DOMAIN, "DAEBK5ZZ12340001") in info["identifiers"]
+        assert (DOMAIN, "DAEBK5ZZ12340001") in device_info_field(info, "identifiers")
 
     async def test_diagnostic_sensor_unknown_key(
         self,

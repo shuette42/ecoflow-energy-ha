@@ -1,6 +1,6 @@
-## Related Issue
+## Related Issue or Discussion
 
-Ref #<!-- issue number -->
+Ref #<!-- issue number, or replace this line with the Discussion link -->
 
 ## Summary
 
@@ -12,7 +12,7 @@ Ref #<!-- issue number -->
 
 ## Checklist
 
-- [ ] `Ref #N` names the issue (no closing keyword such as `Closes` or `Fixes`)
+- [ ] `Ref #N` names the issue, or the Discussion is linked if there is no issue (no closing keyword such as `Closes` or `Fixes`)
 - [ ] `pytest`, `ruff check`, `ruff format --check` and `mypy` pass locally (commands in [CONTRIBUTING.md](https://github.com/shuette42/ecoflow-energy-ha/blob/main/CONTRIBUTING.md))
 - [ ] New behaviour has a test that fails without the change
 - [ ] `CHANGELOG.md` has a line in the top version block, and `manifest.json` is untouched. If the top block is already released, say so below and the maintainer moves the line

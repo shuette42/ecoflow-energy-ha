@@ -29,6 +29,7 @@ full reasoning.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -39,6 +40,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
+    PROBE_SILENCE_RECONNECT_S,
     PROBE_WATCHDOG_INTERVAL_S,
     RAW_FRAME_BUNDLE_HARD_CAP,
     RAW_FRAME_BUNDLE_MAX_BYTES,
@@ -60,6 +62,10 @@ from .ecoflow.frame_capture import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# The online flag only words the diagnostics verdict. The entry setup waits for
+# it, so the device list gets this long and setup goes on without the flag.
+_CLOUD_ONLINE_TIMEOUT_S = 3.0
+
 
 class UnroutedDeviceProbe:
     """Listen-only frame capture for one unsupported device.
@@ -78,7 +84,8 @@ class UnroutedDeviceProbe:
     one, and the coordinator is what normally drives it - a skipped device
     has no coordinator. Without the watchdog the first disconnect in a
     24 hour window is final, which is how a capture that ran all day
-    arrives holding nothing.
+    arrives holding nothing. A session that stays up but falls silent after
+    the device was heard gets the same fresh client, still without a request.
 
     Every outcome is recorded rather than only logged at debug: the whole
     point of the capture is to be read by someone who does not have the
@@ -94,9 +101,14 @@ class UnroutedDeviceProbe:
         cert_password: str,
         user_id: str,
         broker: BrokerAddress | None = None,
+        cloud_online: bool | None = None,
     ) -> None:
         self.hass = hass
         broker = broker or broker_from_credentials(None, wss_mode=True)
+        # What the EcoFlow cloud said about the unit when the capture
+        # started, None when the list did not name it. Never refreshed: a
+        # frame arriving later proves the unit came online whatever this says.
+        self._cloud_online = cloud_online
         self.device_sn = device_sn
         self.product_name = product_name
         self._user_id = user_id
@@ -139,6 +151,12 @@ class UnroutedDeviceProbe:
         self._last_refusal_reason = ""
         self._last_connect_at: float | None = None
         self._last_disconnect_at: float | None = None
+        # Monotonic, unlike the report's wall clock ages above: these three
+        # decide when to act, and a clock step must not trigger a reconnect.
+        self._last_frame_at: float | None = None
+        self._last_session_at = float("-inf")
+        self._last_silence_reconnect_at = float("-inf")
+        self._silence_reconnects = 0
         self._client = EcoFlowMQTTClient(
             certificate_account=cert_account,
             certificate_password=cert_password,
@@ -207,6 +225,8 @@ class UnroutedDeviceProbe:
             refusal_reason = self._last_refusal_reason
             last_connect_at = self._last_connect_at
             last_disconnect_at = self._last_disconnect_at
+            frames_seen = self._frames.stats().get("frames_seen", 0)
+            last_frame_at = self._last_frame_at
             out: dict[str, Any] = {
                 "broker": self._client.broker,
                 "connected": self._client.is_connected(),
@@ -215,8 +235,12 @@ class UnroutedDeviceProbe:
                 "sessions": established,
                 "disconnects": self._disconnects,
                 "capture_age_s": round(now - self._started_at),
+                "cloud_online_at_start": self._cloud_online,
+                "silence_reconnects": self._silence_reconnects,
             }
 
+        if last_frame_at is not None:
+            out["last_frame_age_s"] = round(time.monotonic() - last_frame_at)
         if refusals:
             out["refusals"] = refusals
             out["last_refusal_rc"] = refusal_rc
@@ -228,17 +252,33 @@ class UnroutedDeviceProbe:
             out["last_connect_age_s"] = round(now - last_connect_at)
         if last_disconnect_at is not None:
             out["last_disconnect_age_s"] = round(now - last_disconnect_at)
-        out["verdict"] = self._verdict(out)
+        out["verdict"] = self._verdict(out, frames_seen)
         return out
 
     @staticmethod
-    def _verdict(state: dict[str, Any]) -> str:
+    def _verdict(state: dict[str, Any], frames_seen: int = 0) -> str:
         """Summarise the connection state in one sentence.
 
         Written for the person reading an attached diagnostics file, who
         should not have to infer the story from six counters.
         """
         if state["connected"]:
+            # A session that is up and has heard nothing reads like a broken
+            # capture. When the cloud listed the unit as offline at the start,
+            # that is the likelier story, and the reader should get it.
+            if not frames_seen and state.get("cloud_online_at_start") is False:
+                return (
+                    "listening, but nothing received yet - the EcoFlow cloud "
+                    "listed this device as offline when the capture started; "
+                    "it sends nothing until it is online again in the EcoFlow app"
+                )
+            silent_s = state.get("last_frame_age_s", 0)
+            if silent_s >= PROBE_SILENCE_RECONNECT_S:
+                return (
+                    f"connected, nothing received for {silent_s // 60} min; a "
+                    "fresh session is opened every "
+                    f"{PROBE_SILENCE_RECONNECT_S // 60} minutes"
+                )
             return "listening"
         broker = state["broker"]
         if not state["ever_connected"]:
@@ -279,6 +319,7 @@ class UnroutedDeviceProbe:
             if status == "connected":
                 self._connects += 1
                 self._last_connect_at = time.time()
+                self._last_session_at = time.monotonic()
                 self._last_rc = 0
                 self._last_reason = "connected"
             else:
@@ -293,19 +334,26 @@ class UnroutedDeviceProbe:
                 self._last_reason = message
 
     def async_check_connection(self) -> None:
-        """Reconnect if the session has dropped (event loop).
+        """Reconnect if the session has dropped or gone silent (event loop).
 
         The client's own retry keeps the client id it was created with and
         this broker rejects a used one, so a drop is permanent without
         this. ``try_reconnect`` builds a fresh client id, backs off on its
         own and never gives up for good, which is exactly the behaviour a
-        24 hour capture needs.
+        24 hour capture needs. It does nothing on a session that is still
+        up, so a silent one goes through ``force_reconnect`` instead.
         """
-        if self._stopped or self._client.is_connected():
+        if self._stopped:
+            return
+        if not self._client.is_connected():
+            attempt = self._reconnect
+        elif self._silence_reconnect_due():
+            attempt = self._reconnect_silent
+        else:
             return
 
         async def _run() -> None:
-            await self.hass.async_add_executor_job(self._reconnect)
+            await self.hass.async_add_executor_job(attempt)
 
         # A tracked task rather than a loose executor job. An executor job
         # started from a callback belongs to nobody: shutdown does not wait
@@ -340,6 +388,60 @@ class UnroutedDeviceProbe:
                 device_log_tag(self.device_sn),
                 exc_info=True,
             )
+        self._disconnect_if_stopped()
+
+    def _silence_reconnect_due(self) -> bool:
+        """Return True when a silent session is due a new one.
+
+        A device never heard by this probe is left alone: nothing shows that
+        a new session would hear more than this one.
+        """
+        with self._capture_lock:
+            return self._silent_for_a_period(time.monotonic())
+
+    def _silent_for_a_period(self, now: float) -> bool:
+        """The check itself; the caller holds ``_capture_lock``."""
+        if self._last_frame_at is None:
+            return False
+        quiet_since = max(
+            self._last_frame_at,
+            self._last_session_at,
+            self._last_silence_reconnect_at,
+        )
+        return now - quiet_since >= PROBE_SILENCE_RECONNECT_S
+
+    def _reconnect_silent(self) -> None:
+        """Replace a connected but silent session (executor thread)."""
+        if self._stopped:
+            return
+        now = time.monotonic()
+        with self._capture_lock:
+            # Asked again here: a frame or a new session may have landed
+            # since the watchdog looked.
+            if not self._silent_for_a_period(now):
+                return
+            self._last_silence_reconnect_at = now
+            # Counted before the attempt, whose connect reply may beat the
+            # return below: sessions must not outnumber attempts.
+            self._connect_calls += 1
+        _LOGGER.debug(
+            "Probe session silent for %s, opening a fresh one",
+            device_log_tag(self.device_sn),
+        )
+        try:
+            if self._client.force_reconnect():
+                with self._capture_lock:
+                    self._silence_reconnects += 1
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug(
+                "Probe silence reconnect failed for %s",
+                device_log_tag(self.device_sn),
+                exc_info=True,
+            )
+        self._disconnect_if_stopped()
+
+    def _disconnect_if_stopped(self) -> None:
+        """Tear down what a reconnect built if a stop landed meanwhile."""
         if self._stopped:
             # A stop landed while the attempt ran. The flag is set before the
             # stop's disconnect starts, so reaching this line means whatever
@@ -413,6 +515,8 @@ class UnroutedDeviceProbe:
         for a device, and it must never destabilise an installation that
         works fine otherwise.
         """
+        with self._capture_lock:
+            self._last_frame_at = time.monotonic()
         try:
             if not is_proto_frame(payload):
                 # JSON pushes are captured too: an unsupported device may
@@ -509,7 +613,10 @@ async def async_start_probes(
         _LOGGER.debug("Probe credential fetch failed", exc_info=True)
         return []
 
-    if not creds:
+    # A certification that decrypts to anything but an object (a JSON array,
+    # say) carries no credentials; reading it as one would abort the setup.
+    if not creds or not isinstance(creds, dict):
+        _LOGGER.debug("Probe credential fetch returned no usable credentials")
         return []
 
     cert_account = creds.get("certificateAccount") or creds.get("userName", "")
@@ -522,6 +629,7 @@ async def async_start_probes(
     # credentials are valid at, which is not the built-in default for every
     # region (issue #184).
     broker = broker_from_credentials(creds, wss_mode=True)
+    online_by_sn = await _async_cloud_online(app_api)
 
     probes: list[UnroutedDeviceProbe] = []
     for item in skipped_devices:
@@ -536,6 +644,7 @@ async def async_start_probes(
             cert_password,
             user_id,
             broker=broker,
+            cloud_online=online_by_sn.get(sn),
         )
         started = await probe.async_start()
         # Kept either way. A probe dropped here leaves the diagnostics
@@ -550,6 +659,48 @@ async def async_start_probes(
             "ok" if started else "failed, will retry",
         )
     return probes
+
+
+def _online_flag(value: Any) -> bool | None:
+    """Decode the device list's online flag; None when absent or unrecognised.
+
+    The list sends a number or a numeric string, and ``bool("0")`` is True.
+    """
+    if isinstance(value, bool):
+        return value
+    if value in (1, "1"):
+        return True
+    if value in (0, "0"):
+        return False
+    return None
+
+
+async def _async_cloud_online(app_api: Any) -> dict[str, bool]:
+    """Return what the app device list says about each unit being online.
+
+    Read once per successful start with the token the sign-in just produced.
+    The entry setup waits for it, so the request gets
+    ``_CLOUD_ONLINE_TIMEOUT_S`` and no more. A failed or slow list is not
+    something the owner acts on, so it stays at debug level and leaves every
+    unit without a flag. A unit whose flag is absent or unrecognised is left
+    out: unknown, never offline.
+    """
+    try:
+        async with asyncio.timeout(_CLOUD_ONLINE_TIMEOUT_S):
+            devices = await app_api.get_device_list(log_failures=False)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Probe device list failed", exc_info=True)
+        return {}
+    if not isinstance(devices, list):
+        return {}
+    flags: dict[str, bool] = {}
+    for device in devices:
+        if not isinstance(device, dict) or not device.get("sn"):
+            continue
+        online = _online_flag(device.get("online"))
+        if online is not None:
+            flags[str(device["sn"])] = online
+    return flags
 
 
 def async_start_probe_watchdog(

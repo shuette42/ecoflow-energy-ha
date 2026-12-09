@@ -3,10 +3,15 @@
 # The probe's MQTT client is replaced by a mock on the instance; under the long
 # import name mypy sees the real type, which has no `return_value`.
 
+import asyncio
 import itertools
 import logging
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -14,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
+from custom_components.ecoflow_energy import device_probe
 from custom_components.ecoflow_energy.const import (
     PROBE_WATCHDOG_INTERVAL_S,
     RAW_FRAME_KEYS_MAX,
@@ -826,6 +832,263 @@ class TestConnectionReport:
         assert seen == [("connect_failed", 5, "Auth failed (credentials expired?)")]
 
 
+@contextmanager
+def _probe_clock() -> Iterator[list[float]]:
+    """Drive the probe's monotonic clock without touching the event loop's."""
+    now = [1_000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    with patch.object(device_probe, "time", clock):
+        yield now
+
+
+def _hear_a_frame(probe: UnroutedDeviceProbe) -> None:
+    probe._on_message(f"/app/device/property/{SKIPPED_SN}", b'{"a": 1}')
+
+
+async def _tick(
+    hass: HomeAssistant,
+    probe: UnroutedDeviceProbe,
+    clock: list[float],
+    after_s: float,
+) -> None:
+    clock[0] += after_s
+    probe.async_check_connection()
+    await hass.async_block_till_done()
+
+
+class TestSilentSession:
+    """Connected and receiving nothing needs a way out too.
+
+    A session can stay up while nothing arrives on it any more, and the
+    drop watchdog never touches such a session. The way out is a fresh
+    client id and subscription, without asking the device for anything.
+    """
+
+    async def test_a_silent_session_is_reopened_once_per_period(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+            assert probe._client.force_reconnect.call_count == 1
+
+            await _tick(hass, probe, clock, 899)
+            assert probe._client.force_reconnect.call_count == 1
+
+            await _tick(hass, probe, clock, 1)
+            assert probe._client.force_reconnect.call_count == 2
+
+        probe._client.try_reconnect.assert_not_called()
+        # The recording keeps what it had heard before the silence.
+        assert len(probe.frames) == 1
+
+    async def test_a_unit_never_heard_is_not_reopened(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            await _tick(hass, probe, clock, 86_400)
+
+        probe._client.force_reconnect.assert_not_called()
+
+    async def test_a_recent_frame_leaves_the_session_alone(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 3600
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 30)
+
+        probe._client.force_reconnect.assert_not_called()
+
+    async def test_a_stopped_probe_is_not_reopened(self, hass: HomeAssistant) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await probe.async_stop()
+            await _tick(hass, probe, clock, 901)
+
+        probe._client.force_reconnect.assert_not_called()
+
+    async def test_a_stop_landing_mid_reopen_still_ends_disconnected(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        def stop_lands_mid_attempt() -> bool:
+            probe._stopped = True
+            return True
+
+        probe._client.force_reconnect.side_effect = stop_lands_mid_attempt
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+
+        probe._client.disconnect.assert_called_once()
+
+    async def test_a_dropped_session_keeps_the_backoff_path(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = False
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+
+        probe._client.try_reconnect.assert_called_once()
+        probe._client.force_reconnect.assert_not_called()
+        assert probe.connection["silence_reconnects"] == 0
+
+    async def test_reopening_sends_nothing_to_the_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Through the real client: its connect callback is what would publish."""
+        probe = UnroutedDeviceProbe(
+            hass, SKIPPED_SN, "Ocean 2", "cert_account", "cert_password", "user123"
+        )
+        client = probe._client
+        old, new = MagicMock(), MagicMock()
+        client.client = old
+        client.connected = True
+
+        def create_new_client() -> bool:
+            client.client = new
+            return True
+
+        with (
+            patch.object(client, "_create_client_unlocked", create_new_client),
+            patch.object(client, "send_get_all") as get_all,
+            patch.object(client, "send_latest_quotas") as latest_quotas,
+            _probe_clock() as clock,
+        ):
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+            client._on_connect(new, None, {}, 0)
+
+        new.connect.assert_called_once()
+        new.subscribe.assert_called()
+        get_all.assert_not_called()
+        latest_quotas.assert_not_called()
+        old.publish.assert_not_called()
+        new.publish.assert_not_called()
+
+    async def test_a_new_session_gets_the_full_period(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 1200
+            probe._on_status("connected", 0, "connected")
+            await _tick(hass, probe, clock, 30)
+            await _tick(hass, probe, clock, 869)
+            probe._client.force_reconnect.assert_not_called()
+
+            await _tick(hass, probe, clock, 1)
+
+        probe._client.force_reconnect.assert_called_once()
+
+    async def test_a_frame_before_the_attempt_runs_keeps_the_session(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 901
+            # The watchdog saw a silent session; the frame lands before the
+            # executor gets to it.
+            _hear_a_frame(probe)
+            probe._reconnect_silent()
+
+        probe._client.force_reconnect.assert_not_called()
+        assert probe.connection["silence_reconnects"] == 0
+
+    async def test_only_a_reopen_that_happened_is_counted(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+        probe._client.force_reconnect.return_value = False
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+            # A refused attempt waits a full period like any other.
+            await _tick(hass, probe, clock, 60)
+
+        probe._client.force_reconnect.assert_called_once()
+        assert probe.connection["silence_reconnects"] == 0
+        assert probe.connection["connect_attempts"] == 1
+
+    async def test_sessions_never_outnumber_attempts(self, hass: HomeAssistant) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+        seen: list[dict] = []
+
+        def connects_at_once() -> bool:
+            probe._on_status("connected", 0, "connected")
+            seen.append(probe.connection)
+            return True
+
+        probe._client.force_reconnect.side_effect = connects_at_once
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            await _tick(hass, probe, clock, 901)
+
+        assert seen[0]["sessions"] == seen[0]["connect_attempts"] == 1
+        assert probe.connection["silence_reconnects"] == 1
+
+    async def test_the_report_tells_a_silent_link_from_a_live_one(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        probe = _probe(hass)
+        probe._client.is_connected.return_value = True
+        assert "last_frame_age_s" not in probe.connection
+
+        with _probe_clock() as clock:
+            _hear_a_frame(probe)
+            clock[0] += 899
+            live = probe.connection
+            clock[0] += 361
+            silent = probe.connection
+            await _tick(hass, probe, clock, 0)
+            reopened = probe.connection
+
+        assert live["last_frame_age_s"] == 899
+        assert live["silence_reconnects"] == 0
+        assert live["verdict"] == "listening"
+        assert silent["last_frame_age_s"] == 1260
+        assert silent["verdict"] == (
+            "connected, nothing received for 21 min; a fresh session is "
+            "opened every 15 minutes"
+        )
+        assert reopened["silence_reconnects"] == 1
+        assert not [
+            r
+            for r in caplog.records
+            if r.levelno >= logging.INFO and r.name.startswith("custom_components")
+        ]
+
+
 class TestStartProbes:
     async def test_no_skipped_devices_starts_nothing(self, hass: HomeAssistant) -> None:
         assert await async_start_probes(hass, [], "a@b.c", "pw") == []
@@ -939,3 +1202,140 @@ class TestStartProbes:
             )
 
         assert probes == []
+
+
+_API = "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient"
+_CLIENT = "custom_components.ecoflow_energy.device_probe.EcoFlowMQTTClient"
+_SKIPPED = [{"sn": SKIPPED_SN, "product_name": ""}]
+
+
+def _api(devices: list[dict[str, Any]] | None = None, creds: Any = None) -> MagicMock:
+    api = MagicMock()
+    api.login = AsyncMock(return_value=True)
+    api.get_mqtt_credentials = AsyncMock(
+        return_value=creds
+        if creds is not None
+        else {"certificateAccount": "acc", "certificatePassword": "pw"}
+    )
+    api.get_device_list = AsyncMock(return_value=devices or [])
+    api.user_id = "user123"
+    return api
+
+
+class TestCredentialShape:
+    async def test_a_non_object_certification_starts_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A decrypted JSON array has no ``get``; the setup must carry on."""
+        with (
+            patch(_API, return_value=_api(creds=[{"certificateAccount": "acc"}])),
+            patch(_CLIENT, MagicMock()),
+        ):
+            assert await async_start_probes(hass, _SKIPPED, "a@b.c", "pw") == []
+
+
+class TestCloudOnline:
+    """Connected and silent reads like a broken capture unless told otherwise."""
+
+    def _probe(self, hass: HomeAssistant, online: bool | None) -> UnroutedDeviceProbe:
+        with patch(_CLIENT) as mock_client:
+            client = MagicMock()
+            client.broker = "mqtt-e.ecoflow.com:8084"
+            client.is_connected.return_value = True
+            mock_client.return_value = client
+            return UnroutedDeviceProbe(
+                hass, SKIPPED_SN, "", "acct", "pw", "uid", cloud_online=online
+            )
+
+    async def test_offline_at_start_and_silent_says_so(
+        self, hass: HomeAssistant
+    ) -> None:
+        conn = self._probe(hass, False).connection
+
+        assert conn["cloud_online_at_start"] is False
+        assert "listed this device as offline" in conn["verdict"]
+
+    async def test_a_frame_overrules_the_offline_flag(
+        self, hass: HomeAssistant
+    ) -> None:
+        probe = self._probe(hass, False)
+        probe._on_message("/app/device/property/" + SKIPPED_SN, b'{"a": 1}')
+
+        assert probe.connection["verdict"] == "listening"
+
+    async def test_unknown_flag_stays_plain_listening(
+        self, hass: HomeAssistant
+    ) -> None:
+        assert self._probe(hass, None).connection["verdict"] == "listening"
+
+    @pytest.mark.parametrize(
+        ("devices", "expected"),
+        [
+            ([{"sn": SKIPPED_SN, "online": 0}], False),
+            ([{"sn": SKIPPED_SN, "online": "0"}], False),
+            ([{"sn": SKIPPED_SN, "online": 1}], True),
+            ([{"sn": SKIPPED_SN, "online": "1"}], True),
+            ([{"sn": SKIPPED_SN}], None),
+            ([{"sn": SKIPPED_SN, "online": "yes"}], None),
+            ([{"sn": "OTHER", "online": 1}], None),
+        ],
+    )
+    async def test_start_reads_the_flag_from_the_device_list(
+        self, hass: HomeAssistant, devices: list[dict[str, Any]], expected: Any
+    ) -> None:
+        api = _api(devices=devices)
+        with (
+            patch(_API, return_value=api),
+            patch(_CLIENT, MagicMock()),
+            patch.object(UnroutedDeviceProbe, "async_start", AsyncMock()),
+        ):
+            probes = await async_start_probes(hass, _SKIPPED, "a@b.c", "pw")
+
+        assert probes[0].connection["cloud_online_at_start"] is expected
+        api.get_device_list.assert_awaited_once_with(log_failures=False)
+        api.login.assert_awaited_once()
+
+    async def test_a_failed_device_list_still_starts_the_probe(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.DEBUG)
+        api = _api()
+        api.get_device_list = AsyncMock(side_effect=TimeoutError)
+        with (
+            patch(_API, return_value=api),
+            patch(_CLIENT, MagicMock()),
+            patch.object(UnroutedDeviceProbe, "async_start", AsyncMock()),
+        ):
+            probes = await async_start_probes(hass, _SKIPPED, "a@b.c", "pw")
+
+        assert probes[0].connection["cloud_online_at_start"] is None
+        assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []
+
+    async def test_a_stalled_device_list_is_cut_short(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A list that never answers costs the setup the short bound, no more."""
+        caplog.set_level(logging.DEBUG)
+        api = _api()
+        never = asyncio.Event()
+
+        async def _stall(**_kwargs: Any) -> list[dict[str, Any]]:
+            await never.wait()
+            return [{"sn": SKIPPED_SN, "online": 0}]
+
+        api.get_device_list = AsyncMock(side_effect=_stall)
+        with (
+            patch(_API, return_value=api),
+            patch(_CLIENT, MagicMock()),
+            patch.object(UnroutedDeviceProbe, "async_start", AsyncMock()),
+            patch.object(device_probe, "_CLOUD_ONLINE_TIMEOUT_S", 0.05),
+        ):
+            probes = await asyncio.wait_for(
+                async_start_probes(hass, _SKIPPED, "a@b.c", "pw"), timeout=2
+            )
+
+        assert probes[0].connection["cloud_online_at_start"] is None
+        assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []
+
+    def test_the_bound_is_three_seconds(self) -> None:
+        assert device_probe._CLOUD_ONLINE_TIMEOUT_S == 3.0
