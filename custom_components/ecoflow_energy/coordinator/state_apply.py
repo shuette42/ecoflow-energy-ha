@@ -43,7 +43,6 @@ from ..ecoflow.parsers.powerpulse_proto import (
 from ..ecoflow.parsers.stream_ac5000_proto import (
     SOLAR_CLAMP_POWER_KEY,
     TASK_ECHO_KEY,
-    TASK_REPLY_SEQ_KEY,
     UNIT_POWER_BY_SN_KEY,
     UNIT_PV_BY_SN_KEY,
     UNIT_PV_ENTRY_SOC_KEY,
@@ -874,9 +873,8 @@ class StateApplyMixin(_Base):
         """
         from .core import DeviceSnapshot
 
-        self._stream_charge_reply_seq = parsed.pop(TASK_REPLY_SEQ_KEY, None)
         now = time.monotonic()
-        if TASK_ECHO_KEY in parsed:
+        if own_connection and TASK_ECHO_KEY in parsed:
             self._stream_charge_report_at = now
         if own_connection:
             self._last_mqtt_ts = now

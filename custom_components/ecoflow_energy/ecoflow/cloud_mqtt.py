@@ -42,8 +42,6 @@ from .energy_stream import build_energy_stream_activate_payload
 
 _LOGGER = logging.getLogger(__name__)
 
-type PublishPending = Callable[[], bool]
-
 # How long a payload we published stays recognisable as our own echo. The
 # broker returns it within milliseconds; a minute is generous and bounds the
 # window in which an unrelated frame could collide with the same digest.
@@ -868,8 +866,6 @@ class EcoFlowMQTTClient:
         payload: str | bytes,
         qos: int = 1,
         wait: bool = False,
-        *,
-        on_queued: Callable[[PublishPending], None] | None = None,
     ) -> bool:
         """Publish a message to the EcoFlow cloud broker.
 
@@ -877,8 +873,6 @@ class EcoFlowMQTTClient:
         the return value then means the broker acknowledged the message
         rather than that paho queued it locally. Never set it on a call
         made from a paho callback - see PUBLISH_ACK_TIMEOUT_S.
-        ``on_queued`` reports a QoS publish that may still leave this client.
-        Its callback returns whether the packet can still be sent or replayed.
         """
         if self._listen_only:
             # Single choke point: whatever path got here, nothing leaves.
@@ -897,34 +891,8 @@ class EcoFlowMQTTClient:
         client = self.client
         if client is None:
             return False
-        result: mqtt.MQTTMessageInfo | None = None
-
-        def publish_pending() -> bool:
-            if self.client is not client:
-                # The wrapper stops the old network loop before retiring it.
-                return False
-            if result is not None:
-                try:
-                    return not result.is_published()
-                except RuntimeError:
-                    # HA pins Paho 2.1.0, whose original NO_CONN still raises
-                    # after a resend. PUBACK removes the queued MID before
-                    # setting this flag on the same MQTTMessageInfo.
-                    if result.rc == mqtt.MQTT_ERR_NO_CONN:
-                        return getattr(result, "_published", False) is not True
-            return True
-
         try:
-            try:
-                result = client.publish(topic, payload, qos=qos)
-            finally:
-                if (
-                    on_queued is not None
-                    and qos > 0
-                    and (result is None or result.rc != mqtt.MQTT_ERR_QUEUE_SIZE)
-                ):
-                    # A send error can occur after Paho inserted the packet.
-                    on_queued(publish_pending)
+            result = client.publish(topic, payload, qos=qos)
             if result.rc != 0:
                 return False
             self._note_own_publish(payload)
@@ -948,13 +916,7 @@ class EcoFlowMQTTClient:
             _LOGGER.error("Publish failed (%s): %s", self.mask_topic(topic), exc)
             return False
 
-    def send_proto_set(
-        self,
-        payload: bytes,
-        wait: bool = False,
-        *,
-        on_queued: Callable[[PublishPending], None] | None = None,
-    ) -> bool:
+    def send_proto_set(self, payload: bytes, wait: bool = False) -> bool:
         """Send a binary protobuf SET command to the device (WSS only).
 
         Publishes to /app/{user_id}/{sn}/thing/property/set.
@@ -963,9 +925,7 @@ class EcoFlowMQTTClient:
         if not self._wss_mode or not self.is_connected() or not self._user_id:
             return False
         topic = f"/app/{self._user_id}/{self._device_sn}/thing/property/set"
-        if on_queued is None:
-            return self.publish(topic, payload, qos=1, wait=wait)
-        return self.publish(topic, payload, qos=1, wait=wait, on_queued=on_queued)
+        return self.publish(topic, payload, qos=1, wait=wait)
 
     def send_energy_stream_switch(self) -> bool:
         """Send EnergyStreamSwitch to keep energy_stream_report alive (WSS only)."""
@@ -994,7 +954,7 @@ class EcoFlowMQTTClient:
         )
         return self.publish(topic, payload, qos=1)
 
-    def send_get_all(self, seq: int = 0) -> bool:
+    def send_get_all(self) -> bool:
         """Send a protobuf get-all request to fetch full device state.
 
         Used for non-Enhanced devices (SmartPlug, Delta) connected via
@@ -1007,7 +967,7 @@ class EcoFlowMQTTClient:
         from .energy_stream import build_device_get_all_payload
 
         topic = f"/app/{self._user_id}/{self._device_sn}/thing/property/get"
-        payload = build_device_get_all_payload(seq)
+        payload = build_device_get_all_payload()
         sent = self.publish(topic, payload, qos=1)
         if sent:
             self.last_get_all_at = time.monotonic()

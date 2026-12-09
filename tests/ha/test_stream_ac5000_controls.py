@@ -28,7 +28,6 @@ from custom_components.ecoflow_energy.const import (
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
 from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
-    TASK_REPLY_SEQ_KEY,
     parse_stream_ac5000_message,
 )
 from custom_components.ecoflow_energy.ecoflow.proto.decoder import (
@@ -194,7 +193,7 @@ def _suspending_sender(coordinator: EcoFlowDeviceCoordinator) -> list[bytes]:
         await asyncio.sleep(0)
         return True
 
-    coordinator.async_send_proto_set_command = send  # type: ignore[assignment]
+    coordinator.async_send_proto_set_command = send
     return sent
 
 
@@ -402,8 +401,6 @@ NO_TASKS: dict[str, Any] = {
     "scheduled_discharge_task_count": 0,
     "scheduled_discharge_settable_count": 0,
     "scheduled_task_slot_max": 0,
-    "scheduled_tasks": [],
-    "scheduled_task_echo": {},
 }
 
 # A whole-day charge task this integration wrote, numbered 1.
@@ -420,24 +417,7 @@ WHOLE_DAY_CHARGE: dict[str, Any] = {
     "scheduled_charge_task_count": 1,
     "scheduled_charge_settable_count": 1,
     "scheduled_task_slot_max": 1,
-    "scheduled_task_echo": {1: {"charge_source": 1}},
-    "scheduled_tasks": [{"slot": 1, "kind": "charge"}],
 }
-
-
-def _report_task_lists(
-    coordinator: EcoFlowDeviceCoordinator, *reports: dict[str, Any]
-) -> None:
-    pending = iter(reports)
-    client = MagicMock()
-    coordinator._mqtt_client = client
-
-    def report_schedule(seq: int) -> bool:
-        reply = {**next(pending), TASK_REPLY_SEQ_KEY: seq}
-        coordinator.hass.loop.call_soon_threadsafe(coordinator._apply_data, reply)
-        return True
-
-    client.send_get_all.side_effect = report_schedule
 
 
 def _task_block(pdata: bytes, index: int = 0) -> bytes:
@@ -457,12 +437,6 @@ def _frame_254_39(inner: bytes) -> bytes:
         + encode_field_varint(9, 39)
     )
     return encode_field_bytes(1, header)
-
-
-def _empty_task_report() -> dict[str, Any]:
-    report = parse_stream_ac5000_message(_frame_254_39(encode_field_bytes(40, b"")))
-    assert report is not None
-    return report
 
 
 def _issue_653_frames() -> dict[str, dict]:
@@ -613,7 +587,6 @@ class TestPowerSetpoints:
     ) -> None:
         """A setpoint means nothing without a task, so one is added."""
         coordinator = _coordinator(hass, enhanced_config_entry, data=dict(NO_TASKS))
-        _report_task_lists(coordinator, _empty_task_report())
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(500)
@@ -699,14 +672,17 @@ class TestPowerSetpoints:
     ) -> None:
         """Two whole-day tasks overlap and the device then acts on neither."""
         data = dict(
-            WHOLE_DAY_CHARGE,
-            scheduled_charge_task_slot=2,
-            scheduled_task_slot_max=2,
-            scheduled_task_echo={2: {"charge_source": 1}},
-            scheduled_tasks=[{"slot": 2, "kind": "charge"}],
+            WHOLE_DAY_CHARGE, scheduled_charge_task_slot=2, scheduled_task_slot_max=2
         )
         coordinator = _coordinator(hass, enhanced_config_entry, data=data)
-        _report_task_lists(coordinator, data, _empty_task_report())
+        client = MagicMock()
+        coordinator._mqtt_client = client
+
+        async def send_without_group_guard(_payload: bytes, *, label: str) -> bool:
+            assert not coordinator._stream_charge_writes
+            return True
+
+        _sender(coordinator).side_effect = send_without_group_guard
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(300)
@@ -717,6 +693,9 @@ class TestPowerSetpoints:
         assert bytes([0x08, 3, 0x10, 2]) in _pdata_of(sent[0])
         # operation 1 (add) at the next free number
         assert bytes([0x08, 1, 0x10, 3]) in _pdata_of(sent[1])
+        assert coordinator.data["scheduled_charge_soc_target"] == 80
+        assert not coordinator._stream_charge_writes
+        client.send_get_all.assert_not_called()
 
     async def test_a_parked_charge_task_from_a_real_frame_is_removed_first(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
@@ -739,7 +718,6 @@ class TestPowerSetpoints:
         coordinator = _coordinator(
             hass, enhanced_config_entry, data=dict(parsed, work_mode="custom")
         )
-        _report_task_lists(coordinator, parsed, _empty_task_report())
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(300)
@@ -753,7 +731,6 @@ class TestPowerSetpoints:
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
     ) -> None:
         coordinator = _coordinator(hass, enhanced_config_entry, data=dict(NO_TASKS))
-        _report_task_lists(coordinator, _empty_task_report())
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(300)
@@ -899,11 +876,14 @@ class TestPowerSetpoints:
     async def test_the_removed_task_stops_being_reported(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
     ) -> None:
-        """The empty readback clears the removed task before the add."""
+        """The device never retracts a deleted task, so this has to.
+
+        It stops mentioning the task instead, and the parser's clear-everything
+        branch needs an empty task list, which the replacement task prevents.
+        """
         coordinator = _coordinator(
             hass, enhanced_config_entry, data=dict(WHOLE_DAY_CHARGE)
         )
-        _report_task_lists(coordinator, WHOLE_DAY_CHARGE, _empty_task_report())
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(300)
@@ -920,9 +900,9 @@ class TestPowerSetpoints:
             assert coordinator.data[key] is None
             assert coordinator.device_data[key] is None
         assert coordinator.data["scheduled_charge_task_count"] == 0
-        assert coordinator.data["scheduled_charge_soc_target"] is None
-        assert coordinator.data["scheduled_tasks"] == []
-        assert coordinator.data["scheduled_task_echo"] == {}
+        # The app's charge limit. Clearing it too would reset a task set to
+        # stop at 80% into charging to 100% on the next charge write.
+        assert coordinator.data["scheduled_charge_soc_target"] == 80
         assert coordinator.data["scheduled_discharge_power_w"] == 300
 
     async def test_a_second_write_before_the_readback_waits_for_it(
@@ -935,7 +915,6 @@ class TestPowerSetpoints:
         later, and sends nothing.
         """
         coordinator = _coordinator(hass, enhanced_config_entry, data=dict(NO_TASKS))
-        _report_task_lists(coordinator, _empty_task_report())
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(300)
@@ -953,7 +932,6 @@ class TestPowerSetpoints:
         coordinator = _coordinator(
             hass, enhanced_config_entry, data=dict(WHOLE_DAY_CHARGE)
         )
-        _report_task_lists(coordinator, WHOLE_DAY_CHARGE)
         _sender(coordinator).return_value = False
         entity = _number(coordinator, "scheduled_discharge_power_w")
 

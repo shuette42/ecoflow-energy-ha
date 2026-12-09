@@ -929,10 +929,6 @@ def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
             )
             if member is None:
                 task["_charge_members"] = ()
-            elif device_sn is not None and "_charge_members" not in task:
-                # The complete block identifies a replacement even if the
-                # report reaches a unit that was removed from the task.
-                task["_charge_member"] = member
             if device_sn is not None and member_serial not in (None, device_sn):
                 # This task names another unit. A local write must never
                 # replace that unit's block with ours.
@@ -1070,7 +1066,6 @@ TASK_LIST_KEY = "scheduled_tasks"
 # per slot, from the same list as `scheduled_tasks` (#681). No entity reads it,
 # and it stays out of the list entries so the task list sensor is unchanged.
 TASK_ECHO_KEY = "scheduled_task_echo"
-TASK_REPLY_SEQ_KEY = "_stream_task_reply_seq"
 
 # Charging source on `40.1.8.1`: 1 charges from solar and grid at a set power,
 # 0 is "Solar only" and carries no power in the app.
@@ -1153,8 +1148,6 @@ def _task_echo(task: dict[str, Any]) -> dict[str, Any]:
     }
     if "_charge_members" in task:
         echo["charge_members"] = task["_charge_members"]
-    if "_charge_member" in task:
-        echo["charge_member"] = task["_charge_member"]
     return echo
 
 
@@ -1641,7 +1634,7 @@ def _pdata_candidates(header: dict[str, Any]) -> list[bytes]:
 
 
 def parse_stream_ac5000_message(
-    payload: bytes, *, device_sn: str | None = None, task_reply_seq: int | None = None
+    payload: bytes, *, device_sn: str | None = None
 ) -> dict[str, Any] | None:
     """Parse a STREAM AC 5000 protobuf frame into flat sensor keys."""
     try:
@@ -1650,7 +1643,6 @@ def parse_stream_ac5000_message(
             return None
 
         merged: dict[str, Any] = {}
-        requested_tasks: list[bytes | None] | None = None
         for header in headers:
             cmd_key = (int(header.get("cmd_func", -1)), int(header.get("cmd_id", -1)))
             tree = _ES22_TREE.get(cmd_key)
@@ -1681,19 +1673,14 @@ def parse_stream_ac5000_message(
                     for key, zero in defaults:
                         decoded.setdefault(key, zero)
                 task_lists = decoded.get("_task_lists")
-                if task_lists is not None:
-                    if (
-                        task_reply_seq is not None
-                        and header.get("seq") == task_reply_seq
-                        and requested_tasks is None
-                    ):
-                        requested_tasks = task_lists
-                    if "_task_lists" in merged and all(
-                        raw == b"" for raw in task_lists
-                    ):
-                        # Without correlation, an empty copy in a bundle
-                        # does not replace a task report from another header.
-                        del decoded["_task_lists"]
+                if (
+                    task_lists is not None
+                    and "_task_lists" in merged
+                    and all(raw == b"" for raw in task_lists)
+                ):
+                    # An empty copy in a bundle does not replace a task
+                    # report from another header.
+                    del decoded["_task_lists"]
                 pv_blocks = decoded.pop("_pv_blocks", None)
                 if pv_blocks:
                     by_serial: dict[str, dict[str, Any]] = {}
@@ -1734,10 +1721,5 @@ def parse_stream_ac5000_message(
     if not merged:
         return None
 
-    if requested_tasks is not None:
-        # A bundle can also carry a copy under another sequence. Use the
-        # list from the answer to our request, without merging the copies.
-        merged["_task_lists"] = requested_tasks
-        merged[TASK_REPLY_SEQ_KEY] = task_reply_seq
     finalized = _finalize(merged, device_sn)
     return finalized or None

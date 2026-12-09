@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 from ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
-    TASK_REPLY_SEQ_KEY,
     parse_stream_ac5000_message,
 )
 from ecoflow_energy.ecoflow.proto_encoding import (
@@ -42,13 +41,12 @@ def _sub(field_number: int, inner: bytes) -> bytes:
     return encode_field_bytes(field_number, inner)
 
 
-def _frame(inner: bytes, *, seq: int = 0) -> bytes:
+def _frame(inner: bytes) -> bytes:
     """A minimal 254/39 header frame around ``inner``."""
     header = (
         encode_field_bytes(1, inner)
         + encode_field_varint(8, 254)
         + encode_field_varint(9, 39)
-        + encode_field_varint(14, seq)
     )
     return encode_field_bytes(1, header)
 
@@ -207,21 +205,12 @@ class TestEmptyAndUnreadable:
         assert result[LIST_KEY] == []
         assert result[ECHO_KEY] == {}
 
-    def test_only_a_correlated_empty_copy_replaces_another_headers_tasks(
-        self,
-    ) -> None:
+    def test_an_empty_copy_does_not_replace_another_headers_tasks(self) -> None:
         charge = encode_field_varint(2, 1) + _charge(1, 90, 1500)
-        bundle = _frame(_sub(40, _sub(1, charge)), seq=19) + _frame(
-            _sub(40, b""), seq=20
-        )
-        ordinary = parse_stream_ac5000_message(bundle)
-        assert ordinary is not None
-        assert ordinary[LIST_KEY][0]["slot"] == 1
-
-        correlated = parse_stream_ac5000_message(bundle, task_reply_seq=20)
-        assert correlated is not None
-        assert correlated[LIST_KEY] == []
-        assert correlated[TASK_REPLY_SEQ_KEY] == 20
+        bundle = _frame(_sub(40, _sub(1, charge))) + _frame(_sub(40, b""))
+        result = parse_stream_ac5000_message(bundle)
+        assert result is not None
+        assert result[LIST_KEY][0]["slot"] == 1
 
     @pytest.mark.parametrize(
         "task_list",
@@ -236,14 +225,9 @@ class TestEmptyAndUnreadable:
     def test_a_malformed_reply_does_not_confirm_an_empty_list(
         self, task_list: bytes
     ) -> None:
-        # A coincident empty copy under a different sequence cannot hide the
-        # fact that the answer to the request was unreadable.
-        result = parse_stream_ac5000_message(
-            _frame(task_list, seq=19) + _frame(_sub(40, b""), seq=20),
-            task_reply_seq=19,
-        )
+        # An empty copy elsewhere in the bundle cannot hide the unreadable list.
+        result = parse_stream_ac5000_message(_frame(task_list) + _frame(_sub(40, b"")))
         assert result is not None
-        assert result[TASK_REPLY_SEQ_KEY] == 19
         assert result[LIST_KEY] is None
         assert result[ECHO_KEY] is None
         assert result["scheduled_charge_task_count"] is None
@@ -362,7 +346,6 @@ class TestChargeMembership:
         assert result[LIST_KEY][0]["power_w"] == 1500
         assert result[LIST_KEY][0]["soc_target"] == 90
         assert result[ECHO_KEY][1]["charge_members"] == ()
-        assert "charge_member" not in result[ECHO_KEY][1]
 
     @pytest.mark.parametrize(
         "members",
@@ -383,4 +366,3 @@ class TestChargeMembership:
         assert result is not None
         assert result[LIST_KEY][0]["slot"] == 1
         assert result[ECHO_KEY][1]["charge_members"] == ()
-        assert "charge_member" not in result[ECHO_KEY][1]

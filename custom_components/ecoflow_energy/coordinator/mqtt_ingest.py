@@ -672,9 +672,7 @@ class MqttIngestMixin(_Base):
                     return self._parse_stream_proto(payload)
                 if self.device_type == DEVICE_TYPE_STREAM_AC5000:
                     return parse_stream_ac5000_message(
-                        payload,
-                        device_sn=self.device_sn,
-                        task_reply_seq=self._stream_charge_request_seq,
+                        payload, device_sn=self.device_sn
                     )
                 if self.device_type == DEVICE_TYPE_SMART_METER:
                     return parse_smart_meter_message(payload)

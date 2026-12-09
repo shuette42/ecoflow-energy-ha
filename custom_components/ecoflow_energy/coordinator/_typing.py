@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from ..ecoflow.frame_capture import TypedFrameBuffer
     from ..ecoflow.iot_api import IoTApiClient
     from .core import DeviceSnapshot, EcoFlowDeviceCoordinator, PendingDeviceWrite
-    from .set_commands import _Ocean2Write, _StreamChargeWrite
+    from .set_commands import _Ocean2Write, _PendingGroupedChargeWrite
     from .state_apply import SurplusSyncRecord
 
 
@@ -53,9 +53,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _config_writes_sent: dict[int, float]
     _device_config_lock: asyncio.Lock
     _stream_task_lock: asyncio.Lock
-    _stream_charge_writes: dict[int, _StreamChargeWrite]
-    _stream_charge_request_seq: int | None
-    _stream_charge_reply_seq: int | None
+    _stream_charge_writes: dict[int, _PendingGroupedChargeWrite]
     _stream_charge_report_at: float
     _pending_write_lock: asyncio.Lock
     _pending_write: PendingDeviceWrite | None
@@ -137,9 +135,6 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
 
     @property
     def device_data(self) -> dict[str, Any]: ...
-
-    @property
-    def last_applied_keys(self) -> frozenset[str]: ...
 
     @property
     def _energy_integrator_keys(self) -> set[str]: ...

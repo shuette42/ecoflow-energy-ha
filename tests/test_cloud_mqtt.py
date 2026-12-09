@@ -2,14 +2,11 @@
 disconnect."""
 
 import logging
-import struct
 import time
 from unittest.mock import MagicMock, patch
 
 from ecoflow_energy.ecoflow.cloud_mqtt import EcoFlowMQTTClient
 from ecoflow_energy.ecoflow.const import device_log_tag
-from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
-from paho.mqtt import client as mqtt
 
 
 def _make_client(**kwargs) -> EcoFlowMQTTClient:
@@ -273,90 +270,6 @@ class TestPublishDelivery:
 
         assert client.publish("test/topic", "payload", wait=True) is False
 
-    def test_timed_out_publish_stays_pending_until_ack(self):
-        info = MagicMock()
-        info.rc = mqtt.MQTT_ERR_SUCCESS
-        info.is_published.return_value = False
-        client = self._connected_client(info)
-        on_queued = MagicMock()
-
-        assert not client.publish(
-            "test/topic", "payload", wait=True, on_queued=on_queued
-        )
-        pending = on_queued.call_args.args[0]
-        assert pending()
-        info.is_published.return_value = True
-        assert not pending()
-
-    def test_disconnected_qos_queue_stays_pending_until_client_is_retired(self):
-        client = _make_client()
-        original = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-        original.max_queued_messages_set(1)
-        client.client = original
-        client.is_connected = lambda: True
-        on_queued = MagicMock()
-
-        # Connection drops after the wrapper's readiness check.
-        assert not client.publish("test/topic", "first", wait=True, on_queued=on_queued)
-        on_queued.assert_called_once()
-        pending = on_queued.call_args.args[0]
-        assert pending()
-
-        # Paho explicitly refused the second packet because the queue is full.
-        assert not client.publish(
-            "test/topic", "second", wait=True, on_queued=on_queued
-        )
-        on_queued.assert_called_once()
-        assert pending()
-
-        client.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-        assert not pending()
-
-    def test_disconnected_qos_queue_settles_after_puback_on_same_client(self):
-        client = _make_client()
-        original = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-        client.client = original
-        client.is_connected = lambda: True
-        on_queued = MagicMock()
-
-        assert not client.publish(
-            "test/topic", "payload", wait=True, on_queued=on_queued
-        )
-        pending = on_queued.call_args.args[0]
-        (message,) = original._out_messages.values()
-        assert message.info.rc == mqtt.MQTT_ERR_NO_CONN
-        assert pending()
-
-        # A synthetic CONNACK resends the tracked packet on this same client.
-        original._in_packet["remaining_length"] = 2
-        original._in_packet["packet"] = bytearray(2)
-        with patch.object(
-            original, "_send_publish", return_value=mqtt.MQTT_ERR_SUCCESS
-        ) as resend:
-            assert original._handle_connack() == mqtt.MQTT_ERR_SUCCESS
-        resend.assert_called_once()
-        assert resend.call_args.args[0] == message.mid
-        assert pending()
-
-        original._in_packet["packet"] = bytearray(struct.pack("!H", message.mid))
-        assert original._handle_pubackcomp("PUBACK") == mqtt.MQTT_ERR_SUCCESS
-        assert message.mid not in original._out_messages
-        assert message.info.rc == mqtt.MQTT_ERR_NO_CONN
-        assert not pending()
-
-    def test_publish_exception_may_leave_qos_packet_pending(self):
-        client = self._connected_client(MagicMock())
-        client.client.publish.side_effect = OSError("socket closed")
-        on_queued = MagicMock()
-
-        assert not client.publish(
-            "test/topic", "payload", wait=True, on_queued=on_queued
-        )
-        pending = on_queued.call_args.args[0]
-        assert pending()
-        client.client = None
-        assert not pending()
-
     def test_publish_fails_when_message_cannot_be_delivered(self):
         """paho raises for a queue that is full or a dropped message."""
         info = MagicMock()
@@ -416,26 +329,6 @@ class TestPublishDelivery:
         assert client.send_get_all() is True
         assert client.send_latest_quotas() is True
         info.wait_for_publish.assert_not_called()
-
-    def test_get_all_publishes_the_requested_sequence(self) -> None:
-        info = MagicMock()
-        info.rc = 0
-        client = self._connected_client(info)
-        client._wss_mode = True
-        client._user_id = "user123"
-        seq = 0x123456
-
-        with patch("ecoflow_energy.ecoflow.energy_stream.time") as clock:
-            clock.time.return_value = 1000.0
-            assert client.send_get_all(seq) is True
-
-        publish = client.client.publish
-        publish.assert_called_once()
-        topic, payload = publish.call_args.args
-        assert topic == "/app/user123/TEST1234SN/thing/property/get"
-        assert isinstance(payload, bytes)
-        headers, _ = decode_header_message(payload)
-        assert [header["seq"] for header in headers] == [seq]
 
     def test_proto_set_waits_when_asked(self):
         """Entity-initiated proto writes report their outcome, so they wait."""

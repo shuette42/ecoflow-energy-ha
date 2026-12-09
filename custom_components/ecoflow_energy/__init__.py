@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
@@ -54,6 +55,9 @@ from .device_probe import (
     async_start_probes,
 )
 from .ecoflow.const import device_log_tag
+
+if TYPE_CHECKING:
+    from .coordinator.set_commands import _PendingGroupedChargeWrite
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -555,7 +559,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
 
     devices = entry.data.get(CONF_DEVICES, [])
     coordinators: dict[str, EcoFlowDeviceCoordinator] = {}
+    # Linked STREAM units can edit the same scheduled task through this entry.
     stream_task_lock = asyncio.Lock()
+    stream_charge_writes: dict[int, _PendingGroupedChargeWrite] = {}
 
     is_enhanced = entry.data.get(CONF_MODE) == MODE_ENHANCED
     enhanced_count = len(devices) if is_enhanced else 0
@@ -681,7 +687,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
             continue
         device_info = {**device_info, "device_type": device_type}
         coordinator = EcoFlowDeviceCoordinator(
-            hass, entry, device_info, stream_task_lock=stream_task_lock
+            hass,
+            entry,
+            device_info,
+            stream_task_lock=stream_task_lock,
+            stream_charge_writes=stream_charge_writes,
         )
         await coordinator.async_setup()
         # First refresh - raises ConfigEntryNotReady on failure so HA retries.

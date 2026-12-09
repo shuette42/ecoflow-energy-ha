@@ -28,7 +28,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- STREAM 5000 (`ES21`) and STREAM AC 5000 (`ES22`), Enhanced Mode: each unit shows its own Scheduled Charge Power and Scheduled Charge Target SoC for a shared charge task. Toggling the task or changing its power keeps its hours and the settings for the other units. When Home Assistant requests a task list, it waits for that reply. It can create a new task after a confirmed deletion or edit a replacement at the same slot on retry. Thanks to @uysy for the app recording and for confirming grouped ON and OFF on two linked STREAM 5000 units. (Ref #681)
+- STREAM 5000 (`ES21`) and STREAM AC 5000 (`ES22`), Enhanced Mode: each unit shows its own Scheduled Charge Power and Scheduled Charge Target SoC for a shared charge task. Toggling the task or changing its power keeps its hours and the settings for the other units. Thanks to @uysy for the app recording and for confirming grouped ON and OFF on two linked STREAM 5000 units. (Ref #681)
 - STREAM AC 5000 / STREAM 5000 with an expansion battery: the battery temperature, voltage, current, capacity, health, cycle and cell readings no longer switch between the two packs. They describe the unit's own battery. Thanks to @NR-Photo for the two-pack download and the app values. (Ref #751)
 - STREAM AC 5000 / STREAM 5000: Battery Power and the battery charge counters now include the charge that comes from a Smart Meter Dual CT (`ES81`) solar clamp. Thanks to @Blackspell01 for the diagnostics download. (Ref #596)
 - A STREAM in Standard Mode no longer drops a whole report if one value in it is not a number. No unit has been seen sending such a value.
