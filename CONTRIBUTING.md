@@ -29,7 +29,7 @@ mypy custom_components/ecoflow_energy
 mypy tests/
 ```
 
-`pytest` covers parsers, protocol decoding, API client logic, energy integration and Home Assistant platform setup. `ruff check` and `ruff format --check` are the lint and formatting gates, and `mypy` runs twice, once over the integration and once over the tests. **All of them must pass before you open a pull request.** CI runs Python 3.14. The integration itself supports the Python versions of Home Assistant 2025.1.0 and newer.
+`pytest` covers parsers, protocol decoding, API client logic, energy integration and Home Assistant platform setup. `ruff check` and `ruff format --check` are the lint and formatting gates, and `mypy` runs twice, once over the integration and once over the tests. **All of them must pass before you open a pull request.** CI runs Python 3.14. The integration itself supports the Python versions of Home Assistant 2025.6.0 and newer.
 
 ## Code and Pull Requests in Short
 

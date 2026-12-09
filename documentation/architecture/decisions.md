@@ -2169,3 +2169,24 @@ Separately, the quota section of a diagnostics download carries the unit's own a
 **Alternatives considered:**
 1. Remove the keys on expiry. Rejected: the old value comes back from restore.
 2. Mark the entities unavailable. Rejected: availability stays a device-level statement.
+
+## ADR-041: The minimum Home Assistant release is the oldest one whose protobuf loads the generated code
+
+**Status:** Accepted.
+**Date:** 2026-12-09
+
+**Context:** `hacs.json` declared 2025.1.0. The generated protobuf module needs protobuf 6.31.0 or newer. Home Assistant ships that from 2025.6.0 on; 2025.1 to 2025.5 ship 5.29.2, where the module refuses to load and Enhanced Mode cannot decode PowerOcean and Delta 3 reports.
+
+**Decision:** The minimum is 2025.6.0 for all modes. `tests/test_minimum_home_assistant.py` records the pins of that release and fails when the generated code needs more than it ships.
+
+**Trade-offs:**
+- (+) The declared minimum is one the whole integration works on
+- (+) Regenerating the protobuf code with a newer compiler cannot raise the real minimum unnoticed
+- (-) Standard Mode and Local mode lose support on 2025.3 to 2025.5
+- (-) HACS 2.0.5 still shows the update below the minimum and may install it from a stored minimum
+
+**Alternatives considered:**
+1. Generate the code with protobuf 5 - rejected: Home Assistant 2026.11 and newer ship protobuf 7, and generated code is only guaranteed for its own and the next major version
+2. A lower minimum for Standard Mode and Local mode - rejected: `hacs.json` knows one value, and modes are chosen after the install
+
+**Consequences:** Raising the minimum means changing `hacs.json` and the recorded pins together.

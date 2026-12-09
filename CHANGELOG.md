@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.30.0] - 2026-12-09
+
+### Added
+
+- Categories for the Home Assistant Marketplace: solar and batteries, backup power, plugs and switches.
+
+### Changed
+
+- The minimum Home Assistant release is now 2025.6.0 (was 2025.1.0). Home Assistant 2025.1 to 2025.5 ship a protobuf version that cannot load the message definitions, so Enhanced Mode could not read PowerOcean and Delta 3 reports there. An installed version keeps running, and no entity, service or setting changes.
+
 ## [1.29.0] - 2026-11-29
 
 ### Added
