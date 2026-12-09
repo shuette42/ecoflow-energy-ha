@@ -397,6 +397,26 @@ class TestTaskList:
         assert result is not None
         assert result[LIST_KEY] is None
 
+    @pytest.mark.parametrize(
+        "task",
+        [
+            pytest.param(
+                "18012001520296015a1908011a150a0c"
+                "424b31315445535430303031105f18a0062209",
+                id="cut_in_the_unit_entry",
+            ),
+            pytest.param("180120015202960160055a090801", id="cut_in_the_task"),
+            pytest.param("18012001520296015a0408011a09", id="cut_in_the_charge_part"),
+        ],
+    )
+    def test_a_task_with_a_cut_part_is_unknown(self, task: str) -> None:
+        """Each level of a task is checked, not only the list around it."""
+        result = parse_stream_proto_message(
+            _list_frame(bytes.fromhex(task)), "BK11TEST0001"
+        )
+        assert result is not None
+        assert result[LIST_KEY] is None
+
     def test_a_task_with_two_separate_windows_is_unknown(self) -> None:
         """Field 10 twice, 01:00 last: neither window may win."""
         task = bytes.fromhex("180152011e52013c6005")

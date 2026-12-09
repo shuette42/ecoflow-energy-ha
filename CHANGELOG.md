@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Stream, Enhanced Mode: a read-only Work Mode sensor (Self-powered, Custom or AI Mode) and the Scheduled Tasks sensor, each created once the unit reports it. The Stream Micro does not get them. The mode names were checked against the app on a Stream Ultra (`BK11`) and a Stream AC Pro (`BK31`); recordings of a Stream Ultra X (`BK61`) and a Stream Pro (`BK12`) carry the same fields. The task list carries the same fields as on the STREAM AC 5000, plus the repeat (daily, weekly or once), the weekdays of a weekly task and whether a task is running. On a linked system each unit shows its own SoC target and charge power. Thanks to @aharder3 for the recordings on both units and the hardware test. (Ref #738)
+- Stream, Enhanced Mode: a read-only Work Mode sensor (Self-powered, Custom or AI Mode) and the Scheduled Tasks sensor, each created once the unit reports it. The Stream Micro does not get them. The mode names were checked against the app on a Stream Ultra (`BK11`) and a Stream AC Pro (`BK31`); recordings of a Stream Ultra X (`BK61`) and a Stream Pro (`BK12`) carry the same fields. The task list carries the same fields as on the STREAM AC 5000, plus the repeat (daily, weekly or once), the weekdays of a weekly task and whether a task is running. On a linked system each unit shows its own SoC target and charge power. If a task holds more than one time window, the sensor shows unknown. Thanks to @aharder3 for the recordings on both units and the hardware test. (Ref #738)
 
 ## [1.29.0] - 2026-11-29
 
