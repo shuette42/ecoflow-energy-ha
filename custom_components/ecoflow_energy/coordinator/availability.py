@@ -173,6 +173,9 @@ class AvailabilityMixin(_Base):
         whether a value changed.
         """
         changed = False
+        # The direction a time without a state is read by belongs to the
+        # connection that reported it (#791).
+        self._delta3_direction = None
         keys = CONNECTION_BOUND_KEYS + prefix_connection_bound_keys(self.device_sn)
         for key in keys:
             if self._device_data.get(key) is None:

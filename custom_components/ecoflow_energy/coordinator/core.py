@@ -361,6 +361,9 @@ class EcoFlowDeviceCoordinator(
         # When the last PowerHeat report (211/1) was applied, on the loop's
         # monotonic clock; None before the first one and after expiry (#707).
         self._heatpump_report_ts: float | None = None
+        # The charge/discharge state a Delta 3 or RIVER 3 last reported on
+        # this connection; a time without a state is read by it (#791).
+        self._delta3_direction: str | None = None
         # Running totals of relayed wallbox charging power (#691): on a
         # PowerOcean the readings it handed on or could not route, on a
         # wallbox the readings it applied or dropped because it was not

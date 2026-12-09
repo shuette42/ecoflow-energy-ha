@@ -125,6 +125,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _relayed_settings_stats: dict[str, float]
     _relayed_settings_last_ts: float | None
     _relayed_power_stats: dict[str, float]
+    _delta3_direction: str | None
 
     # -- group (C): implemented by core.py or by a sibling mixin --
     @property
