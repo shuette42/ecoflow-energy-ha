@@ -2055,8 +2055,13 @@ class SetCommandsMixin(_Base):
         # A cancelled executor waiter cannot stop an MQTT publish already in
         # progress. The caller still holds the shared lock while we await its
         # result. It can finish updating HA state before propagating cancellation.
-        publication = asyncio.create_task(
-            self.async_send_proto_set_command(payload, label=label)
+        # Track the task before it submits the executor job so HA does not
+        # cancel that job as background work when stopping.
+        publication = self._entry.async_create_task(
+            self.hass,
+            self.async_send_proto_set_command(payload, label=label),
+            name=f"EcoFlow grouped charge task publish {self.device_tag}",
+            eager_start=False,
         )
         cancellation = None
         while True:

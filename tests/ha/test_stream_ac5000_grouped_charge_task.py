@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from functools import partial
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.config_entries import ConfigEntries
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -619,6 +623,119 @@ async def test_cancelled_group_edit_settles_publication_before_peer_can_write(
     finally:
         release_worker.set()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_core_stop_keeps_grouped_publication_serialized(
+    tmp_path: Path,
+    enhanced_config_entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Use the real HA executor tracking and stop, without the inline executor
+    # and additional shutdown in the hass fixture.
+    hass = HomeAssistant(str(tmp_path))
+    hass.config_entries = ConfigEntries(hass, {})
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    first_client = first._mqtt_client
+    second_client = second._mqtt_client
+    assert isinstance(first_client, MagicMock)
+    assert isinstance(second_client, MagicMock)
+    worker_started = asyncio.Event()
+    disconnect_started = asyncio.Event()
+    peer_disconnect_started = asyncio.Event()
+    peer_started = asyncio.Event()
+    release_worker = Event()
+    release_disconnect = Event()
+    release_peer_disconnect = Event()
+    real_executor = hass.async_add_executor_job
+    publications: list[asyncio.Future[object]] = []
+
+    def run_in_worker(
+        target: Callable[..., object], *args: object
+    ) -> asyncio.Future[object]:
+        job = real_executor(target, *args)
+        if isinstance(target, partial) and target.func is first_client.send_proto_set:
+            publications.append(job)
+        return job
+
+    def publish(_payload: bytes, *, wait: bool) -> bool:
+        assert wait
+        hass.loop.call_soon_threadsafe(worker_started.set)
+        assert release_worker.wait(timeout=5)
+        return True
+
+    def disconnect() -> None:
+        hass.loop.call_soon_threadsafe(disconnect_started.set)
+        assert release_disconnect.wait(timeout=5)
+
+    def disconnect_peer() -> None:
+        hass.loop.call_soon_threadsafe(peer_disconnect_started.set)
+        assert release_peer_disconnect.wait(timeout=5)
+
+    async def stop_connections(_event: object) -> None:
+        # Match the integration's sequential EVENT_HOMEASSISTANT_STOP handler.
+        await first.async_shutdown()
+        await second.async_shutdown()
+
+    async def edit_peer() -> None:
+        peer_started.set()
+        await _number(second, "scheduled_charge_power_w").async_set_native_value(1400)
+
+    monkeypatch.setattr(hass, "async_add_executor_job", run_in_worker)
+    first_client.send_proto_set.side_effect = publish
+    first_client.disconnect.side_effect = disconnect
+    second_client.disconnect.side_effect = disconnect_peer
+    first.async_send_proto_set_command = AsyncMock(
+        wraps=EcoFlowDeviceCoordinator.async_send_proto_set_command.__get__(first)
+    )
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_connections)
+    first_edit = hass.async_create_task(
+        _number(first, "scheduled_charge_power_w").async_set_native_value(1200)
+    )
+    tasks = [first_edit]
+    shutdown = None
+    try:
+        await asyncio.wait_for(worker_started.wait(), timeout=2)
+        peer_edit = hass.async_create_task(edit_peer())
+        tasks.append(peer_edit)
+        await asyncio.wait_for(peer_started.wait(), timeout=2)
+        _sender(second).assert_not_awaited()
+
+        shutdown = asyncio.create_task(hass.async_stop(force=True))
+        tasks.append(shutdown)
+        await asyncio.wait_for(disconnect_started.wait(), timeout=2)
+        # HA has reached STOP while the publish worker still waits for PUBACK.
+        # Cancelling the executor future now would release the group lock while
+        # this worker could still deliver the first edit.
+        (publication,) = publications
+        assert not publication.done()
+        assert not peer_edit.done()
+
+        release_disconnect.set()
+        await asyncio.wait_for(peer_disconnect_started.wait(), timeout=2)
+        release_worker.set()
+        await asyncio.wait_for(first_edit, timeout=2)
+        with pytest.raises(HomeAssistantError) as err:
+            await asyncio.wait_for(peer_edit, timeout=2)
+        assert err.value.translation_key == "set_command_failed"
+        release_peer_disconnect.set()
+        await asyncio.wait_for(shutdown, timeout=2)
+    finally:
+        release_worker.set()
+        release_disconnect.set()
+        release_peer_disconnect.set()
+        if shutdown is None:
+            tasks.append(asyncio.create_task(hass.async_stop(force=True)))
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    fields, members = _write(first)
+    assert (fields[1], fields[2]) == (2, SLOT)
+    assert members == _settings(((UNIT_A, 95, 1200), MEMBERS[1]))
+    first_client.send_proto_set.assert_called_once_with(
+        _sender(first).call_args.args[0], wait=True
+    )
+    _sender(second).assert_not_awaited()
+    first_client.send_get_all.assert_not_called()
+    second_client.send_get_all.assert_not_called()
 
 
 @pytest.mark.parametrize("matching_report", [True, False], ids=["match", "expire"])
