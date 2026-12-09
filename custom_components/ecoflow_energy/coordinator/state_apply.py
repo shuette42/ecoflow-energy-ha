@@ -28,6 +28,8 @@ from ..const import (
     remaining_time_is_battery_only,
 )
 from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
+from ..ecoflow.parsers.delta3_http import delta3_remain_times, delta3_state_code
+from ..ecoflow.parsers.delta3_proto import DELTA3_BARE_TIMES_KEY
 from ..ecoflow.parsers.powerocean_proto import (
     EMS_CHANGE_DEV_SOC_KEY,
     HEATING_ROD_BARE_SHARE_REPORT_KEY,
@@ -106,6 +108,31 @@ class StateApplyMixin(_Base):
 
     # Set in the coordinator's __init__ (#707).
     _heatpump_report_ts: float | None
+    # The charge/discharge state the unit last reported on this connection,
+    # None before the first one and after a disconnect (#791).
+    _delta3_direction: str | None
+
+    def _resolve_delta3_bare_times(self, parsed: dict[str, Any]) -> bool:
+        """Read a time that came without a state by the last reported direction (#791).
+
+        A pushed status frame carries only what changed, so a missing state
+        means "unchanged". The direction is the one the unit last reported on
+        this connection (`_delta3_direction`, reset on disconnect); the store's
+        own `chg_dsg_state` survives a disconnect and is not used. Without a
+        known direction the times are dropped. Runs on the event loop: the
+        parse runs on the MQTT thread and can overtake the state of the frame
+        before it. Returns True when a note was present.
+        """
+        state = parsed.get("chg_dsg_state")
+        if isinstance(state, str) and delta3_state_code(state) is not None:
+            self._delta3_direction = state
+        times = parsed.pop(DELTA3_BARE_TIMES_KEY, None)
+        if times is None:
+            return False
+        parsed.update(
+            delta3_remain_times(times, delta3_state_code(self._delta3_direction))
+        )
+        return True
 
     def _resolve_heatpump_clock(self, parsed: dict[str, Any], now: float) -> bool:
         """Keep a PowerHeat's readings tied to its own report (#707).
@@ -900,6 +927,9 @@ class StateApplyMixin(_Base):
             # A bare heating rod share report while the rod's power is unknown
             # or above 0 W carries nothing to apply: no listener call, no
             # snapshot (#700).
+            return
+        if self._resolve_delta3_bare_times(parsed) and not parsed:
+            # A time with no direction to read it by carries nothing (#791).
             return
         # Track the arrival of a fresh EmsParamChangeReport so the auto-sync
         # below can distinguish a real app-side change from a stale frame

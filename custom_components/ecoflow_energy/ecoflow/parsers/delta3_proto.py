@@ -291,6 +291,29 @@ def _push_only_values(fields: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# Note for `_apply_data` (#791): a pushed status frame that carries a remaining
+# time and no charge/discharge state. The value is the times in their quota
+# spelling; the coordinator resolves them against the direction the unit last
+# reported on the same connection. Never a reading, never stored.
+DELTA3_BARE_TIMES_KEY = "delta3_bare_times"
+
+_BARE_TIME_FIELDS: dict[str, str] = {
+    "cms_chg_rem_time": "cmsChgRemTime",
+    "cms_dsg_rem_time": "cmsDsgRemTime",
+}
+
+
+def delta3_bare_times(fields: dict[str, Any]) -> dict[str, Any]:
+    """Return the remaining times of a status push that has no state, else {}."""
+    if "cms_chg_dsg_state" in fields:
+        return {}
+    return {
+        http_key: fields[proto_key]
+        for proto_key, http_key in _BARE_TIME_FIELDS.items()
+        if proto_key in fields
+    }
+
+
 def parse_delta3_display_property(fields: dict[str, Any]) -> dict[str, Any]:
     """Parse a decoded Delta 3 status frame into flat sensor keys."""
     result = parse_delta3_http_quota(_translate_display_property(fields))

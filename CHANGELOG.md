@@ -6,7 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- DELTA 3 Ultra Plus (`D511`): six more read-only sensors. USB-A power, the power of the three USB-C ports, Charge/Discharge State and Discharge Time Remaining. The discharge time shows unknown after a restart or a lost connection until the next regular report, usually within about two minutes. Thanks to @JekZevs for the recordings and for loading each port in turn. (Ref #791)
+- DELTA 3 Ultra Plus (`D511`): six more read-only sensors. USB-A power, the power of the three USB-C ports, Charge/Discharge State and Discharge Time Remaining. The discharge time shows unknown after a restart or a lost connection until the next report that carries an estimate, usually within about two minutes. Thanks to @JekZevs for the recordings and for loading each port in turn. (Ref #791)
+
+### Changed
+
+- Every DELTA 3 and RIVER 3 in Enhanced Mode: the remaining charge and discharge times now follow the unit's own updates sooner. A report that carries only a time, without the charge state, used to be ignored until the next complete report, up to about two minutes later. It is now read by the state the unit last reported on the same connection, so on a RIVER 3 the charge time moves from 10 to 1 minute as in the EcoFlow app. The discharge time also updates more often, so its graph shows more steps. After a restart or a lost connection such a report is ignored until the unit has reported its state again. (Ref #791)
 
 ## [1.29.0] - 2026-11-29
 
