@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -101,6 +102,13 @@ def _apply(
     parsed = coordinator._parse_message(topic, payload)
     assert parsed is not None
     coordinator._apply_data(parsed)
+
+
+async def _push(coordinator: EcoFlowDeviceCoordinator, payload: bytes) -> None:
+    coordinator._on_mqtt_message(
+        f"/app/device/property/{coordinator.device_sn}", payload
+    )
+    await asyncio.sleep(0)  # Apply the MQTT callback queued on the HA event loop.
 
 
 def _unit(
@@ -504,6 +512,158 @@ async def test_a_failed_follow_up_keeps_the_previous_peer_guard(
     fields, members = _write(second)
     assert (fields[1], fields[2], fields[3]) == (2, SLOT, 1)
     assert members == _settings((MEMBERS[0], (UNIT_B, 82, 1400)))
+    _assert_no_get(first, second)
+
+
+@pytest.mark.parametrize("acknowledged", [True, False], ids=["success", "failure"])
+@pytest.mark.parametrize("edit", ["power", "toggle"])
+async def test_cancelled_group_edit_settles_publication_before_peer_can_write(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    stream_clock: Callable[[float], None],
+    acknowledged: bool,
+    edit: str,
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    worker_started = asyncio.Event()
+    release_worker = Event()
+    peer_started = asyncio.Event()
+    stream_clock(101.0)
+    client = first._mqtt_client
+    assert isinstance(client, MagicMock)
+
+    def publish(_payload: bytes, *, wait: bool) -> bool:
+        assert wait
+        hass.loop.call_soon_threadsafe(worker_started.set)
+        assert release_worker.wait(timeout=5)
+        return acknowledged
+
+    def run_in_worker(target: Callable[[], bool]) -> asyncio.Future[bool]:
+        # HA's test fixture runs executor jobs inline unless overridden.
+        return hass.loop.run_in_executor(None, target)
+
+    client.send_proto_set.side_effect = publish
+    first.async_send_proto_set_command = AsyncMock(
+        wraps=EcoFlowDeviceCoordinator.async_send_proto_set_command.__get__(first)
+    )
+    monkeypatch.setattr(hass, "async_add_executor_job", run_in_worker)
+    peer_number = _number(second, "scheduled_charge_power_w")
+
+    async def edit_peer() -> None:
+        peer_started.set()
+        await peer_number.async_set_native_value(1400)
+
+    async def send_peer(_payload: bytes, *, label: str) -> bool:
+        if not acknowledged:
+            assert not second._stream_charge_writes
+        return True
+
+    _sender(second).side_effect = send_peer
+    first_number = _number(first, "scheduled_charge_power_w")
+    first_switch = _switch(first)
+    first_edit = asyncio.create_task(
+        first_number.async_set_native_value(1200)
+        if edit == "power"
+        else first_switch.async_turn_on()
+    )
+    tasks = [first_edit]
+    try:
+        await asyncio.wait_for(worker_started.wait(), timeout=2)
+        first_edit.cancel()
+        await asyncio.sleep(0)
+        first_edit.cancel()
+        peer_edit = asyncio.create_task(edit_peer())
+        tasks.append(peer_edit)
+        await asyncio.wait_for(peer_started.wait(), timeout=2)
+        _sender(second).assert_not_awaited()
+        assert not peer_edit.done()
+        assert not second._stream_charge_writes
+
+        release_worker.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(first_edit, timeout=2)
+
+        assert first_number.native_value == (
+            1200 if acknowledged and edit == "power" else 1500
+        )
+        assert first_switch.is_on is (acknowledged and edit == "toggle")
+        members = ((UNIT_A, 95, 1200), MEMBERS[1]) if edit == "power" else MEMBERS
+        enabled = edit == "toggle"
+        fields, wire_members = _write(first)
+        assert (fields[1], fields[2], fields[3]) == (2, SLOT, int(enabled))
+        assert wire_members == _settings(members)
+        client.send_proto_set.assert_called_once_with(
+            _sender(first).call_args.args[0], wait=True
+        )
+
+        if acknowledged:
+            with pytest.raises(HomeAssistantError) as err:
+                await asyncio.wait_for(peer_edit, timeout=2)
+            _assert_not_ready(err)
+            _sender(second).assert_not_awaited()
+            assert SLOT in second._stream_charge_writes
+
+            stream_clock(102.0)
+            await _push(second, _readback(enabled=enabled, members=members))
+            await peer_number.async_set_native_value(1400)
+        else:
+            await asyncio.wait_for(peer_edit, timeout=2)
+            members = MEMBERS
+            enabled = False
+
+        fields, wire_members = _write(second)
+        assert (fields[1], fields[2], fields[3]) == (2, SLOT, int(enabled))
+        assert wire_members == _settings((members[0], (UNIT_B, 82, 1400)))
+        _assert_no_get(first, second)
+    finally:
+        release_worker.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("matching_report", [True, False], ids=["match", "expire"])
+async def test_empty_peer_list_does_not_add_charge_at_a_different_slot_during_hold(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    stream_clock: Callable[[float], None],
+    matching_report: bool,
+) -> None:
+    grouped_slot = SLOT + 1
+    first, second = _pair(hass, enhanced_config_entry, _readback(slot=grouped_slot))
+    await _number(first, "scheduled_charge_power_w").async_set_native_value(1200)
+    assert set(first._stream_charge_writes) == {grouped_slot}
+
+    stream_clock(101.0)
+    await _push(second, _task_reply(b"", seq=2))
+    assert second.data is not None
+    assert second.data["scheduled_charge_task_count"] == 0
+    assert second.data["scheduled_task_slot_max"] == 0
+    number = _number(second, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await number.async_set_native_value(1400)
+    _assert_not_ready(err)
+    _sender(second).assert_not_awaited()
+
+    if matching_report:
+        stream_clock(102.0)
+        members = ((UNIT_A, 95, 1200), MEMBERS[1])
+        await _push(second, _readback(members=members, slot=grouped_slot, seq=3))
+        await number.async_set_native_value(1400)
+        fields, wire_members = _write(second)
+        assert (fields[1], fields[2], fields[3], fields[7]) == (
+            2,
+            grouped_slot,
+            0,
+            encode_varint((360 << 16) | 1320),
+        )
+        assert wire_members == _settings((members[0], (UNIT_B, 82, 1400)))
+    else:
+        stream_clock(110.0)
+        await number.async_set_native_value(1400)
+        fields, wire_members = _write(second)
+        assert (fields[1], fields[2]) == (1, SLOT)
+        assert wire_members == _settings(((UNIT_B, 100, 1400),))
+        assert not second._stream_charge_writes
     _assert_no_get(first, second)
 
 

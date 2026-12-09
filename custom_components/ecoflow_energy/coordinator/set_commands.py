@@ -1681,12 +1681,14 @@ class SetCommandsMixin(_Base):
                     self._check_pending_grouped_charge_write(other_slot, data)
                     if not await self._remove_stream_ac5000_task(other, other_slot):
                         return False
-                if not await self._async_send_stream_task(
+                sent, cancellation = await self._async_send_stream_task(
                     payload, f"stream_ac5000_{kind}_power", pending
-                ):
-                    return False
-                self._seed_device_values(**{f"scheduled_{kind}_power_w": power_w})
-                return True
+                )
+                if sent:
+                    self._seed_device_values(**{f"scheduled_{kind}_power_w": power_w})
+                if cancellation is not None:
+                    raise cancellation
+                return sent
 
             if task_count or (other_count and other_slot is None):
                 raise ScheduleTaskConflict(kind)
@@ -1697,7 +1699,13 @@ class SetCommandsMixin(_Base):
             soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
             # The next free number, the way the app numbered its own add.
             new_slot = slot_max + 1
-            self._check_pending_grouped_charge_write(new_slot, data)
+            if kind == "charge":
+                # A stale list may omit the entire group and suggest a
+                # different free slot. Check before adding a singleton.
+                for pending_slot in tuple(self._stream_charge_writes):
+                    self._check_pending_grouped_charge_write(pending_slot, data)
+            else:
+                self._check_pending_grouped_charge_write(new_slot, data)
             if other_slot is not None:
                 self._check_pending_grouped_charge_write(other_slot, data)
                 if not await self._remove_stream_ac5000_task(other, other_slot):
@@ -1863,10 +1871,12 @@ class SetCommandsMixin(_Base):
                 if len(members) > 1
                 else None
             )
-            sent = await self._async_send_stream_task(
+            sent, cancellation = await self._async_send_stream_task(
                 payload, f"stream_ac5000_{kind}_task_enabled", pending
             )
             if sent and not self._shutdown:
+                if cancellation is not None:
+                    raise cancellation
                 return True
             # Roll back only while this write still owns the seed: the kind's
             # settable task is still this one and its value is still the one
@@ -1893,6 +1903,8 @@ class SetCommandsMixin(_Base):
                         self._schedule_armed_latch[state_key] = previous_hold
                         if previous_identity is not None:
                             self._schedule_armed_identity[state_key] = previous_identity
+            if cancellation is not None:
+                raise cancellation
             return False
 
     def _seed_device_values(self, **values: Any) -> None:
@@ -2035,15 +2047,35 @@ class SetCommandsMixin(_Base):
 
     async def _async_send_stream_task(
         self, payload: bytes, label: str, pending: _PendingGroupedChargeWrite | None
-    ) -> bool:
-        """Publish the edit and remember a grouped write only on success."""
-        if not await self.async_send_proto_set_command(payload, label=label):
-            return False
-        if pending is not None:
+    ) -> tuple[bool, asyncio.CancelledError | None]:
+        """Publish and, for a group, defer caller cancellation until it settles."""
+        if pending is None:
+            return await self.async_send_proto_set_command(payload, label=label), None
+
+        # A cancelled executor waiter cannot stop an MQTT publish already in
+        # progress. The caller still holds the shared lock while we await its
+        # result. It can finish updating HA state before propagating cancellation.
+        publication = asyncio.create_task(
+            self.async_send_proto_set_command(payload, label=label)
+        )
+        cancellation = None
+        while True:
+            try:
+                sent = await asyncio.shield(publication)
+                break
+            except asyncio.CancelledError as exc:
+                if publication.cancelled():
+                    raise
+                cancellation = exc
+            except Exception as exc:
+                if cancellation is not None:
+                    raise cancellation from exc
+                raise
+        if sent:
             self._stream_charge_writes[pending.slot] = replace(
                 pending, sent_at=time.monotonic()
             )
-        return True
+        return sent, cancellation
 
     def _check_pending_grouped_charge_write(
         self, slot: int | None, data: dict[str, Any]
