@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The minimum Home Assistant release is now 2025.6.0 (was 2025.1.0). Home Assistant 2025.1 to 2025.5 ship a protobuf version that cannot load the message definitions, so Enhanced Mode could not read PowerOcean, Delta 3 and Smart Plug reports there. 2025.1 and 2025.2 also ship an older MQTT library, with which the integration cannot open its MQTT connection. The new minimum holds for every mode, so Standard Mode and Local mode on 2025.3 to 2025.5 are no longer supported either. The version you already have installed is not affected, and no entity, service or setting changes.
+- The minimum Home Assistant release is now 2025.6.0 (was 2025.1.0). Home Assistant 2025.1 to 2025.5 ship a protobuf version that cannot load the message definitions, so Enhanced Mode could not decode device reports there, for example from PowerOcean and Delta 3. 2025.1 and 2025.2 also ship an older MQTT library, with which the integration cannot open its MQTT connection. The new minimum holds for every mode, so Standard Mode and Local mode on 2025.3 to 2025.5 are no longer supported either. The version you already have installed is not affected, and no entity, service or setting changes.
 
 ## [1.29.0] - 2026-11-29
 

@@ -2175,7 +2175,7 @@ Separately, the quota section of a diagnostics download carries the unit's own a
 **Status:** Accepted.
 **Date:** 2026-12-09
 
-**Context:** `hacs.json` declared 2025.1.0. The generated protobuf module needs protobuf 6.31.0 or newer. Home Assistant ships that from 2025.6.0 on; 2025.1 to 2025.5 ship 5.29.2, where the module refuses to load and Enhanced Mode cannot decode PowerOcean, Delta 3 and Smart Plug reports. 2025.1 and 2025.2 also ship paho-mqtt 1.6.1 without the callback API the MQTT client needs.
+**Context:** `hacs.json` declared 2025.1.0. The generated protobuf module needs protobuf 6.31.0 or newer. Home Assistant ships that from 2025.6.0 on; 2025.1 to 2025.5 ship 5.29.2, where the module refuses to load and Enhanced Mode cannot decode device reports, for example from PowerOcean and Delta 3. 2025.1 and 2025.2 also ship paho-mqtt 1.6.1 without the callback API the MQTT client needs.
 
 **Decision:** The minimum is 2025.6.0 for all modes. `tests/test_minimum_home_assistant.py` records the pins of that release and fails when the generated code needs more than it ships.
 
