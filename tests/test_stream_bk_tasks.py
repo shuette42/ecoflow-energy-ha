@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 
 import pytest
+from ecoflow_energy.const import STREAM_SENSORS, filter_defs_for_serial
 from ecoflow_energy.ecoflow.parsers.stream_proto import parse_stream_proto_message
 from ecoflow_energy.ecoflow.proto_encoding import (
     encode_field_bytes,
@@ -284,6 +285,25 @@ class TestWorkMode:
         assert result["soc_pct"] == 64
         assert result[MODE_KEY] is None
 
+    def test_a_mode_container_cut_short_publishes_no_mode_key(self) -> None:
+        """A cut container is no update: absent, not a mode read from half of it."""
+        cut = encode_field_bytes(393, b"")[:-1] + bytes([9]) + b"\x08\x01"
+        result = parse_stream_proto_message(
+            _status_frame(encode_field_varint(262, 64), cut)
+        )
+        assert result is not None
+        assert result["soc_pct"] == 64
+        assert MODE_KEY not in result
+
+    def test_a_cut_field_inside_the_mode_container_is_unknown(self) -> None:
+        """The container is whole, its content is not: the flag found is no mode."""
+        inner = encode_field_varint(1, 1) + bytes([(5 << 3) | 2, 9])
+        result = parse_stream_proto_message(
+            _status_frame(encode_field_bytes(393, inner))
+        )
+        assert result is not None
+        assert result[MODE_KEY] is None
+
 
 class TestTaskList:
     @pytest.mark.parametrize(
@@ -357,6 +377,42 @@ class TestTaskList:
         result = parse_stream_proto_message(_status_frame(encode_field_bytes(584, b"")))
         assert result is not None
         assert result[LIST_KEY] == []
+
+    def test_a_list_cut_off_after_its_length_publishes_no_list_key(self) -> None:
+        """The length says 40 bytes, none follow: no list, other readings kept."""
+        cut = encode_field_bytes(584, b"")[:-1] + bytes([40])
+        result = parse_stream_proto_message(
+            _status_frame(encode_field_varint(262, 64), cut)
+        )
+        assert result is not None
+        assert result["soc_pct"] == 64
+        assert LIST_KEY not in result
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            pytest.param(encode_field_varint(1, 5), id="only_a_varint"),
+            pytest.param(
+                encode_field_bytes(1, _discharge_task()) + encode_field_varint(1, 5),
+                id="valid_task_then_a_varint",
+            ),
+            # Field 1 as a fixed 64 bit value whose eight bytes happen to read
+            # as a task (slot 1, window 02:30-00:00, 5 W): only the wire type
+            # check keeps it out of the list.
+            pytest.param(
+                bytes([(1 << 3) | 1]) + bytes.fromhex("1801520296016005"),
+                id="fixed64_that_reads_as_a_task",
+            ),
+        ],
+    )
+    def test_a_task_entry_with_the_wrong_wire_type_is_unknown(
+        self, entries: bytes
+    ) -> None:
+        result = parse_stream_proto_message(
+            _status_frame(encode_field_bytes(584, entries))
+        )
+        assert result is not None
+        assert result[LIST_KEY] is None
 
     def test_a_task_that_does_not_decode_publishes_none_not_a_partial_list(
         self,
@@ -504,6 +560,53 @@ class TestPerUnitTargets:
         assert charge
         assert all(t["soc_target"] is None for t in charge)
         assert all(t["power_w"] is None for t in charge)
+
+
+class TestOtherModels:
+    """The scope: every Stream that reports the fields, except the Stream Micro."""
+
+    def test_bk61_reports_mode_and_tasks(self) -> None:
+        data = json.loads(
+            (
+                Path(__file__).parent / "fixtures/stream/bk61_outlet_toggle_753.json"
+            ).read_text()
+        )
+        frame = next(
+            f for f in data["frames"] if f["label"] == "kev_1120_readback_outlet_1_off"
+        )
+        result = parse_stream_proto_message(bytes.fromhex(frame["hex"]), "BK61TEST0001")
+        assert result is not None
+        assert result[MODE_KEY] == "custom"
+        tasks = result[LIST_KEY]
+        assert [t["slot"] for t in tasks] == [1, 2]
+        assert all(t["kind"] == "charge" for t in tasks)
+        assert all(t["enabled"] and t["repeat"] == "daily" for t in tasks)
+        windows = {t["slot"]: (t["start"], t["end"], t["source"]) for t in tasks}
+        assert windows == {
+            1: ("06:00", "23:00", "solar_only"),
+            2: ("23:00", "06:00", "grid"),
+        }
+
+    @pytest.mark.parametrize(
+        ("serial", "created"),
+        [
+            ("BK11TEST0001", True),
+            ("BK12TEST0001", True),
+            ("BK31TEST0001", True),
+            ("BK41TEST0001", True),
+            ("BK51TEST0001", True),
+            ("BK61TEST0001", True),
+            ("BK01TEST0001", False),
+            ("BK02TEST0001", False),
+            ("N011TEST0001", False),
+        ],
+    )
+    def test_only_the_stream_micro_is_excluded(
+        self, serial: str, created: bool
+    ) -> None:
+        keys = {d.key for d in filter_defs_for_serial(STREAM_SENSORS, serial)}
+        present = {MODE_KEY, LIST_KEY} & keys
+        assert present == ({MODE_KEY, LIST_KEY} if created else set())
 
 
 class TestFixturesAreMasked:

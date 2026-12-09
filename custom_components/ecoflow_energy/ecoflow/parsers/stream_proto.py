@@ -72,7 +72,9 @@ Current field notes from dump analysis:
   Monday). Field 10 is the packed window, `((end_slot << 16) | start_slot) *
   30` with 30-minute slots. A frame that carries neither field publishes
   neither key, so a partial report never clears the last list. A list in which
-  any task does not decode is published as None, never as a partial list.
+  any task does not decode is published as None, never as a partial list. A
+  status payload that is cut off publishes neither key, so the last mode and
+  list stay and the other readings of the frame are kept.
 """
 
 from __future__ import annotations
@@ -344,7 +346,9 @@ def _decode_scalar(wire_type: int, raw: bytes, scalar_type: str) -> float | int 
     return None
 
 
-def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
+def _iter_fields(
+    payload: bytes, *, strict: bool = False
+) -> list[tuple[int, int, bytes]]:
     """Return ``(field_number, wire_type, raw_bytes)`` for one protobuf level.
 
     One level only: a length-delimited field comes back as its raw bytes, so
@@ -353,6 +357,10 @@ def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
 
     Raises ``ValueError`` or ``IndexError`` on malformed input, which the
     caller treats as "this payload candidate is not protobuf".
+
+    With ``strict`` an unknown wire type or a field that runs past the end of
+    the payload raises ``ValueError`` too; by default both are tolerated, as the
+    parsers that share this function have always read them.
     """
     fields: list[tuple[int, int, bytes]] = []
     mv = memoryview(payload)
@@ -377,9 +385,13 @@ def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
         elif wire_type == 5:
             raw = mv[pos : pos + 4].tobytes()
             pos += 4
+        elif strict:
+            raise ValueError("unknown wire type")
         else:
             break
 
+        if strict and pos > len(mv):
+            raise ValueError("field runs past the end of the payload")
         fields.append((field_num, wire_type, raw))
 
     return fields
@@ -426,7 +438,7 @@ def _decode_work_mode(raw: bytes) -> str | None:
     try:
         flagged = [
             number
-            for number, wire_type, value in _iter_fields(raw)
+            for number, wire_type, value in _iter_fields(raw, strict=True)
             if wire_type == 0 and _varint_value(value) == 1
         ]
     except (IndexError, ValueError):
@@ -446,7 +458,7 @@ def _unit_values(raw: bytes) -> tuple[bytes | None, dict[int, int]]:
     """Return the serial and the varint fields of one per-unit entry."""
     serial: bytes | None = None
     values: dict[int, int] = {}
-    for key, key_wire, value in _iter_fields(raw):
+    for key, key_wire, value in _iter_fields(raw, strict=True):
         if key == 1 and key_wire == 2:
             serial = bytes(value)
         elif key_wire == 0:
@@ -469,7 +481,7 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
     matches: list[dict[int, int]] = []
     own_sn = device_sn.encode() if device_sn else None
 
-    for number, wire_type, value in _iter_fields(raw):
+    for number, wire_type, value in _iter_fields(raw, strict=True):
         if wire_type == 0:
             flags[number] = _varint_value(value)
         elif wire_type == 2 and number == 10:
@@ -478,7 +490,7 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
                 return None
         elif wire_type == 2 and number == 11:
             is_charge = True
-            for inner, inner_wire, inner_value in _iter_fields(value):
+            for inner, inner_wire, inner_value in _iter_fields(value, strict=True):
                 if inner == 1 and inner_wire == 0:
                     grid = _varint_value(inner_value) == 1
                 elif inner == 3 and inner_wire == 2:
@@ -528,9 +540,11 @@ def _decode_task_list(raw: bytes, device_sn: str | None) -> list[dict[str, Any]]
     """Decode the entries of one field 584, None if any entry does not decode."""
     tasks: list[dict[str, Any]] = []
     try:
-        for number, wire_type, value in _iter_fields(raw):
-            if number != 1 or wire_type != 2:
+        for number, wire_type, value in _iter_fields(raw, strict=True):
+            if number != 1:
                 continue
+            if wire_type != 2:
+                return None
             task = _decode_task(value, device_sn)
             if task is None:
                 return None
@@ -550,7 +564,13 @@ def _decode_status_extras(pdata: bytes, device_sn: str | None) -> dict[str, Any]
     tasks: list[dict[str, Any]] | None = []
     saw_list = False
 
-    for field_num, wire_type, raw in _iter_fields(pdata):
+    try:
+        fields = _iter_fields(pdata, strict=True)
+    except (IndexError, ValueError):
+        # A cut status payload is "no update": the last mode and list stay.
+        return {}
+
+    for field_num, wire_type, raw in fields:
         if wire_type != 2:
             continue
         if field_num == _FIELD_WORK_MODE:

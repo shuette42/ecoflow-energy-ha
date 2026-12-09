@@ -89,6 +89,8 @@ Full list of all entities created for Stream devices.
 
 ## Sensors - Work Mode and Tasks
 
+Both sensors appear on any Stream except the Stream Micro once the unit reports them. The mode names and the task fields were checked against the EcoFlow app on a Stream Ultra (`BK11`) and a Stream AC Pro (`BK31`). Recordings of a Stream Ultra X (`BK61`) and a Stream Pro (`BK12`) carry the same fields, but were not compared with the app. No recording of a Stream Max (`BK41`) or Stream AC (`BK51`) has shown them yet. If one task holds more than one time window, Scheduled Tasks shows unknown.
+
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
 | Work Mode | - | diagnostic | *accessory*, enabled | `self_powered`, `custom` or `ai_mode`, as the unit reports it. Read-only. **Enhanced Mode only.** |
