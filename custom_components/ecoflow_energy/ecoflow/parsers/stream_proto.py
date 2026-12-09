@@ -56,6 +56,25 @@ Current field notes from dump analysis:
   live value never flaps to the slider target on a SET acknowledgement.
   `32/50 field 15` stayed at `100` throughout the dedicated LED capture
   and does not track brightness changes.
+- `254/21 field 393` (work mode) and `254/21 field 584` (task list) are read
+  only and arrive as `work_mode` and `scheduled_tasks`. Field 393 is a message
+  with exactly one sub-field set to 1, and the sub-field number is the mode:
+  1 self-powered, 2 custom, 4 AI mode. Field 584 holds one entry (sub-field 1)
+  per task. A task with a field 11 container is a charge task; its sub-field 1
+  is 1 for grid and absent for solar only, and each sub-field 3 is a per-unit
+  entry (serial in 1, SoC target in 2, power in 3). The values of the entry
+  whose serial is the unit's own are read, never an entry by position, and a
+  solar only task carries no power. A task with the plain varint field 12 and
+  no field 11 is a discharge task at that power; a task with neither does not
+  decode. Field 3 is the task number, field 4 equals 1 for a task that is
+  switched on, field 5 equals 1 while it runs, field 8 is the repeat (1 daily,
+  2 weekly, 4 once) and field 9 the weekday mask of a weekly task (bit 0
+  Monday). Field 10 is the packed window, `((end_slot << 16) | start_slot) *
+  30` with 30-minute slots. A frame that carries neither field publishes
+  neither key, so a partial report never clears the last list. A list in which
+  any task does not decode is published as None, never as a partial list. A
+  status payload with a field that runs past its end publishes neither key, so
+  the last mode and list stay.
 """
 
 from __future__ import annotations
@@ -65,10 +84,33 @@ from math import isfinite
 from typing import Any
 
 from ..proto.decoder import decode_header_message
+from .stream_ac5000_proto import TASK_LIST_KEY
 
 _TYPE_INT = "int"
 _TYPE_FLOAT = "float"
 _FLOAT_ZERO_EPS = 1e-6
+
+# Work mode and task list of the 254/21 status frame (read only).
+_FIELD_WORK_MODE = 393
+_FIELD_TASK_LIST = 584
+_WORK_MODE_KEY = "work_mode"
+# Sub-field number of field 393 -> mode. Anything else decodes to None.
+_WORK_MODES = {1: "self_powered", 2: "custom", 4: "ai_mode"}
+_SLOT_MINUTES = 30
+_LAST_SLOT = 48  # 24:00
+# Field 8 of a task -> repeat. Monthly stays out until a frame shows its code;
+# any other code, 0 included (a once task that has run out), has no repeat.
+_TASK_REPEATS = {1: "daily", 2: "weekly", 4: "once"}
+# Bit n of field 9 on a weekly task, Monday first.
+_WEEKDAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
 
 # The unit's own state of charge offered as a stand-in for `soc_pct` when a
 # message carries no system figure. Private: the coordinator promotes it on
@@ -304,7 +346,9 @@ def _decode_scalar(wire_type: int, raw: bytes, scalar_type: str) -> float | int 
     return None
 
 
-def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
+def _iter_fields(
+    payload: bytes, *, strict: bool = False
+) -> list[tuple[int, int, bytes]]:
     """Return ``(field_number, wire_type, raw_bytes)`` for one protobuf level.
 
     One level only: a length-delimited field comes back as its raw bytes, so
@@ -313,6 +357,10 @@ def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
 
     Raises ``ValueError`` or ``IndexError`` on malformed input, which the
     caller treats as "this payload candidate is not protobuf".
+
+    With ``strict`` an unknown wire type or a field that runs past the end of
+    the payload raises ``ValueError`` too; by default both are tolerated, as the
+    parsers that share this function have always read them.
     """
     fields: list[tuple[int, int, bytes]] = []
     mv = memoryview(payload)
@@ -337,9 +385,13 @@ def _iter_fields(payload: bytes) -> list[tuple[int, int, bytes]]:
         elif wire_type == 5:
             raw = mv[pos : pos + 4].tobytes()
             pos += 4
+        elif strict:
+            raise ValueError("unknown wire type")
         else:
             break
 
+        if strict and pos > len(mv):
+            raise ValueError("field runs past the end of the payload")
         fields.append((field_num, wire_type, raw))
 
     return fields
@@ -363,6 +415,177 @@ def _decode_mapped_fields(
             result[sensor_key] = value
 
     return result
+
+
+def _varint_value(raw: bytes) -> int:
+    """Return the varint in ``raw`` (a field value as ``_iter_fields`` gives it)."""
+    value, _ = _read_varint(memoryview(raw), 0)
+    return value
+
+
+def _slot_to_time(slot: int) -> str:
+    return f"{slot // 2:02d}:{_SLOT_MINUTES * (slot % 2):02d}"
+
+
+def _decode_work_mode(raw: bytes) -> str | None:
+    """Return the mode named by field 393, or None when it is not one we know.
+
+    The container carries one sub-field set to 1. Zero or several set flags
+    are not a mode the device was seen to report, so they are unknown too, and
+    so is a container that does not decode: it must not cost the frame its
+    other readings.
+    """
+    try:
+        flagged = [
+            number
+            for number, wire_type, value in _iter_fields(raw, strict=True)
+            if wire_type == 0 and _varint_value(value) == 1
+        ]
+    except (IndexError, ValueError):
+        return None
+    if len(flagged) != 1:
+        return None
+    return _WORK_MODES.get(flagged[0])
+
+
+def _single_varint(raw: bytes) -> int | None:
+    """Return the varint ``raw`` holds, or None when it holds more than one."""
+    value, end = _read_varint(memoryview(raw), 0)
+    return value if end == len(raw) else None
+
+
+def _unit_values(raw: bytes) -> tuple[bytes | None, dict[int, int]]:
+    """Return the serial and the varint fields of one per-unit entry."""
+    serial: bytes | None = None
+    values: dict[int, int] = {}
+    for key, key_wire, value in _iter_fields(raw, strict=True):
+        if key == 1 and key_wire == 2:
+            serial = bytes(value)
+        elif key_wire == 0:
+            values[key] = _varint_value(value)
+    return serial, values
+
+
+def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
+    """Decode one entry of field 584, or None when it does not decode.
+
+    A charge task carries one entry per unit of a linked system, so its SoC
+    target and power are read from the entry whose serial is ``device_sn``.
+    Without a serial, or with no entry or several entries for it, they carry
+    no value: the first entry is the first unit's, not this one's.
+    """
+    flags: dict[int, int] = {}
+    window: int | None = None
+    is_charge = False
+    grid = False
+    matches: list[dict[int, int]] = []
+    own_sn = device_sn.encode() if device_sn else None
+
+    for number, wire_type, value in _iter_fields(raw, strict=True):
+        if wire_type == 0:
+            flags[number] = _varint_value(value)
+        elif wire_type == 2 and number == 10:
+            if window is not None:
+                # A second window: one start and one end cannot name both.
+                return None
+            window = _single_varint(value)
+            if window is None:
+                return None
+        elif wire_type == 2 and number == 11:
+            is_charge = True
+            for inner, inner_wire, inner_value in _iter_fields(value, strict=True):
+                if inner == 1 and inner_wire == 0:
+                    grid = _varint_value(inner_value) == 1
+                elif inner == 3 and inner_wire == 2:
+                    serial, values = _unit_values(inner_value)
+                    if own_sn is not None and serial == own_sn:
+                        matches.append(values)
+
+    slot = flags.get(3)
+    if slot is None or window is None or window % _SLOT_MINUTES:
+        return None
+    if not is_charge and 12 not in flags:
+        # Neither a charge container nor a discharge power: the kind would
+        # be a guess, so the task does not decode.
+        return None
+    slots = window // _SLOT_MINUTES
+    start_slot, end_slot = slots & 0xFFFF, slots >> 16
+    if start_slot > _LAST_SLOT or end_slot > _LAST_SLOT:
+        return None
+
+    repeat = _TASK_REPEATS.get(flags.get(8, 0))
+    entry: dict[str, Any] = {
+        "slot": slot,
+        "kind": "charge" if is_charge else "discharge",
+        "enabled": flags.get(4) == 1,
+        "running": flags.get(5) == 1,
+        "start": _slot_to_time(start_slot),
+        "end": _slot_to_time(end_slot),
+        "repeat": repeat,
+    }
+    if repeat == "weekly":
+        mask = flags.get(9, 0)
+        entry["weekdays"] = [
+            day for bit, day in enumerate(_WEEKDAYS) if mask & (1 << bit)
+        ]
+    if is_charge:
+        own = matches[0] if len(matches) == 1 else {}
+        entry["source"] = "grid" if grid else "solar_only"
+        # A solar only task has no power in the app (as on the AC 5000).
+        entry["power_w"] = (own.get(3) or None) if grid else None
+        entry["soc_target"] = own.get(2)
+    else:
+        entry["power_w"] = flags.get(12) or None
+    return entry
+
+
+def _decode_task_list(raw: bytes, device_sn: str | None) -> list[dict[str, Any]] | None:
+    """Decode the entries of one field 584, None if any entry does not decode."""
+    tasks: list[dict[str, Any]] = []
+    try:
+        for number, wire_type, value in _iter_fields(raw, strict=True):
+            if number != 1:
+                continue
+            if wire_type != 2:
+                return None
+            task = _decode_task(value, device_sn)
+            if task is None:
+                return None
+            tasks.append(task)
+    except (IndexError, ValueError):
+        return None
+    return tasks
+
+
+def _decode_status_extras(pdata: bytes, device_sn: str | None) -> dict[str, Any]:
+    """Return the work mode and the task list of a 254/21 payload, if present.
+
+    A key is only returned when its field is in the payload, so a partial
+    report leaves the last published value alone.
+    """
+    extras: dict[str, Any] = {}
+    tasks: list[dict[str, Any]] | None = []
+    saw_list = False
+
+    try:
+        fields = _iter_fields(pdata, strict=True)
+    except (IndexError, ValueError):
+        # A cut status payload is "no update": the last mode and list stay.
+        return {}
+
+    for field_num, wire_type, raw in fields:
+        if wire_type != 2:
+            continue
+        if field_num == _FIELD_WORK_MODE:
+            extras[_WORK_MODE_KEY] = _decode_work_mode(raw)
+        elif field_num == _FIELD_TASK_LIST:
+            saw_list = True
+            part = _decode_task_list(raw, device_sn)
+            tasks = None if part is None or tasks is None else tasks + part
+
+    if saw_list:
+        extras[TASK_LIST_KEY] = tasks
+    return extras
 
 
 def _finalize_stream_state(parsed: dict[str, Any]) -> dict[str, Any]:
@@ -524,8 +747,15 @@ def _pdata_candidates(header: dict[str, Any]) -> list[bytes]:
     return [bytes(value ^ xor_key for value in pdata), pdata]
 
 
-def parse_stream_proto_message(payload: bytes) -> dict[str, Any] | None:
-    """Parse a Stream protobuf frame into flat sensor keys."""
+def parse_stream_proto_message(
+    payload: bytes, device_sn: str | None = None
+) -> dict[str, Any] | None:
+    """Parse a Stream protobuf frame into flat sensor keys.
+
+    ``device_sn`` is the serial of the unit the frame belongs to. A charge
+    task of a linked system lists each unit's own SoC target and power, and
+    only the entry with this serial is read.
+    """
     try:
         headers, _ = decode_header_message(payload)
         if not headers:
@@ -540,6 +770,8 @@ def parse_stream_proto_message(payload: bytes) -> dict[str, Any] | None:
             for pdata in _pdata_candidates(header):
                 try:
                     decoded = _decode_mapped_fields(pdata, field_map)
+                    if cmd_key == (254, 21):
+                        decoded.update(_decode_status_extras(pdata, device_sn))
                 except (IndexError, ValueError):
                     # Only a payload that is not valid protobuf falls through
                     # to the next candidate. A clean decode ends the attempt,

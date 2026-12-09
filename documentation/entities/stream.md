@@ -6,7 +6,7 @@ Full list of all entities created for Stream devices.
 
 **The Stream Micro (`BK01`, `BK02`) does not.** It is a grid-tie inverter with two solar strings and no battery, and it gets a reduced set. See [Stream Micro (BK01, BK02)](#stream-micro-bk01-bk02) at the end of this page.
 
-**Totals:** 66 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 1 number in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 1 number in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Nine of the 66 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy) and Linked System Role.
+**Totals:** 68 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 1 number in Enhanced Mode. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 1 number in Enhanced Mode. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eleven of the 68 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy), Linked System Role, and Work Mode and Scheduled Tasks (Enhanced Mode).
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Stream > Entities** (click the filter icon and show disabled entities).
 
@@ -86,6 +86,15 @@ Full list of all entities created for Stream devices.
 |:---|:---:|:---:|:---:|:---|
 | Linked System Role | - | diagnostic | enabled | `Main`, `Secondary` or `Not leading`: the role the unit reports in a linked system. *accessory*, Enhanced Mode only |
 | WiFi Signal | dBm | diagnostic | disabled | Signal strength of the device's WiFi module (negative, closer to zero is better) |
+
+## Sensors - Work Mode and Tasks
+
+Both sensors appear on any Stream except the Stream Micro once the unit reports them. The mode names and the task fields were checked against the EcoFlow app on a Stream Ultra (`BK11`) and a Stream AC Pro (`BK31`). Recordings of a Stream Ultra X (`BK61`) and a Stream Pro (`BK12`) carry the same fields, but were not compared with the app, and the Stream Pro recordings hold an empty task list. No recording of a Stream Max (`BK41`) or Stream AC (`BK51`) has shown them yet. If one task holds more than one time window, Scheduled Tasks shows unknown and lists no task, including the others.
+
+| Entity | Unit | Category | Default | Description |
+|:---|:---:|:---:|:---:|:---|
+| Work Mode | - | diagnostic | *accessory*, enabled | `self_powered`, `custom` or `ai_mode`, as the unit reports it. Read-only. **Enhanced Mode only.** |
+| Scheduled Tasks | - | - | *accessory*, enabled | Number of tasks that are switched on. The `tasks` attribute lists every task with its number, kind (charge or discharge), on or off state, whether it is running, start and end time, repeat (`daily`, `weekly`, `once`, or no value for any other code) and power; a weekly task also lists its `weekdays` (`monday` to `sunday`). A charge task also carries its source (`grid` or `solar_only`, as on the STREAM AC 5000) and the SoC target and power of this unit, read from the unit's own entry; a `solar_only` task has no power, as in the app. Read-only. **Enhanced Mode only.** |
 
 ## Sensors - Battery Diagnostics
 
