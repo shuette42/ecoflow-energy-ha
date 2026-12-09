@@ -92,7 +92,7 @@ Full list of all entities created for Stream devices.
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
 | Work Mode | - | diagnostic | *accessory*, enabled | `self_powered`, `custom` or `ai_mode`, as the unit reports it. Read-only. **Enhanced Mode only.** |
-| Scheduled Tasks | - | - | *accessory*, enabled | Number of tasks that are switched on. The `tasks` attribute lists every task with its number, kind (charge or discharge), on or off state, start and end time and power; a charge task also carries its source and SoC target. The repeat is not shown. Read-only. **Enhanced Mode only.** |
+| Scheduled Tasks | - | - | *accessory*, enabled | Number of tasks that are switched on. The `tasks` attribute lists every task with its number, kind (charge or discharge), on or off state, whether it is running, start and end time, repeat (`daily`, `weekly`, `once`, or no value for any other code) and power; a weekly task also lists its `weekdays` (`monday` to `sunday`). A charge task also carries its source (`grid` or `solar_only`, as on the STREAM AC 5000) and the SoC target and power of this unit, read from the unit's own entry; a `solar_only` task has no power, as in the app. Read-only. **Enhanced Mode only.** |
 
 ## Sensors - Battery Diagnostics
 
