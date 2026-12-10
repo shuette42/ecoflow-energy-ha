@@ -32,11 +32,13 @@ Live power from your solar panels, your battery, the grid and your home. The num
 | Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, AC charge power, charge limits. Enhanced adds screen timeout, idle shutdowns and the USB output of the `P231` |
 | Smart Plug | Standard, Enhanced | Plug on or off, LED brightness, power limit (0 to 2500 W) |
 | Stream AC Pro (`BK31`) | Enhanced | AC outlets 1 and 2, max charge and min discharge limits, backup reserve, LED brightness |
-| Stream Ultra (`BK11`), Stream Pro (`BK12`) | Enhanced | AC outlets 1 and 2. The Stream Ultra also LED brightness |
-| Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness |
+| Stream Ultra (`BK11`) | Enhanced | AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only). Also on the main unit: scheduled task on or off <!-- waits for PR 825 -->, work mode <!-- waits for PR 826 --> |
+| Stream Pro (`BK12`) | Enhanced | AC outlets 1 and 2 |
+| Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only) |
 | STREAM AC 5000, STREAM 5000 | Enhanced | Work mode, scheduled charge and discharge power, charge limits, backup reserve, backup socket, grid power limits, a switch for each task the unit reports |
 | WAVE 3 | Enhanced | Power, mode, target temperature, fan, humidity, display and light, also as a Home Assistant climate entity |
-| Ocean 2 (`RE11`, `RE41`, `RE43`) | Enhanced | Backup reserve, and Storm Guard on the `RE11` and `RE41` |
+| Ocean 2 (`RE11`) | Enhanced | Backup reserve, Storm Guard, power saving mode with its entry and exit thresholds |
+| Ocean 2 (`RE41`, `RE43`) | Enhanced | Backup reserve, and Storm Guard on the `RE41` |
 
 Enhanced means you sign in with your EcoFlow account, Standard uses free developer keys, Local needs no account (see "Which connection do I need?" below). Local control was measured on one unit. While Modbus Control is on, the EcoFlow app is locked.
 
