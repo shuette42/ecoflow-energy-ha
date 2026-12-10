@@ -2727,3 +2727,65 @@ async def test_a_target_that_fails_after_the_clearing_does_not_show_minus_one(
 
     assert _setpoint_writes(fake) == [-1, 1000]
     assert coordinator.data.get("battery_setpoint_w") == before != -1
+
+
+async def test_charge_after_a_failed_setpoint_uses_the_last_confirmed_one(
+    hass: HomeAssistant, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator, stub, fake = await _battery_rig(hass, clock, monkeypatch)
+    await coordinator.async_set_battery_setpoint(500)
+    real_write = coordinator._link.write_registers32
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise local_modbus.ModbusLocalError("wire")
+
+    coordinator._link.write_registers32 = broken  # type: ignore[method-assign]
+    with pytest.raises(HomeAssistantError):
+        await coordinator.async_set_battery_setpoint(4000)
+    coordinator._link.write_registers32 = real_write  # type: ignore[method-assign]
+
+    assert coordinator._battery_setpoint_w == 500
+    fake.log.clear()
+    await coordinator.async_set_battery_mode("charge")
+    written = [v for o, v, _ in fake.log if o == SETPOINT]
+    # The register still holds 500, so it is not written again.
+    assert 4000 not in written
+    assert coordinator.data["battery_setpoint_w"] == 500
+    assert coordinator.data["battery_mode"] == "charge"
+
+
+async def test_a_confirmed_setpoint_is_kept_when_only_the_battery_command_fails(
+    hass: HomeAssistant, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator, stub, fake = await _battery_rig(hass, clock, monkeypatch)
+    fake.ignore_battery_command = True
+
+    real_read_status = coordinator._read_status
+    first_read = True
+
+    async def not_in_automatic() -> dict[str, Any]:
+        # The first look says battery control is live, so the full sequence
+        # runs into 0x30; every later read is the unit's own answer.
+        nonlocal first_read
+        if first_read:
+            first_read = False
+            return {"control_method": 3}
+        return await real_read_status()
+
+    monkeypatch.setattr(coordinator, "_read_status", not_in_automatic)
+    with pytest.raises(HomeAssistantError):
+        await coordinator.async_set_battery_setpoint(-800)
+    assert (COMMAND, 0x30) in [(o, v) for o, v, _ in fake.log]
+    # The register confirmed -800: number and cache agree on it.
+    assert coordinator.data["battery_setpoint_w"] == -800
+    assert coordinator._battery_setpoint_w == -800
+
+
+async def test_hold_does_not_become_the_stored_setpoint(
+    hass: HomeAssistant, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator, stub, fake = await _battery_rig(hass, clock, monkeypatch)
+    await coordinator.async_set_battery_setpoint(700)
+    await coordinator.async_set_battery_mode("hold")
+    assert (SETPOINT, -1) in [(o, v) for o, v, _ in fake.log]
+    assert coordinator._battery_setpoint_w == 700
