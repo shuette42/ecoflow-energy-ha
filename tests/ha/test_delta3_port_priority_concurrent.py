@@ -143,3 +143,22 @@ async def test_fractional_cutoff_is_stored_as_sent(
     assert sent[0] != asked
     assert coordinator.data["port_priority_ac1_cutoff_soc"] == sent[0]
     assert number.native_value == sent[0]
+
+
+async def test_a_cutoff_write_stores_the_cutoff_and_keeps_a_fresh_flag(
+    hass: HomeAssistant,
+) -> None:
+    """The coordinator itself stores the cutoff, so a switch call queued behind
+    it reads the new value. A flag the unit reports during the publish stays."""
+    coordinator, _ = _coordinator(hass, DELTA3_MAX_PLUS, REPORTED)
+
+    async def publish(command: dict[str, Any]) -> bool:
+        coordinator._apply_data({"port_priority_ac1_limited": True})
+        return True
+
+    coordinator.async_send_delta3_set = publish
+
+    assert await coordinator.async_set_delta3_port_priority("ac1", cutoff_soc=25)
+
+    assert coordinator.data["port_priority_ac1_cutoff_soc"] == 25
+    assert coordinator.data["port_priority_ac1_limited"] is True
