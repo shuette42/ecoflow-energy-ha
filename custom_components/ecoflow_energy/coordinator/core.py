@@ -464,6 +464,16 @@ class EcoFlowDeviceCoordinator(
         # the writes in flight.
         self._ocean2_snapshot_event = asyncio.Event()
         self._ocean2_writes: dict[str, _Ocean2Write] = {}
+        # Ocean 2 power saving (#771): the whole-record write waits for a frame
+        # carrying the seven-value block. `_note_ocean2_snapshot` copies the
+        # block out of the arriving frame into `_ocean2_power_saving_block` and
+        # sets the event; the write clears both before it asks, so a block
+        # stored from an earlier frame is never what a write is built on.
+        # `_ocean2_power_saving_seq` is the sequence number of the write in
+        # flight (event loop writes, Paho thread reads it for the refusal).
+        self._ocean2_power_saving_event = asyncio.Event()
+        self._ocean2_power_saving_block: tuple[float, ...] | None = None
+        self._ocean2_power_saving_seq: int | None = None
         self._pending_write: PendingDeviceWrite | None = None
         # PLAN-172: the latest settings report this wallbox's own connection
         # delivered, as (monotonic receive time, the settings keys that one

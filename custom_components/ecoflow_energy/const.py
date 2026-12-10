@@ -6764,11 +6764,16 @@ class Ocean2Controls:
     presence-tracked, so the two are different messages. ``reserve_ceiling_follows``
     says the unit's own upper limit (field 92) is raised together with the
     reserve, so the reserve is not capped by what field 92 reads now (RE41).
+    ``power_saving_max_w`` is both the gate and the limit of the power saving
+    write (#771): None means no control on the model, a number is the highest
+    threshold the write accepts (the single unit's rated power, 10,000 W on
+    the RE11, whose app write is the one on record).
     """
 
     reserve_floor: int | None
     storm_param_full: bool | None
     reserve_ceiling_follows: bool = False
+    power_saving_max_w: int | None = None
 
 
 # Ocean 2 variants that may be written to, and the write facts of each. Only
@@ -6794,7 +6799,9 @@ class Ocean2Controls:
 # names for one. The two columns part where a model has one control confirmed
 # and not the other.
 OCEAN2_CONTROLS: dict[str, Ocean2Controls] = {
-    "RE11": Ocean2Controls(reserve_floor=1, storm_param_full=False),
+    "RE11": Ocean2Controls(
+        reserve_floor=1, storm_param_full=False, power_saving_max_w=10000
+    ),
     "RE41": Ocean2Controls(
         reserve_floor=0, storm_param_full=True, reserve_ceiling_follows=True
     ),
@@ -6819,6 +6826,12 @@ def supports_ocean2_storm_guard(device_sn: str) -> bool:
     """Return whether this Ocean 2 variant has a Storm Guard switch."""
     row = ocean2_controls(device_sn)
     return row is not None and row.storm_param_full is not None
+
+
+def supports_ocean2_power_saving(device_sn: str) -> bool:
+    """Return whether this Ocean 2 variant has the power saving controls."""
+    row = ocean2_controls(device_sn)
+    return row is not None and row.power_saving_max_w is not None
 
 
 class _HasKey(Protocol):
@@ -9090,8 +9103,11 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         options=list(OCEAN2_CONTROL_MODES.values()),
         accessory=True,
     ),
-    # The power saving settings (254/39 field 67), read only. They are
-    # settings, not measurements, so the thresholds have no state class.
+    # The power saving settings (254/39 field 67), read only here. They are
+    # settings, not measurements, so the thresholds have no state class. The
+    # RE11 also gets a select and two numbers with the same keys and state
+    # keys (`OCEAN2_SELECTS`, `OCEAN2_NUMBERS`); the sensors stay on every
+    # model and keep their registry entries (one entry per domain).
     EcoFlowSensorDef(
         "power_saving_mode",
         "Power Saving Mode",
@@ -9899,6 +9915,72 @@ OCEAN2_NUMBERS: list[EcoFlowNumberDef] = [
         enhanced_only=True,
         accessory=True,
         slider=True,
+    ),
+    # The two thresholds of the Deep pair (#771, RE11 only, gate
+    # `supports_ocean2_power_saving`). Same key and state key as the read-only
+    # sensors, so one value and one parser path. The numbers always show the
+    # Deep pair (what the unit stores for Deep, whatever mode is active) and
+    # nothing is applied by the entity: the write returns only once the unit
+    # has reported the value. The declared range is the RE11's (rated power
+    # 10,000 W, at least 300 W apart); the runtime range follows the row's
+    # `power_saving_max_w`, see `EcoFlowNumber._derived_bounds`.
+    EcoFlowNumberDef(
+        "power_saving_entry_w",
+        "Power Saving Entry Threshold",
+        "power_saving_entry_w",
+        "W",
+        "mdi:transmission-tower-import",
+        0,
+        9700,
+        1,
+        enhanced_only=True,
+        accessory=True,
+        entity_category="config",
+    ),
+    EcoFlowNumberDef(
+        "power_saving_exit_w",
+        "Power Saving Exit Threshold",
+        "power_saving_exit_w",
+        "W",
+        "mdi:transmission-tower-export",
+        300,
+        10000,
+        1,
+        enhanced_only=True,
+        accessory=True,
+        entity_category="config",
+    ),
+]
+
+# The app's own check: the exit threshold stays at least this far above the
+# entry threshold. One source for the number ranges and the coordinator write.
+OCEAN2_POWER_SAVING_MIN_GAP_W = 300
+
+# How far a reported value may sit from a written one and still count as that
+# value (a unit reports a float32). One number for "the write is confirmed" and
+# for "the unit already reports it", so the two can never disagree.
+REPORTED_VALUE_TOLERANCE = 0.05
+
+# The two thresholds above; the one place that names them for the platforms.
+OCEAN2_POWER_SAVING_NUMBER_KEYS: frozenset[str] = frozenset(
+    {"power_saving_entry_w", "power_saving_exit_w"}
+)
+
+# The Ocean 2 power saving mode (#771, RE11 only): deep, standard or off, as
+# the app offers it. Shares key and state key with the read-only sensor. The
+# parser stores the label, so there is no value map; a mode the unit reports
+# that the app does not name (wire value 1) leaves the select unknown. Nothing
+# is applied by the select: it shows what the unit reports.
+OCEAN2_SELECTS: list[EcoFlowSelectDef] = [
+    EcoFlowSelectDef(
+        "power_saving_mode",
+        "Power Saving Mode",
+        "power_saving_mode",
+        tuple(OCEAN2_POWER_SAVING_MODES.values()),
+        "mdi:leaf",
+        enhanced_only=True,
+        accessory=True,
+        entity_category="config",
     ),
 ]
 

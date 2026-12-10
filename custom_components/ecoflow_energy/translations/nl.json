@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Instapdrempel energiebesparing"
+      },
+      "power_saving_exit_w": {
+        "name": "Uitstapdrempel energiebesparing"
+      },
       "ac_charge_speed": {
         "name": "AC-laadsnelheid"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Energiebesparingsmodus",
+        "state": {
+          "deep": "Diep",
+          "standard": "Standaard",
+          "off": "Uit"
+        }
+      },
       "work_mode": {
         "name": "Werkmodus",
         "state": {
@@ -4188,6 +4202,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Een eerdere opdracht wacht nog op bevestiging door de laadpaal. Probeer het opnieuw zodra die is bevestigd."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "De Ocean 2 heeft de nieuwe energiebesparingsinstelling niet binnen de toegestane tijd gemeld. De entiteiten tonen wat hij meldt."
     },
     "powerpulse_action_not_confirmed": {
       "message": "De laadpaal heeft de gevraagde status niet binnen de toegestane tijd gemeld. Zijn sensoren tonen wat hij wel meldt."

@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Próg wejścia w oszczędzanie energii"
+      },
+      "power_saving_exit_w": {
+        "name": "Próg wyjścia z oszczędzania energii"
+      },
       "ac_charge_speed": {
         "name": "Szybkość ładowania AC"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Tryb oszczędzania energii",
+        "state": {
+          "deep": "Głęboki",
+          "standard": "Standardowy",
+          "off": "Wyłączony"
+        }
+      },
       "work_mode": {
         "name": "Tryb pracy",
         "state": {
@@ -4188,6 +4202,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Wcześniejsze polecenie nadal czeka na potwierdzenie przez wallbox. Spróbuj ponownie, gdy je potwierdzi."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "Ocean 2 nie zgłosił nowego ustawienia oszczędzania energii w dozwolonym czasie. Encje pokazują to, co zgłasza urządzenie."
     },
     "powerpulse_action_not_confirmed": {
       "message": "Wallbox nie zgłosił żądanego stanu w wyznaczonym czasie. Jego czujniki pokazują, co zgłasza."
