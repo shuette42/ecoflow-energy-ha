@@ -19,6 +19,7 @@ from ..const import (
     AUTH_METHOD_APP,
     DEVICE_TYPE_OCEAN2,
     DOMAIN,
+    OCEAN2_POWER_SAVING_MIN_GAP_W,
     POWERGLOW_WRITE_WINDOW_S,
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEAN_SOC_DEBOUNCE_S,
@@ -91,7 +92,7 @@ _OCEAN2_POWER_SAVING_CONFIRM_S = 20.0
 _OCEAN2_POWER_SAVING_GETALL_AT_S: tuple[float, ...] = (2.0, 8.0, 15.0)
 # The app's own check (the exit threshold stays at least this far above the
 # entry threshold) and the keys the write changes, with their block position.
-_OCEAN2_POWER_SAVING_MIN_GAP_W = 300
+_OCEAN2_POWER_SAVING_MIN_GAP_W = OCEAN2_POWER_SAVING_MIN_GAP_W
 _OCEAN2_POWER_SAVING_MODE_WIRE = {"deep": 0, "standard": 2, "off": 3}
 _OCEAN2_POWER_SAVING_BLOCK_INDEX = {
     "power_saving_mode": 0,
@@ -1394,7 +1395,7 @@ class SetCommandsMixin(_Base):
             raise DeviceValueNotReported(what) from None
         return True
 
-    async def async_set_ocean2_power_saving(self, key: str, value: str | int) -> bool:
+    async def async_set_ocean2_power_saving(self, key: str, value: str | float) -> bool:
         """Change one power saving setting and wait until the unit reports it.
 
         `key` is `power_saving_mode` (`deep`, `standard`, `off`),

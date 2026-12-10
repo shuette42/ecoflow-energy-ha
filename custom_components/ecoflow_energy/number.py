@@ -30,6 +30,8 @@ from .const import (
     DOMAIN,
     NUMBER_COMMANDS,
     OCEAN2_NUMBERS,
+    OCEAN2_POWER_SAVING_MIN_GAP_W,
+    OCEAN2_POWER_SAVING_NUMBER_KEYS,
     POWEROCEAN_NUMBERS,
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEANLOCALONLY_NUMBERS,
@@ -45,6 +47,7 @@ from .const import (
     powerpulse_control_allowed,
     stream_number_allowed,
     stream_reserve_floor_offset,
+    supports_ocean2_power_saving,
     supports_ocean2_reserve,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
@@ -502,6 +505,19 @@ class EcoFlowNumber(
                 # a control whose slider ends cross.
                 return None
             return reserve_floor, ratio_upper
+        if self._is_ocean2_power_saving():
+            # The unit's rated power is the limit (the row's column, 10,000 W
+            # on the RE11): the entry runs from 0 to that minus the 300 W gap,
+            # the exit from 300 W to the limit. A value the unit reports above
+            # it (a parallel system) is shown, not clipped, by `native_value`.
+            row = ocean2_controls(self.coordinator.device_sn)
+            if row is None or row.power_saving_max_w is None:
+                return None
+            if self._definition.key == "power_saving_entry_w":
+                return 0.0, float(
+                    row.power_saving_max_w - OCEAN2_POWER_SAVING_MIN_GAP_W
+                )
+            return float(OCEAN2_POWER_SAVING_MIN_GAP_W), float(row.power_saving_max_w)
         if self._is_powerglow_target_power():
             # The app caps the prompt by the rod's serial prefix, and only the
             # rod's own 212/8 report carries that serial. A missing or
@@ -600,6 +616,13 @@ class EcoFlowNumber(
         """
         return (
             self._definition.key == "backup_reserve"
+            and self.coordinator.device_type == DEVICE_TYPE_OCEAN2
+        )
+
+    def _is_ocean2_power_saving(self) -> bool:
+        """Return True for the two Ocean 2 power saving thresholds (#771)."""
+        return (
+            self._definition.key in OCEAN2_POWER_SAVING_NUMBER_KEYS
             and self.coordinator.device_type == DEVICE_TYPE_OCEAN2
         )
 
@@ -758,6 +781,23 @@ class EcoFlowNumber(
             if not ok:
                 raise_set_failed(self.entity_id)
             self._apply_optimistic_number(value)
+            return
+        if self._is_ocean2_power_saving():
+            # Nothing is applied here: the coordinator returns only once the
+            # unit has reported the value, and that report is what moves the
+            # number. An unconfirmed write raises its own translated error.
+            try:
+                ok = await self.coordinator.async_set_ocean2_power_saving(
+                    self._definition.key, float(value)
+                )
+            except DeviceValueNotReported:
+                # No fresh report to take the other settings from: temporary.
+                raise_set_not_ready(self.entity_id)
+            except ValueError as err:
+                # Out of range, not Deep, or less than 300 W from the partner.
+                raise_set_rejected(self.entity_id, str(err))
+            if not ok:
+                raise_set_failed(self.entity_id)
             return
         if self._is_ocean2_backup_reserve():
             try:
@@ -1282,9 +1322,17 @@ def _get_number_defs(
             return []
         return STREAMAC5000_NUMBERS
     if device_type == DEVICE_TYPE_OCEAN2:
-        if not supports_ocean2_reserve(device_sn):
-            return []
-        return OCEAN2_NUMBERS
+        # Per key: the Backup Reserve and the power saving thresholds have
+        # separate gates (RE41 and RE43 keep the reserve only, RE11 has both).
+        return [
+            defn
+            for defn in OCEAN2_NUMBERS
+            if (
+                supports_ocean2_power_saving(device_sn)
+                if defn.key in OCEAN2_POWER_SAVING_NUMBER_KEYS
+                else supports_ocean2_reserve(device_sn)
+            )
+        ]
     if device_type == DEVICE_TYPE_WAVE3:
         return WAVE3_NUMBERS
     if device_type == DEVICE_TYPE_POWERPULSE2:

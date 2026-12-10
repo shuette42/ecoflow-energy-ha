@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Seuil d'entrée en économie d'énergie"
+      },
+      "power_saving_exit_w": {
+        "name": "Seuil de sortie de l'économie d'énergie"
+      },
       "ac_charge_speed": {
         "name": "Vitesse de charge AC"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Mode d'économie d'énergie",
+        "state": {
+          "deep": "Profond",
+          "standard": "Standard",
+          "off": "Désactivé"
+        }
+      },
       "work_mode": {
         "name": "Mode de fonctionnement",
         "state": {

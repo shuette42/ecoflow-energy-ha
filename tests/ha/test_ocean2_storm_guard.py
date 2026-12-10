@@ -655,9 +655,9 @@ class TestTheTwoColumnsOfTheRowAreIndependent:
     ) -> None:
         self._rows(monkeypatch)
 
-        assert _get_number_defs(DEVICE_TYPE_OCEAN2, "RE98TEST00000001") == (
-            OCEAN2_NUMBERS
-        )
+        assert _get_number_defs(DEVICE_TYPE_OCEAN2, "RE98TEST00000001") == [
+            defn for defn in OCEAN2_NUMBERS if defn.key == "backup_reserve"
+        ]
         assert _get_switch_defs(DEVICE_TYPE_OCEAN2, "RE98TEST00000001") == []
         assert _get_number_defs(DEVICE_TYPE_OCEAN2, "RE99TEST00000001") == []
         assert _get_switch_defs(DEVICE_TYPE_OCEAN2, "RE99TEST00000001") == (
