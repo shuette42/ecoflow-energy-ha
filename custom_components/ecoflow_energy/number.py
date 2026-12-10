@@ -993,11 +993,7 @@ class EcoFlowNumber(
                     self.entity_id, "set_command_surplus_unreported"
                 )
             backup = int_value
-            # The partner is what the owner still sees on the other slider: an
-            # earlier edit not yet confirmed by the unit wins over an older
-            # report (ADR-011 refusal above stays first).
-            partner = self.coordinator.powerocean_soc_partner(1, int(current_solar))
-            solar = max(partner, backup)  # enforce backup <= solar
+            solar = max(int(current_solar), backup)  # enforce backup <= solar
             self.coordinator.mark_user_surplus_set()
             ok = await self.coordinator.async_set_powerocean_soc_debounced(
                 backup, solar
@@ -1020,8 +1016,7 @@ class EcoFlowNumber(
                     self.entity_id, "set_command_backup_unreported"
                 )
             solar = int_value
-            partner = self.coordinator.powerocean_soc_partner(0, int(current_backup))
-            backup = min(partner, solar)  # enforce backup <= solar
+            backup = min(int(current_backup), solar)  # enforce backup <= solar
             self.coordinator.mark_user_surplus_set()
             ok = await self.coordinator.async_set_powerocean_soc_debounced(
                 backup, solar

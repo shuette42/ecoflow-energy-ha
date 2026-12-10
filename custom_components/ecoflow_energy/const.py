@@ -552,10 +552,6 @@ STREAM_OWN_UNIT_ENTRY_HOLD_S = 60.0
 # coalesce slider-drag SETs into one frame; the device cannot keep up with 5%-step sets
 # at 100ms cadence and the EMS/App-layer fields desync
 POWEROCEAN_SOC_DEBOUNCE_S = 0.3
-# How long after a reserve or surplus request the half that was not touched is
-# taken from that request instead of the device report. Equal to the entities'
-# optimistic hold: that is how long the slider shows the requested value.
-POWEROCEAN_SOC_PARTNER_HOLD_S = 5.0
 # The two state keys the PowerOcean SoC sliders write. They are sent as one
 # frame, so a failed write has to undo both. Kept next to the debounce window
 # because the snapshot and the rollback have to agree on exactly this pair -
