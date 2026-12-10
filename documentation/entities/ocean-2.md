@@ -137,7 +137,7 @@ Each write first asks the unit for its current state, waiting up to 5 seconds, a
 
 ### Power saving: what to know before you use it
 
-The select and the two thresholds change the same stored setting, and they work as follows.
+Power saving lets the unit go to sleep when the house uses very little power. The select picks the mode: Deep, Standard or Off. In Deep, the entry threshold is the power below which the unit goes to sleep, and the exit threshold is the power above which it wakes up again. These controls are for the `RE11` only. They have not been tried on a unit yet, and nobody knows how a sleeping unit behaves in a power cut. The select and the two thresholds change the same stored setting, and they work as follows.
 
 - **Nothing changes on screen until the unit reports it.** A change is sent as the whole power saving setting at once, taken from a fresh report the unit sends on request. The select and the numbers do not show the new value when you set it. They show it once the unit reports it. If the unit has not reported the new value after about 20 seconds, you get a "not confirmed" message and the entities keep showing what the unit reports. If the unit does not answer the request for its current setting within 5 seconds, nothing is sent and you get a "cannot be set yet" message. While a change waits for the unit, other changes to the same unit wait their turn, Backup Reserve and Storm Guard included. That can take up to about 25 seconds for each power saving change ahead of them.
 - **The thresholds can be changed only while the mode is Deep.** The app edits them only there, and the numbers always show the pair that belongs to Deep, whatever mode is active. In Standard or Off a threshold change is refused before anything is sent.
@@ -147,7 +147,7 @@ The select and the two thresholds change the same stored setting, and they work 
 - **Same content as the app.** The setting is sent with the same content as a recorded app write, every value of the stored setting included. Whether the unit accepts a message from Home Assistant in the same way has not been seen yet. If it ignores the message, you get the "not confirmed" message and nothing else changes.
 - **A change made in the app in between.** The setting is always sent as a whole, so a change you make in the app in the moment between the integration's request and its write is overwritten. The app has the same gap.
 - **Not tried on a unit yet.** These three controls are new and have not been tried on a unit. One owner reported that a change of the entry threshold from a modified copy of the integration seemed to take effect only after switching to Off and back to Deep. That is one observation and is not confirmed. The integration shows what the unit stores either way.
-- **Not known.** What a sleeping unit does when the grid fails is not known. One owner reported that a sleeping unit draws about 16 W from the battery and that a short load such as an oven, about 2.7 kW, woke it. With a very high exit threshold, household loads may no longer wake it, so set both thresholds with care and check the result in the app.
+- **Not known.** Nobody knows yet how a sleeping unit behaves in a power cut. One owner reported that a sleeping unit draws about 16 W from the battery and that a short load such as an oven, about 2.7 kW, woke it. With a very high exit threshold, household loads may no longer wake it, so set both thresholds with care and check the result in the app.
 
 ---
 
