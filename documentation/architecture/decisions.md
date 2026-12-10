@@ -1807,6 +1807,11 @@ No issue asks for independence from the cloud; #419 asks for mode reading and co
 ADR-031 amends item 2 (read-only) and item 4 (one short connection per poll). Items 2 and 4 describe the read path as built for the first stage. The writable mode, the three registers it may write and the connection it uses where Home Assistant provides a shared Modbus connection are in ADR-031.
 
 
+### Addendum 2026-12-10: item 3 also holds between two cloud entries
+
+Item 3 says two entries can never carry the same serial. Until v1.30.0 the setup steps for the cloud modes checked this against Local entries only, so a Standard and an Enhanced entry could list one device. Home Assistant then ignored the second set of entities. Setup now refuses a serial that any other entry holds. Configure keeps saving an entry that already shares a device with another cloud entry, so existing installations are not blocked.
+
+
 ---
 
 ## ADR-031: A Local (Modbus/TCP) PowerOcean entry may write Backup Reserve and Indicator Brightness and run the Modbus control heartbeat behind one switch that always starts off; on Home Assistant 2026.9 or newer it uses Home Assistant's shared Modbus connection, older versions keep the integration's own client; the connection type is detected once and never switched
