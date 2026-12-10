@@ -3635,12 +3635,12 @@ class SetCommandsMixin(_Base):
 
         The wire item holds both halves, so the half not being changed is read
         here and travels at its current value. Pass the one being set. The
-        read, the send and the seeding of both halves are one operation under
+        read, the send and the seeding are one operation under
         `_device_config_lock`: a switch call and a number call on the same
         port (a scene, a `parallel:` automation) queue behind each other, and
         the second one reads the first one's value instead of the stale
-        report (#195 seeds both halves, this keeps that seed in front of the
-        next reader).
+        report. It seeds the half it changed; a report for the other half
+        during the publish stays.
 
         Raises `DeviceValueNotReported` while the unit has not reported the
         half to carry. Refused rather than defaulted: a default would move a
@@ -3653,6 +3653,11 @@ class SetCommandsMixin(_Base):
         limited_key, cutoff_key = port_priority_keys(stem)
         async with self._device_config_lock:
             data = self.data or {}
+            edited: dict[str, Any] = {}
+            if limited is not None:
+                edited[limited_key] = limited
+            if cutoff_soc is not None:
+                edited[cutoff_key] = cutoff_soc
             if limited is None:
                 reported_flag = data.get(limited_key)
                 if not isinstance(reported_flag, bool):
@@ -3671,7 +3676,7 @@ class SetCommandsMixin(_Base):
                 raise ValueError(f"{stem} is not a Delta 3 port")
             if not await self.async_send_delta3_set(command):
                 return False
-            self._seed_device_values(**{limited_key: limited, cutoff_key: cutoff_soc})
+            self._seed_device_values(**edited)
             return True
 
     async def async_send_delta3_set(self, command: dict[str, Any]) -> bool:

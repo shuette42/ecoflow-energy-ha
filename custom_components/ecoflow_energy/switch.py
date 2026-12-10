@@ -588,9 +588,9 @@ class EcoFlowSwitch(
             and (stem := self._port_priority_stem()) is not None
         ):
             # Flag and cutoff share one wire item, so the coordinator reads the
-            # cutoff and sends both under its config lock, then seeds both
-            # halves: a slider move before the device echoes the flag back must
-            # not read the stale one and revert this switch.
+            # cutoff and sends both under its config lock, then seeds the flag:
+            # a slider move before the device echoes the flag back must not
+            # read the stale one and revert this switch.
             try:
                 ok = await self.coordinator.async_set_delta3_port_priority(
                     stem, limited=turn_on

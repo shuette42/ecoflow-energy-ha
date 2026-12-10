@@ -97,3 +97,49 @@ async def test_failed_publish_seeds_neither_half(hass: HomeAssistant) -> None:
 
     assert coordinator.data["port_priority_ac1_limited"] is False
     assert coordinator.data["port_priority_ac1_cutoff_soc"] == 40
+
+
+async def test_partner_report_during_the_publish_survives(
+    hass: HomeAssistant,
+) -> None:
+    """The switch seeds the flag only. A cutoff the unit reports while the
+    publish is on its way (the app moved it) is newer than the cutoff this
+    write carried, so it stays."""
+    coordinator, _ = _coordinator(hass, DELTA3_MAX_PLUS, REPORTED)
+    switch = _switch(coordinator, "port_priority_ac1_switch")
+
+    async def publish(command: dict[str, Any]) -> bool:
+        coordinator._apply_data({"port_priority_ac1_cutoff_soc": 30})
+        return True
+
+    coordinator.async_send_delta3_set = publish
+
+    await switch.async_turn_on()
+
+    assert coordinator.data["port_priority_ac1_limited"] is True
+    assert coordinator.data["port_priority_ac1_cutoff_soc"] == 30
+
+
+@pytest.mark.parametrize("asked", [25.4, 999.0])
+async def test_fractional_cutoff_is_stored_as_sent(
+    hass: HomeAssistant, asked: float
+) -> None:
+    """A cutoff with decimals or beyond the battery limits is clamped before
+    it goes out. The store and the entity show the value that was sent, not the
+    one that was asked for."""
+    coordinator, _ = _coordinator(hass, DELTA3_MAX_PLUS, REPORTED)
+    sent: list[int] = []
+
+    async def publish(command: dict[str, Any]) -> bool:
+        sent.append(command["params"]["cfgPowerOutagesList"]["cutoffSoc"])
+        return True
+
+    coordinator.async_send_delta3_set = publish
+    number = _number(coordinator, "port_priority_ac1_soc")
+
+    await number.async_set_native_value(asked)
+
+    assert len(sent) == 1
+    assert sent[0] != asked
+    assert coordinator.data["port_priority_ac1_cutoff_soc"] == sent[0]
+    assert number.native_value == sent[0]

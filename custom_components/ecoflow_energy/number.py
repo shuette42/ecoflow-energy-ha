@@ -763,7 +763,8 @@ class EcoFlowNumber(
             if stem is not None:
                 # Flag and cutoff share one wire item: the coordinator reads
                 # the flag and sends both under its config lock, then seeds
-                # both halves. The cutoff is clamped to the battery limits.
+                # the cutoff only. The cutoff is clamped to the battery limits
+                # and the clamped value is what the entity shows.
                 lower, upper = self._port_priority_bounds()
                 clamped = max(lower, min(upper, int(round(value))))
                 try:
@@ -779,7 +780,7 @@ class EcoFlowNumber(
                     raise_set_not_ready(self.entity_id)
                 if not ok:
                     raise_set_failed(self.entity_id)
-                self._apply_optimistic_number(value)
+                self._apply_optimistic_number(clamped)
                 return
             if self._is_delta3_backup_reserve():
                 lower, upper = self._delta3_backup_reserve_bounds()
