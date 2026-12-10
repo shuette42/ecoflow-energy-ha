@@ -32,7 +32,7 @@ Live power from your solar panels, your battery, the grid and your home. The num
 | Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, AC charge power, charge limits. Enhanced adds screen timeout, idle shutdowns and the USB output of the `P231` |
 | Smart Plug | Standard, Enhanced | Plug on or off, LED brightness, power limit (0 to 2500 W) |
 | Stream AC Pro (`BK31`) | Enhanced | AC outlets 1 and 2, max charge and min discharge limits, backup reserve, LED brightness |
-| Stream Ultra (`BK11`) | Enhanced | AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only). Also on the main unit: scheduled task on or off <!-- waits for PR 825 -->, work mode <!-- waits for PR 826 --> |
+| Stream Ultra (`BK11`) | Enhanced | AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only). Also on the main unit: scheduled tasks on or off, work mode |
 | Stream Pro (`BK12`) | Enhanced | AC outlets 1 and 2 |
 | Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only) |
 | STREAM AC 5000, STREAM 5000 | Enhanced | Work mode, scheduled charge and discharge power, charge limits, backup reserve, backup socket, grid power limits, a switch for each task the unit reports |

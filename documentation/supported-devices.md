@@ -12,7 +12,7 @@ Every device the integration knows, with its serial prefix, connection, entity c
 | **Delta 3** | `D3M1` `D3N1` `P321` `P231` `P322` `P351` | Standard, Enhanced | 47 (`D3M`: + 1 binary) | 7 switches · 4 numbers · 5 selects (`D3M`: 10 · 7 · 5) | 4 | ~30 s / ~2 s |
 | **Delta 3 Ultra Plus** | `D511` | Enhanced only | 42 + 4 binary | none (read-only) | 4 | ~2 s |
 | **Smart Plug** | `HW52` | Standard, Enhanced | 11 + 1 binary | 1 switch · 2 numbers | 1 | ~30 s / ~3 s |
-| **Stream** | `BK31` `BK11` `BK41` `BK51` `BK61` | Standard, Enhanced | 68 + 2 binary | 0 numbers (`BK31`: 2 switches · 4 numbers; `BK11`: 2 switches, plus 3 numbers in Enhanced Mode, two of them on the main unit only, and one switch per scheduled task and a Work Mode select on the main unit <!-- waits for PR 825 --> <!-- waits for PR 826 -->; `BK61`: 1 switch in Standard Mode, 2 switches · 3 numbers in Enhanced Mode, two of them on the main unit only) | 2 + 6 optional | ~30 s / ~3 s |
+| **Stream** | `BK31` `BK11` `BK41` `BK51` `BK61` | Standard, Enhanced | 68 + 2 binary | 0 numbers (`BK31`: 2 switches · 4 numbers; `BK11`: 2 switches, plus 3 numbers in Enhanced Mode, two of them on the main unit only, and one switch per scheduled task and a Work Mode select on the main unit; `BK61`: 1 switch in Standard Mode, 2 switches · 3 numbers in Enhanced Mode, two of them on the main unit only) | 2 + 6 optional | ~30 s / ~3 s |
 | **Stream Pro** | `BK12` | Enhanced (Standard untested) | not counted yet | 2 switches (Enhanced Mode) | not counted yet | ~3 s |
 | **Stream Micro** | `BK01` | Enhanced only | 25 | none | 2 optional | ~3 s |
 | **Stream Micro** | `BK02` | Standard | 25 | none | 2 optional | MQTT bursts |
