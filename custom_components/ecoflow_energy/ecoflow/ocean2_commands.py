@@ -2,12 +2,12 @@
 
 Three writes so far: the Backup Reserve (`254/38`, a property command), the
 Storm Guard switch and the power saving record (both `254/37`, action
-commands). The power saving record is built from a recorded app write; its
-payload is byte-exact, the header around it is the Storm Guard one. Each
-frame reproduces the app's own write, captured from the
-`/app/{uid}/{sn}/thing/property/set` topic while the setting was changed in
-the app, and `tests/test_ocean2_commands.py` rebuilds it byte for byte (the
-serial masked to a run of `X`).
+commands). The reserve and storm guard frames reproduce the app's own writes
+byte for byte, captured from the `/app/{uid}/{sn}/thing/property/set` topic
+while the setting was changed in the app; for power saving only the payload
+does, the header around it is the Storm Guard one.
+`tests/test_ocean2_commands.py` rebuilds them (the serial masked to a run of
+`X`).
 
 The device answers on the same topic with `is_ack` set and `cmd_ok` in the
 payload. Five app writes of the reserve shape were acknowledged with
@@ -61,7 +61,7 @@ DEST_DEVICE = 96
 PROPERTY_BACKUP_RESERVE = 10
 PROPERTY_EDEV_SOC_RATIO = 92
 
-# Payload field numbers of the action command, and the one action built here.
+# Payload field numbers of the action command, and the two actions built here.
 ACTION_ID_FIELD = 1
 # Power saving: action 129 carries its record on field 59, the mode on field 1
 # and six thresholds on fields 2 to 7 (`POWER_SAVING_THRESHOLD_COUNT`).
@@ -238,7 +238,9 @@ def new_ocean2_seq() -> int:
     return (int(time.time() * 1000) & 0x7FFFFFFF) or 1
 
 
-def _ack_pdata(payload: bytes, cmd_id: int, seq: int | None = None) -> bytes | None:
+def _ack_pdata(
+    payload: bytes, cmd_id: int, seq: int | None = None, *, exact_seq: bool = False
+) -> bytes | None:
     """Return the readable payload of the first acknowledgement of ``cmd_id``.
 
     ``None`` when the frame is not one (wrong command pair, ``is_ack`` not
@@ -248,7 +250,8 @@ def _ack_pdata(payload: bytes, cmd_id: int, seq: int | None = None) -> bytes | N
 
     With ``seq`` given, an acknowledgement that echoes a different sequence
     number answers another request and is skipped. One that carries no
-    sequence number is read as before.
+    sequence number is read as before, unless ``exact_seq`` is set: then only
+    an echo of ``seq`` counts.
     """
     try:
         headers, _ = decode_header_message(payload)
@@ -262,7 +265,8 @@ def _ack_pdata(payload: bytes, cmd_id: int, seq: int | None = None) -> bytes | N
             or header.get("is_ack") != 1
         ):
             continue
-        if seq is not None and header.get("seq") not in (None, seq):
+        echoed = header.get("seq")
+        if seq is not None and echoed != seq and (exact_seq or echoed is not None):
             continue
         if header.get("enc_type"):
             continue
@@ -294,7 +298,11 @@ def parse_ocean2_property_ack(payload: bytes, seq: int | None = None) -> bool | 
 
 
 def parse_ocean2_action_ack(
-    payload: bytes, action_id: int, seq: int | None = None
+    payload: bytes,
+    action_id: int,
+    seq: int | None = None,
+    *,
+    exact_seq: bool = False,
 ) -> bool | None:
     """Read the device's answer to an action write (``254/37``).
 
@@ -308,9 +316,10 @@ def parse_ocean2_action_ack(
     command, is masked (see ``_ack_pdata``), or answers a different
     ``action_id`` than the one asked about; ``True`` for ``cmd_ok = 1``;
     ``False`` for ``cmd_ok = 0`` or no ``cmd_ok`` at all. ``seq`` restricts
-    the answer to the request that carried that sequence number.
+    the answer to the request that carried that sequence number; with
+    ``exact_seq`` a reply that carries no number is not an answer either.
     """
-    pdata = _ack_pdata(payload, CMD_ID_ACTION_CMD, seq)
+    pdata = _ack_pdata(payload, CMD_ID_ACTION_CMD, seq, exact_seq=exact_seq)
     if pdata is None or _read_varint_field(pdata, ACTION_ID_FIELD) != action_id:
         return None
     return _read_varint_field(pdata, ACK_CMD_OK_FIELD) == 1

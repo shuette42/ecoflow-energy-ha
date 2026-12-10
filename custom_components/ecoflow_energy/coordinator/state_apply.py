@@ -23,6 +23,7 @@ from ..const import (
     POWEROCEAN_SCHEDULE_ARMED_LATCH_S,
     POWERPULSE2_CHARGE_ACTION_CONFIRMED,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
+    REPORTED_VALUE_TOLERANCE,
     STREAM_OWN_UNIT_ENTRY_HOLD_S,
     is_delta3_ultra,
     remaining_time_is_battery_only,
@@ -653,7 +654,7 @@ class StateApplyMixin(_Base):
                 return
             if (
                 isinstance(value, (int, float))
-                and abs(value - record.expected_value) < 0.05
+                and abs(value - record.expected_value) < REPORTED_VALUE_TOLERANCE
             ):
                 record.future.set_result(value)
             return

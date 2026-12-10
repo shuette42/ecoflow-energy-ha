@@ -14,7 +14,9 @@ second.
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -387,6 +389,8 @@ class TestRefusalAck:
             seq = _sent_seq(mqtt)
             coordinator._check_ocean2_ack(_ack(17, False, seq))  # Storm Guard
             coordinator._check_ocean2_ack(_ack(129, False, seq + 1))  # older write
+            # The reply topic is shared with the app: no number, not ours.
+            coordinator._check_ocean2_ack(_ack(129, False, None))
             await asyncio.sleep(0.1)
             assert not task.done()
             coordinator._apply_data(_frame(_replace(BLOCK_DEEP, 0, 3)))
@@ -446,6 +450,7 @@ class TestLimitsAndRefusals:
         ("key", "value"),
         [
             ("power_saving_exit_w", 10001),
+            ("power_saving_entry_w", 650.5),  # whole watts only
             ("power_saving_entry_w", 9701),  # max - 300 = 9700
             ("power_saving_entry_w", -1),
             ("power_saving_exit_w", 299),
@@ -496,20 +501,26 @@ class TestLimitsAndRefusals:
         )
 
     @pytest.mark.parametrize(
-        ("key", "value", "index"),
+        ("key", "value", "reported"),
         [
-            ("power_saving_mode", "deep", 0),
-            ("power_saving_entry_w", 700, 1),
-            ("power_saving_exit_w", 1500, 2),
+            ("power_saving_mode", "deep", BLOCK_DEEP),
+            ("power_saving_entry_w", 700, BLOCK_DEEP),
+            ("power_saving_exit_w", 1500, BLOCK_DEEP),
+            # What would confirm the write also counts as already set.
+            ("power_saving_entry_w", 700, _replace(BLOCK_DEEP, 1, 700.03)),
         ],
     )
     async def test_the_value_already_reported_sends_nothing(
-        self, hass: HomeAssistant, key: str, value: Any, index: int
+        self,
+        hass: HomeAssistant,
+        key: str,
+        value: Any,
+        reported: tuple[float, ...],
     ) -> None:
         coordinator, mqtt = _coordinator(hass)
 
         with _fast():
-            task = await _start(hass, coordinator, mqtt, key, value)
+            task = await _start(hass, coordinator, mqtt, key, value, reported)
             assert await task is True
 
         mqtt.send_proto_set.assert_not_called()
@@ -624,3 +635,84 @@ class TestOnlyAFrameAfterTheRequestAnswers:
                     await asyncio.wait_for(task, 1)
 
         assert not coordinator._device_config_lock.locked()
+
+
+class TestEveryEndingIsSettled:
+    @pytest.mark.parametrize("said", ["report", "refusal", "silence"])
+    async def test_a_failed_publish_reads_what_the_unit_said(
+        self, hass: HomeAssistant, said: str
+    ) -> None:
+        """The broker's answer comes after the unit's: the future decides."""
+        coordinator, mqtt = _coordinator(hass)
+
+        def publish(payload: bytes, wait: bool = False) -> bool:
+            seq = int(decode_header_message(payload)[0][0]["seq"])
+            if said == "report":
+                hass.loop.call_soon_threadsafe(
+                    coordinator._apply_data, _frame(_replace(BLOCK_DEEP, 0, 3))
+                )
+            if said == "refusal":
+                coordinator._check_ocean2_ack(_ack(129, False, seq))
+            time.sleep(0.03)  # the real publish waits for the broker
+            return False
+
+        mqtt.send_proto_set = publish
+        with _fast():
+            task = await _start(hass, coordinator, mqtt, "power_saving_mode", "off")
+            if said == "refusal":
+                with pytest.raises(ValueError, match="refused"):
+                    await task
+            else:
+                # Heard: the write took effect. Silence: nothing is known.
+                assert await task is (said == "report")
+
+        assert coordinator._pending_write is None
+        assert not coordinator._device_config_lock.locked()
+
+    async def test_a_refusal_during_a_cancel_is_read(self, hass: HomeAssistant) -> None:
+        coordinator, mqtt = _coordinator(hass)
+        unread: list[str] = []
+        previous = hass.loop.get_exception_handler()
+        hass.loop.set_exception_handler(lambda _l, ctx: unread.append(ctx["message"]))
+
+        with _fast(confirm_s=5.0, getall_at=(4.0,)):
+            task = await _start(hass, coordinator, mqtt, "power_saving_mode", "off")
+            await _published(mqtt)
+            await asyncio.sleep(0.02)
+            coordinator._ocean2_power_saving_refused(_sent_seq(mqtt))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        del task
+        await asyncio.sleep(0)
+        gc.collect()
+        await asyncio.sleep(0)
+        hass.loop.set_exception_handler(previous)
+
+        assert unread == []
+        assert not coordinator._device_config_lock.locked()
+
+    async def test_the_window_starts_at_the_send(self, hass: HomeAssistant) -> None:
+        """A slow publish uses up the window: no new full wait after it."""
+        coordinator, mqtt = _coordinator(hass)
+        waits: list[float | None] = []
+        real = asyncio.wait
+
+        async def recording(fs: Any, *, timeout: float | None = None) -> Any:
+            waits.append(timeout)
+            return await real(fs, timeout=timeout)
+
+        def publish(payload: bytes, wait: bool = False) -> bool:
+            time.sleep(0.15)  # longer than the 0.1 s window
+            return True
+
+        mqtt.send_proto_set = publish
+        with (
+            _fast(confirm_s=0.1, getall_at=()),
+            patch(_SET + "asyncio.wait", recording),
+        ):
+            task = await _start(hass, coordinator, mqtt, "power_saving_mode", "off")
+            with pytest.raises(HomeAssistantError):
+                await task
+
+        assert waits == [0.0]

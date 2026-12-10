@@ -9927,6 +9927,11 @@ OCEAN2_NUMBERS: list[EcoFlowNumberDef] = [
 # entry threshold. One source for the number ranges and the coordinator write.
 OCEAN2_POWER_SAVING_MIN_GAP_W = 300
 
+# How far a reported value may sit from a written one and still count as that
+# value (a unit reports a float32). One number for "the write is confirmed" and
+# for "the unit already reports it", so the two can never disagree.
+REPORTED_VALUE_TOLERANCE = 0.05
+
 # The two thresholds above; the one place that names them for the platforms.
 OCEAN2_POWER_SAVING_NUMBER_KEYS: frozenset[str] = frozenset(
     {"power_saving_entry_w", "power_saving_exit_w"}

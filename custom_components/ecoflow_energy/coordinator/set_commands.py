@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -39,6 +38,7 @@ from ..const import (
     POWERPULSE2_SETTINGS_FRESH_WAIT_S,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     POWERPULSE2_SETTINGS_WINDOW_S,
+    REPORTED_VALUE_TOLERANCE,
     ocean2_controls,
     powerpulse_control_allowed,
 )
@@ -58,6 +58,7 @@ from ..ecoflow.const import (
 )
 from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
+from ..ecoflow.parsers.ocean2_proto import OCEAN2_POWER_SAVING_MODES
 from ..entity import as_known_int
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,10 +91,12 @@ _OCEAN2_READBACK_EXPIRE_S = 35.0
 # it, then the call gives up.
 _OCEAN2_POWER_SAVING_CONFIRM_S = 20.0
 _OCEAN2_POWER_SAVING_GETALL_AT_S: tuple[float, ...] = (2.0, 8.0, 15.0)
-# The app's own check (the exit threshold stays at least this far above the
-# entry threshold) and the keys the write changes, with their block position.
-_OCEAN2_POWER_SAVING_MIN_GAP_W = OCEAN2_POWER_SAVING_MIN_GAP_W
-_OCEAN2_POWER_SAVING_MODE_WIRE = {"deep": 0, "standard": 2, "off": 3}
+# The mode name -> wire value table is the parser's own, turned round, so the
+# select and the report read one table. The keys the write changes follow, with
+# their position in the block.
+_OCEAN2_POWER_SAVING_MODE_WIRE = {
+    name: wire for wire, name in OCEAN2_POWER_SAVING_MODES.items()
+}
 _OCEAN2_POWER_SAVING_BLOCK_INDEX = {
     "power_saving_mode": 0,
     "power_saving_entry_w": 1,
@@ -1430,9 +1433,13 @@ class SetCommandsMixin(_Base):
         thresholds only while the report says Deep, less than 300 W apart,
         refused by the device), `DeviceValueNotReported` (no fresh block within
         5 s) and `HomeAssistantError` (`ocean2_power_saving_not_confirmed`, the
-        unit did not report the value within the window). False: MQTT is down
-        or the publish failed. Nothing is written to the store here: it
-        changes only by the unit's own report.
+        unit did not report the value within the window). False: MQTT is down,
+        the integration is being unloaded, or the publish failed and the unit
+        said nothing. Nothing is written to the store here: it changes only by
+        the unit's own report.
+
+        A caller cancelled after the publish releases the lock before the
+        report; the next write may then re-send the old value.
         """
         from ..ecoflow.ocean2_commands import (
             ACTION_POWER_SAVING,
@@ -1464,13 +1471,13 @@ class SetCommandsMixin(_Base):
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
-                or not math.isfinite(value)
+                or not float(value).is_integer()  # false for NaN and infinity too
             ):
-                raise ValueError(f"Ocean 2 power saving {key} needs a number")
+                raise ValueError("Ocean 2 power saving thresholds take whole watts")
             if key == "power_saving_entry_w":
-                low, high = 0, max_w - _OCEAN2_POWER_SAVING_MIN_GAP_W
+                low, high = 0, max_w - OCEAN2_POWER_SAVING_MIN_GAP_W
             else:
-                low, high = _OCEAN2_POWER_SAVING_MIN_GAP_W, max_w
+                low, high = OCEAN2_POWER_SAVING_MIN_GAP_W, max_w
             if not low <= value <= high:
                 raise ValueError(
                     f"Ocean 2 power saving {key} must be {low}..{high} W, got {value}"
@@ -1508,17 +1515,19 @@ class SetCommandsMixin(_Base):
                     partner, gap = block[2], block[2] - wire
                 else:
                     partner, gap = block[1], wire - block[1]
-                if gap < _OCEAN2_POWER_SAVING_MIN_GAP_W:
+                if gap < OCEAN2_POWER_SAVING_MIN_GAP_W:
                     raise ValueError(
                         f"Ocean 2 power saving thresholds must be at least "
-                        f"{_OCEAN2_POWER_SAVING_MIN_GAP_W} W apart: the "
+                        f"{OCEAN2_POWER_SAVING_MIN_GAP_W} W apart: the "
                         f"{'exit' if key == 'power_saving_entry_w' else 'entry'} "
                         f"threshold is {partner:g} W"
                     )
 
-            if block[index] == wire:
+            if abs(block[index] - wire) < REPORTED_VALUE_TOLERANCE:
                 # Already what the unit reports; also what keeps an old frame
                 # from ever confirming a write (it holds a different value).
+                # The same tolerance as the confirmation in `_resolve_pending_write`:
+                # a report that would confirm the write counts as already set.
                 return True
 
             new_block = block[:index] + (wire,) + block[index + 1 :]
@@ -1527,6 +1536,9 @@ class SetCommandsMixin(_Base):
                 int(new_block[0]), new_block[1:], self.device_sn, seq
             )
             future: asyncio.Future[str | float] = self.hass.loop.create_future()
+            # Marks a refusal as read on every way out, also when the caller
+            # is cancelled: asyncio reports an unread exception otherwise.
+            future.add_done_callback(lambda f: f.cancelled() or f.exception())
             record = PendingDeviceWrite(
                 action="ocean2_power_saving",
                 issued_at=time.monotonic(),
@@ -1537,11 +1549,15 @@ class SetCommandsMixin(_Base):
             self._pending_write = record
             self._ocean2_power_saving_seq = seq
             try:
-                if not await self.async_send_proto_set_command(
+                # The broker's answer comes after the unit's own (the PUBACK
+                # wait is 5 s, the unit reports after about 2 s), so once the
+                # frame has left, the future decides, not `delivered`.
+                delivered = await self.async_send_proto_set_command(
                     payload, label="ocean2_power_saving"
-                ):
+                )
+                if not delivered and not future.done():
                     return False
-                if await self._ocean2_await_report(future):
+                if await self._ocean2_await_report(future, record.issued_at):
                     return True
                 self._log_event("readback_missing", f"action={ACTION_POWER_SAVING}")
                 raise HomeAssistantError(
@@ -1554,20 +1570,21 @@ class SetCommandsMixin(_Base):
                 self._clear_pending_write(record)
                 self._ocean2_power_saving_seq = None
 
-    async def _ocean2_await_report(self, future: asyncio.Future[str | float]) -> bool:
+    async def _ocean2_await_report(
+        self, future: asyncio.Future[str | float], sent_at: float
+    ) -> bool:
         """Wait for `future` inside the confirmation window, asking on the way.
 
-        True: the unit reported the requested value. False: the window ran out
-        or the future was cancelled (shutdown). A refusal raises its
-        `ValueError` here. A done future is read through `result()`, never
+        The window counts from `sent_at`, the monotonic time the write was
+        issued, not from when the publish returned: a slow broker answer does
+        not add to it. True: the unit reported the requested value. False: the
+        window ran out or the future was cancelled (shutdown). A refusal raises
+        its `ValueError` here. A done future is read through `result()`, never
         taken for a confirmation: a refusal resolves it as well.
         """
-        elapsed = 0.0
         for at in (*_OCEAN2_POWER_SAVING_GETALL_AT_S, _OCEAN2_POWER_SAVING_CONFIRM_S):
-            if at > _OCEAN2_POWER_SAVING_CONFIRM_S or at < elapsed:
-                continue
-            await asyncio.wait({future}, timeout=at - elapsed)
-            elapsed = at
+            remaining = sent_at + at - time.monotonic()
+            await asyncio.wait({future}, timeout=max(0.0, remaining))
             if future.done():
                 if future.cancelled():
                     return False

@@ -605,13 +605,14 @@ class MqttIngestMixin(_Base):
 
         # The power saving write (#771) is no `_Ocean2Write`: it is not seeded
         # and has no timers, only a sequence number. Its reply counts when it is
-        # the action 129 acknowledgement echoing exactly that number; a refusal
-        # ends the write's wait on the event loop. The caller gets the error, so
-        # nothing above DEBUG is logged here.
+        # the action 129 acknowledgement echoing exactly that number; the reply
+        # topic is shared with the app, so a reply without a number is not ours.
+        # A refusal ends the write's wait on the event loop. The caller gets the
+        # error, so nothing above DEBUG is logged here.
         power_saving_seq = self._ocean2_power_saving_seq
         if power_saving_seq is not None:
             ours = parse_ocean2_action_ack(
-                payload, ACTION_POWER_SAVING, seq=power_saving_seq
+                payload, ACTION_POWER_SAVING, seq=power_saving_seq, exact_seq=True
             )
             if ours is not None:
                 if ours:
