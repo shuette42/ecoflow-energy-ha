@@ -28,6 +28,30 @@ _LOGGER = logging.getLogger(__name__)
 _Credentials = dict[str, Any]
 
 
+async def read_answer(resp: aiohttp.ClientResponse) -> dict[str, Any]:
+    """Return the body of an answer that judged the request, else ValueError.
+
+    One rule for the key service, the app sign-in and the app certificate:
+    only an answer that judged the credentials is a refusal. HTTP 401 is one
+    and comes back as ``{"code": "401"}``, whatever its body. A 429, a 5xx, a
+    body that is not a JSON object and the transient code 8521 ("signature is
+    wrong", sent now and then to a correct request) judged nothing: they raise
+    ValueError, which the callers treat like a timeout. A body that cannot be
+    read raises a ``ClientError`` or ``ValueError`` of its own (an HTML 403 from
+    a proxy is one), and counts the same.
+    """
+    if resp.status == 401:
+        return {"code": "401"}
+    if resp.status == 429 or resp.status >= 500:
+        raise ValueError(f"HTTP {resp.status}")
+    body = await resp.json()
+    if not isinstance(body, dict):
+        raise ValueError("answer is not a JSON object")
+    if str(body.get("code")) == "8521":
+        raise ValueError("code=8521")
+    return body
+
+
 class IoTApiClient:
     """IoT Developer API - HMAC-SHA256 signed async client.
 
@@ -56,9 +80,11 @@ class IoTApiClient:
     def unreachable(self) -> bool:
         """True when the last fetch got no usable answer from EcoFlow.
 
-        A refusal (HTTP 401 or 403) is an answer and does not count, nor does
-        an error code without data. A timeout, a lost connection, a 5xx or an
-        unreadable body is no answer: the key was not judged.
+        Only a refusal is an answer that judged the key: HTTP 401, or an error
+        code other than 0 and 8521. No usable answer means it was not judged:
+        a timeout, a lost connection, a 429 or 5xx, an unreadable or wrongly
+        shaped body (an HTML 403 from a proxy included), code 8521, or an
+        answer without account and password.
         """
         return self._unreachable
 
@@ -164,14 +190,20 @@ class IoTApiClient:
             async with self._session.get(
                 url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
             ) as resp:
-                resp.raise_for_status()
-                body = await resp.json()
-                data = body.get("data")
-                if not data:
-                    self._warn_once(
-                        "IoT API: empty response - code=%s", body.get("code")
-                    )
+                body = await read_answer(resp)
+                code = body.get("code")
+                if code is not None and str(code) != "0":
+                    self._warn_once("IoT API: credentials refused - code=%s", code)
                     return None
+                data = body.get("data")
+                if (
+                    not isinstance(data, dict)
+                    or not data.get("certificateAccount")
+                    or not data.get("certificatePassword")
+                ):
+                    # Nothing is cached from an answer the broker could not
+                    # use: the next fetch asks again.
+                    raise ValueError("answer without credentials")
                 self._fetch_failing = False
                 self._cached = data
                 _LOGGER.debug(
@@ -181,10 +213,7 @@ class IoTApiClient:
                 )
                 return data
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
-            self._unreachable = not (
-                isinstance(exc, aiohttp.ClientResponseError)
-                and exc.status in (401, 403)
-            )
+            self._unreachable = True
             self._warn_once("IoT API: fetch failed - %s", exc)
             return None
 

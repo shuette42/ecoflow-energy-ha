@@ -52,7 +52,9 @@ class CredentialsMixin(_Base):
 
     def _on_mqtt_auth_error(self) -> None:
         """Handle MQTT AUTH error (rc=5) - schedule credential refresh."""
-        _LOGGER.warning(
+        # The client already warned once about the refusal, and the event log
+        # below keeps every one.
+        _LOGGER.debug(
             "MQTT AUTH error for %s - scheduling credential refresh", self.device_tag
         )
         self._log_event("reauth", "mqtt_auth_error")

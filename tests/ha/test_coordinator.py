@@ -6964,6 +6964,78 @@ class TestAppAuthMode:
 
         mock_reauth.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("status", "body", "html", "asks"),
+        [
+            (503, {"code": "1234", "message": "busy"}, False, False),
+            (429, {"code": "429"}, False, False),
+            (200, {"code": "8521", "message": "sign"}, False, False),
+            (403, None, True, False),
+            (200, None, False, False),
+            (401, None, True, True),
+            (200, {"code": "2026", "message": "wrong password"}, False, True),
+            (200, {"code": "8513", "message": "invalid"}, False, True),
+        ],
+        ids=[
+            "overloaded_json",
+            "too_many_requests",
+            "code_8521",
+            "html_403",
+            "null_body",
+            "html_401",
+            "wrong_password",
+            "code_8513",
+        ],
+    )
+    async def test_start_asks_for_sign_in_only_after_a_refusal(
+        self,
+        hass: HomeAssistant,
+        status: int,
+        body: Any,
+        html: bool,
+        asks: bool,
+    ) -> None:
+        """Enhanced start through the real app client (#531).
+
+        An overloaded or unusable sign-in answer is retried by Home Assistant,
+        a wrong password or a revoked key still asks for a new sign-in.
+        """
+        import aiohttp
+        from homeassistant.exceptions import ConfigEntryNotReady
+
+        resp = MagicMock()
+        resp.status = status
+        if html:
+            resp.json = AsyncMock(side_effect=aiohttp.ContentTypeError(MagicMock(), ()))
+        else:
+            resp.json = AsyncMock(return_value=body)
+        ctx = MagicMock()
+        ctx.__aenter__ = AsyncMock(return_value=resp)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+        session = MagicMock()
+        session.post = MagicMock(return_value=ctx)
+
+        entry = self._create_app_auth_entry(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, MOCK_POWEROCEAN_DEVICE)
+
+        with (
+            patch(
+                "custom_components.ecoflow_energy.coordinator.setup."
+                "async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(entry, "async_start_reauth") as mock_reauth,
+        ):
+            if asks:
+                await coordinator.async_setup()
+                mock_reauth.assert_called_once()
+            else:
+                with pytest.raises(ConfigEntryNotReady):
+                    await coordinator.async_setup()
+                mock_reauth.assert_not_called()
+
+        assert session.post.call_count == 2  # both regions were asked
+
     async def test_app_auth_no_http_fallback_on_stale(
         self,
         hass: HomeAssistant,
