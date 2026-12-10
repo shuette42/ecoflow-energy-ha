@@ -168,8 +168,12 @@ def _sent_pdata(mqtt: MagicMock) -> str:
     return str(headers[0]["pdata"])
 
 
-def _ack(cmd_ok: bool) -> bytes:
-    """A 254/38 acknowledgement; a refusal is a payload without `cmd_ok`."""
+def _ack(cmd_ok: bool, seq: int | None = None) -> bytes:
+    """A 254/38 acknowledgement; a refusal is a payload without `cmd_ok`.
+
+    `seq` is the sequence number the unit echoes from the request it answers;
+    without it the header carries none, as the older recordings do.
+    """
     pdata = encode_field_varint(10, 23) + encode_field_varint(92, 80)
     if cmd_ok:
         pdata += encode_field_varint(2, 1)
@@ -179,7 +183,15 @@ def _ack(cmd_ok: bool) -> bytes:
         + encode_field_varint(9, 38)
         + encode_field_varint(12, 1)
     )
+    if seq is not None:
+        header += encode_field_varint(14, seq)
     return encode_field_bytes(1, header)
+
+
+def _sent_seq(mqtt: MagicMock) -> int:
+    """The sequence number of the last frame published on the set topic."""
+    headers, _ = decode_header_message(mqtt.send_proto_set.call_args[0][0])
+    return int(headers[0]["seq"])
 
 
 async def _write(
@@ -799,3 +811,76 @@ class TestAcknowledgement:
         assert not any(e["type"] == "set_rejected" for e in coordinator.event_log)
         assert "Setting applied on" in caplog.text
         assert coordinator.data["backup_reserve_pct"] == 23
+
+
+class TestAcknowledgementBySequence:
+    """A reply is matched to its request by the sequence number it echoes."""
+
+    async def test_a_late_refusal_of_an_older_write_leaves_the_newer_one(
+        self,
+        hass: HomeAssistant,
+        timers: _Timers,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        coordinator, mqtt = _coordinator(hass)
+        coordinator._apply_data(dict(SNAPSHOT_5_80))
+        await _write(hass, coordinator, mqtt, 23, SNAPSHOT_5_80)
+        first_seq = _sent_seq(mqtt)
+        await _write(hass, coordinator, mqtt, 30, SNAPSHOT_5_80)
+        second = coordinator._ocean2_writes.get("backup_reserve_pct")
+        assert second is not None
+        assert _sent_seq(mqtt) != first_seq
+
+        with caplog.at_level(logging.DEBUG):
+            coordinator._on_mqtt_message(SET_REPLY_TOPIC, _ack(False, seq=first_seq))
+        await asyncio.sleep(0)
+        await _settle(hass)
+
+        assert coordinator.data["backup_reserve_pct"] == 30
+        assert coordinator._ocean2_writes.get("backup_reserve_pct") is second
+        assert second.rejected is False
+        assert not _integration_warnings(caplog)
+        assert not any(e["type"] == "set_rejected" for e in coordinator.event_log)
+
+    async def test_a_refusal_with_the_current_sequence_number_still_restores(
+        self,
+        hass: HomeAssistant,
+        timers: _Timers,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        coordinator, mqtt = _coordinator(hass)
+        coordinator._apply_data(dict(SNAPSHOT_5_80))
+        await _write(hass, coordinator, mqtt, 23, SNAPSHOT_5_80)
+        await _write(hass, coordinator, mqtt, 30, SNAPSHOT_5_80)
+
+        with caplog.at_level(logging.DEBUG):
+            coordinator._on_mqtt_message(
+                SET_REPLY_TOPIC, _ack(False, seq=_sent_seq(mqtt))
+            )
+        await asyncio.sleep(0)
+        await _settle(hass)
+
+        assert len(_integration_warnings(caplog)) == 1
+        assert coordinator.data["backup_reserve_pct"] == 5
+        assert [
+            e["detail"] for e in coordinator.event_log if e["type"] == "set_rejected"
+        ] == ["field=10"]
+
+    async def test_a_refusal_without_a_sequence_number_keeps_the_old_rule(
+        self,
+        hass: HomeAssistant,
+        timers: _Timers,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        coordinator, mqtt = _coordinator(hass)
+        coordinator._apply_data(dict(SNAPSHOT_5_80))
+        await _write(hass, coordinator, mqtt, 23, SNAPSHOT_5_80)
+        await _write(hass, coordinator, mqtt, 30, SNAPSHOT_5_80)
+
+        with caplog.at_level(logging.DEBUG):
+            coordinator._on_mqtt_message(SET_REPLY_TOPIC, _ack(False))
+        await asyncio.sleep(0)
+        await _settle(hass)
+
+        assert len(_integration_warnings(caplog)) == 1
+        assert coordinator.data["backup_reserve_pct"] == 5

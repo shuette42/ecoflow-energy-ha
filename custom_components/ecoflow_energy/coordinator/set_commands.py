@@ -1287,6 +1287,7 @@ class SetCommandsMixin(_Base):
         """
         from ..ecoflow.ocean2_commands import (
             build_ocean2_backup_reserve_payload,
+            new_ocean2_seq,
             parse_ocean2_property_ack,
         )
 
@@ -1342,8 +1343,11 @@ class SetCommandsMixin(_Base):
             else:
                 ratio_to_send = ratio
 
+            # The sequence number is the key the unit's reply is matched by:
+            # a late refusal of an older write must not undo this one.
+            seq = new_ocean2_seq()
             payload = build_ocean2_backup_reserve_payload(
-                reserve_pct, ratio_to_send, self.device_sn
+                reserve_pct, ratio_to_send, self.device_sn, seq
             )
             return await self._ocean2_publish(
                 payload,
@@ -1352,7 +1356,7 @@ class SetCommandsMixin(_Base):
                     pre=self._ocean2_last_reported("backup_reserve_pct"),
                     written=reserve_pct,
                     sent_at=time.monotonic(),
-                    parse_ack=parse_ocean2_property_ack,
+                    parse_ack=partial(parse_ocean2_property_ack, seq=seq),
                     label="backup reserve",
                     event_detail="field=10",
                 ),
@@ -1380,6 +1384,7 @@ class SetCommandsMixin(_Base):
         from ..ecoflow.ocean2_commands import (
             ACTION_STORM,
             build_ocean2_storm_guard_payload,
+            new_ocean2_seq,
             parse_ocean2_action_ack,
         )
 
@@ -1405,8 +1410,9 @@ class SetCommandsMixin(_Base):
             if not isinstance(pre, bool):
                 raise DeviceValueNotReported("Ocean 2 storm guard")
 
+            seq = new_ocean2_seq()
             payload = build_ocean2_storm_guard_payload(
-                enable, self.device_sn, full_param=row.storm_param_full
+                enable, self.device_sn, seq, full_param=row.storm_param_full
             )
             return await self._ocean2_publish(
                 payload,
@@ -1415,7 +1421,9 @@ class SetCommandsMixin(_Base):
                     pre=pre,
                     written=enable,
                     sent_at=time.monotonic(),
-                    parse_ack=partial(parse_ocean2_action_ack, action_id=ACTION_STORM),
+                    parse_ack=partial(
+                        parse_ocean2_action_ack, action_id=ACTION_STORM, seq=seq
+                    ),
                     label="storm guard",
                     event_detail=f"action={ACTION_STORM}",
                 ),
