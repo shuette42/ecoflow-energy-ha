@@ -1,8 +1,8 @@
-![EcoFlow Energy. Your solar, battery and home. In Home Assistant, in your hands. A small house with solar panels, a home battery and an electric car at dusk, with a glowing line of light running from the roof to the battery.](./images/hero.webp)
+![EcoFlow Energy. Your solar, battery and home. In Home Assistant, in your hands. A house at dusk with solar panels on the roof, a home battery on the wall by the front door and an electric car in the driveway. A glowing line of light runs from the roof panels down to the battery.](./images/hero.webp)
 
-See your EcoFlow solar, battery and power stations in Home Assistant, and control them too.
+Watch your EcoFlow solar, battery and power stations in Home Assistant, change their settings from your dashboard, and let your own automations run them.
 
-![Four illustrated tiles: Home battery, Balcony solar, Power station and EV charging.](./images/devices.webp)
+![Four illustrated tiles: a home battery on a house wall, solar panels on a balcony, a power station with a lamp, and a car at a charging post. The captions read Home battery, Balcony solar, Power station and EV charging.](./images/devices.webp)
 
 <!-- ha-marketplace:exclude-start -->
 [![Add to Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=shuette42&repository=ecoflow-energy-ha&category=integration)
@@ -12,23 +12,21 @@ This is an unofficial community project. It is not affiliated with or endorsed b
 
 ## What you can see
 
-![A sunny day on a house with solar panels, a home battery and a power station, with light flowing between them.](./images/see.webp)
+![A house in daylight with solar panels on the roof, a home battery by the front door and a car in the driveway. A line of light runs from the roof down to the battery.](./images/see.webp)
 
-Live power from your solar panels, your battery, the grid and your home. The numbers fit straight into the Home Assistant Energy Dashboard ([how to set it up](documentation/guides/energy-dashboard.md)). Everything is shown in English, German, French, Italian, Dutch and Polish. In Enhanced Mode values update about every 3 seconds, in Standard Mode about every 30 seconds.
+Live power from your solar panels, your battery, the grid and your home. The numbers fit straight into the Home Assistant Energy Dashboard ([how to set it up](documentation/guides/energy-dashboard.md)). Everything is shown in English, German, French, Italian, Dutch and Polish. Values update about every 3 seconds in Enhanced Mode and about every 30 seconds in Standard Mode.
 
 ## What you can control
 
-![A tablet showing three large buttons, Charge, Hold and Discharge, in front of a house with a home battery. These buttons are the Battery Mode of a three-phase PowerOcean in Local mode.](./images/control.webp)
+![A tablet showing a battery level, a slider and three large buttons, Charge, Hold and Discharge, with Charge lit. Next to it a house at dusk with solar panels and a home battery.](./images/control.webp)
 
 *The buttons in the picture are the Battery Mode of a three-phase PowerOcean in Local mode. Other devices offer other controls, listed below.*
 
-"Enhanced" means you sign in with your EcoFlow account. "Standard" means you use free developer keys. "Local" talks to your PowerOcean inside your own network. Which one you need is explained under "Which connection do I need?" below.
-
-| Device | Mode | You can control |
+| Device | Mode | What you can do |
 |:---|:---|:---|
-| PowerOcean | Enhanced | Backup reserve, solar surplus threshold, work mode (Self-use or AI Schedule), and switch on or off and set the power of the charge and feed-in schedules you made in the EcoFlow app |
-| PowerOcean, three-phase | Local | Battery mode (Automatic, Hold, Charge, Discharge), battery power from -5000 to 5000 W, backup reserve, indicator brightness. While Modbus Control is on, the EcoFlow app is locked. Measured on one unit |
-| PowerOcean add-ons: PowerGlow heating rod, PowerPulse wallbox | Enhanced | Heating rod target power, temperature and mode. Wallbox charging mode, switches, start and stop |
+| PowerOcean | Enhanced | Set the backup reserve, the solar surplus threshold and the work mode (Self-use or AI Schedule). Switch the charge and feed-in schedules you made in the EcoFlow app on or off and set their power |
+| PowerOcean, three-phase | Local | Choose the battery mode (Automatic, Hold, Charge, Discharge), set battery power from -5000 to 5000 W, the backup reserve and the indicator brightness |
+| PowerOcean add-ons: PowerGlow heating rod, PowerPulse wallbox | Enhanced | Heating rod: target power, temperature and mode. Wallbox: charging mode, switches, start and stop |
 | PowerPulse 2 wallbox | Enhanced | Start and stop charging. Next to one PowerOcean also charging mode, current limits, phase, screen and light settings |
 | Delta 2 Max | Standard, Enhanced | AC, DC and 12 V outputs, beeper, X-Boost, AC charge speed (200 to 2400 W), charge limits, screen and timeouts |
 | Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, AC charge power, charge limits. Enhanced adds screen timeout, idle shutdowns and the USB output of the `P231` |
@@ -40,17 +38,21 @@ Live power from your solar panels, your battery, the grid and your home. The num
 | WAVE 3 | Enhanced | Power, mode, target temperature, fan, humidity, display and light, also as a Home Assistant climate entity |
 | Ocean 2 (`RE11`, `RE41`, `RE43`) | Enhanced | Backup reserve, and Storm Guard on the `RE11` and `RE41` |
 
-Everything else is read only for now: Stream Micro, PowerStream, Smart Meter, Solar Tracker, OCEAN Pro, Smart Panel 40, Smart Home Panel 2, DELTA Pro Ultra, DELTA 3 Ultra Plus, the RIVER 3 family and the RIVER 2 Max. Who may use a control is decided by Home Assistant, so keep its user accounts as tight as the devices behind them deserve.
+Enhanced means you sign in with your EcoFlow account, Standard uses free developer keys, Local needs no account (see "Which connection do I need?" below). Local control was measured on one unit. While Modbus Control is on, the EcoFlow app is locked.
+
+Everything else is read only for now: Stream Micro, PowerStream, Smart Meter, Solar Tracker, OCEAN Pro, Smart Panel 40, Smart Home Panel 2, DELTA Pro Ultra, DELTA 3 Ultra Plus, the RIVER 3 family and the RIVER 2 Max.
 
 ## What you can automate
 
-![A house at night with an electric car plugged in, and light flowing from the roof to the car.](./images/automate.webp)
+![A house at night under a crescent moon. An electric car stands in the driveway, plugged into a wall box, and a green line of light runs from the home battery by the front door along the garden path.](./images/automate.webp)
 
-- **Charge when power is cheap.** Switch the charge schedules you made in the EcoFlow app on and off when your price falls. [Predbat guide](documentation/guides/powerocean-predbat.md), [examples](documentation/guides/automation-examples.md).
-- **Surplus solar to the car.** Hand the PowerOcean surplus to your wallbox. [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md).
-- **Keep a reserve before bad weather.** Raise the backup reserve or switch on Storm Guard when a storm is forecast. [Examples](documentation/guides/automation-examples.md). On a small campsite hookup, see the [caravan guide](documentation/guides/caravan-limited-shore-power.md).
+- **Charge when power is cheap.** Your tariff drops after midnight. Home Assistant switches on the charge schedules you made in the EcoFlow app, and off again when the price rises. [Predbat guide](documentation/guides/powerocean-predbat.md), [examples](documentation/guides/automation-examples.md).
+- **Surplus solar to the car.** The sun is out and the house needs less than the roof makes. The PowerOcean surplus goes to your wallbox. [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md).
+- **Ready before the storm.** A storm is in tomorrow's forecast. Your automation raises the backup reserve, or switches on Storm Guard where your Ocean 2 has it. [Examples](documentation/guides/automation-examples.md). On a small campsite hookup, see the [caravan guide](documentation/guides/caravan-limited-shore-power.md).
 
 ## Does it work with my device?
+
+Most likely, if it is on this list.
 
 - **Home batteries and inverters:** PowerOcean and PowerOcean Plus, Ocean 2, STREAM AC 5000 and STREAM 5000, the Stream family (AC Pro, Ultra, Ultra X, Pro, Max, AC). Read only: OCEAN Pro, Smart Panel 40, Smart Home Panel 2.
 - **Power stations:** Delta 2 Max, Delta 3 and Delta 3 Max Plus. Read only: DELTA 3 Ultra Plus, DELTA Pro Ultra, RIVER 3 family, RIVER 2 Max. Other Delta models should work with the Delta sensors.
@@ -65,7 +67,7 @@ The full table with serial numbers and update rates is in [supported devices](do
 |:---|:---|:---|
 | **Standard** | Free developer keys from [developer.ecoflow.com](https://developer.ecoflow.com) | The official EcoFlow route, about 30 seconds. Some devices cannot be linked to a key |
 | **Enhanced** | Your EcoFlow email and password | About 3 seconds, and the only way for many devices. Unofficial, it may change without notice |
-| **Local** | A three-phase PowerOcean, and EcoFlow support must switch on Modbus first | No account and no cloud, about 2 seconds. Measured on one unit |
+| **Local** | A three-phase PowerOcean, and EcoFlow support must switch on Modbus first | No account and no cloud, about 2 seconds |
 
 Standard and Enhanced use the EcoFlow cloud. **PowerOcean: use Enhanced.** Details in [connection modes](documentation/guides/connection-modes.md).
 
@@ -82,6 +84,7 @@ Coming from another EcoFlow integration? [Moving over](documentation/migration-f
 - Something not working? [Troubleshooting](documentation/guides/troubleshooting.md). To report a bug, download the diagnostics (Settings > Devices & services > EcoFlow Energy > three dots > Download diagnostics) and attach them to an [issue](https://github.com/shuette42/ecoflow-energy-ha/issues/new/choose).
 - Questions and wishes: [Discussions](https://github.com/shuette42/ecoflow-energy-ha/discussions). [SUPPORT.md](SUPPORT.md) says what goes where.
 - How it works and what happens when the connection drops: [how it works](documentation/guides/how-it-works.md). Upgrade notes: [upgrading](documentation/guides/upgrading.md), [CHANGELOG.md](CHANGELOG.md).
+- Who may use a control is decided by Home Assistant, so give its user accounts only to people you trust with your devices.
 
 <!-- ha-marketplace:exclude-start -->
 **MIT License**, [Contributing](CONTRIBUTING.md) welcome. Made by [huette.ai](https://huette.ai). When it has to work.
