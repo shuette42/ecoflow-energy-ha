@@ -419,6 +419,12 @@ class EcoFlowDeviceCoordinator(
         # timer and every claimed revision in the cycle have settled.
         self._powerocean_soc_active_revisions: set[int] = set()
         self._powerocean_soc_latest_outcome: bool | None = None
+        # The last accepted (backup, solar) pair and when it was requested
+        # (monotonic). It is what the owner still sees on the slider that was
+        # not touched, so a later edit of the other half carries it instead of
+        # an older device report (`powerocean_soc_partner`). Cleared when a
+        # cycle fails.
+        self._powerocean_soc_requested: tuple[tuple[int, int], float] | None = None
         # True from the moment a write cycle starts until it is resolved by a
         # success or a rollback. Taking a fresh snapshot needs this rather
         # than "no pending value": the flush clears the pending value when it

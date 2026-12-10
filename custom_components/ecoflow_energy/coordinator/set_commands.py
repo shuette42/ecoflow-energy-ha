@@ -21,6 +21,7 @@ from ..const import (
     POWERGLOW_WRITE_WINDOW_S,
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEAN_SOC_DEBOUNCE_S,
+    POWEROCEAN_SOC_PARTNER_HOLD_S,
     POWEROCEAN_SOC_STATE_KEYS,
     POWERPULSE1_SN_PREFIX,
     POWERPULSE1_SWITCH_KEYS,
@@ -483,6 +484,10 @@ class SetCommandsMixin(_Base):
             }
 
         self._powerocean_soc_pending = (backup_reserve_pct, solar_surplus_pct)
+        self._powerocean_soc_requested = (
+            (backup_reserve_pct, solar_surplus_pct),
+            time.monotonic(),
+        )
         self._powerocean_soc_pending_revision = revision
         if self._powerocean_soc_debounce_unsub is not None:
             self._powerocean_soc_debounce_unsub.cancel()
@@ -497,6 +502,30 @@ class SetCommandsMixin(_Base):
         handle = self.hass.loop.call_later(POWEROCEAN_SOC_DEBOUNCE_S, _timer_fired)
         self._powerocean_soc_debounce_unsub = handle
         return True
+
+    def powerocean_soc_partner(self, index: int, reported: int) -> int:
+        """Return the value of the slider an edit of the other half must carry.
+
+        `index` is 0 for the backup reserve and 1 for the solar surplus. The
+        two sliders are sent as a pair, so an edit of one carries the other as
+        the owner still sees it. That is the half of the last accepted request
+        while its cycle is open and for `POWEROCEAN_SOC_PARTNER_HOLD_S` after
+        the request (the entity's own optimistic hold), and the device report
+        otherwise. A report that lands in between is the unit's old value and
+        would erase the request still waiting to be sent or confirmed. The
+        caller refuses an unknown partner first: this only chooses between two
+        known values.
+        """
+        requested = self._powerocean_soc_requested
+        if requested is None:
+            return reported
+        pair, requested_at = requested
+        if (
+            self._powerocean_soc_cycle_open
+            or time.monotonic() - requested_at < POWEROCEAN_SOC_PARTNER_HOLD_S
+        ):
+            return pair[index]
+        return reported
 
     def _claim_powerocean_soc_pending(
         self,
@@ -607,7 +636,10 @@ class SetCommandsMixin(_Base):
 
         # The latest request failed. Reconcile the optimistic sliders to the
         # newest request that actually reached the device, or to the snapshot
-        # captured before this cycle if no request succeeded.
+        # captured before this cycle if no request succeeded. The failed pair
+        # is no longer what the owner sees, so the next edit takes its partner
+        # from the store again.
+        self._powerocean_soc_requested = None
         before = dict(self._powerocean_soc_before)
         for key in POWEROCEAN_SOC_STATE_KEYS:
             if key in before:
@@ -956,7 +988,13 @@ class SetCommandsMixin(_Base):
             if not await self.async_send_proto_set_command(
                 payload, label=f"{config.log_label}_{task_index}_power"
             ):
-                self._restore_device_values(**{state_key: previous})
+                # Only while the store still holds what this write seeded: a
+                # power the app set during the publish arrives as a report and
+                # is newer than the value being put back. The success path is
+                # deliberately not changed, the report that lands there is the
+                # old one and the entity re-seeds the new power.
+                if self._device_data.get(state_key) == power_w:
+                    self._restore_device_values(**{state_key: previous})
                 return False
             return True
 
