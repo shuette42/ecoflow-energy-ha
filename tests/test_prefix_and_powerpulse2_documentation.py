@@ -24,7 +24,11 @@ from custom_components.ecoflow_energy.sensor import _get_sensor_defs
 from tests.test_entity_documentation import DEFINITION_LISTS, DOCS_DIR, FAMILY_TO_FILE
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-README_PATH = REPO_ROOT / "README.md"
+# The device table moved from README.md to documentation/supported-devices.md,
+# and the connection comparison with the Enhanced-only list to
+# documentation/guides/connection-modes.md. README.md keeps neither.
+README_PATH = REPO_ROOT / "documentation" / "supported-devices.md"
+CONNECTION_MODES_PATH = REPO_ROOT / "documentation" / "guides" / "connection-modes.md"
 DOC_README_PATH = REPO_ROOT / "documentation" / "README.md"
 
 # A serial prefix is always four uppercase letters/digits (see _SN_PREFIX_MAP
@@ -151,13 +155,15 @@ def test_enhanced_only_prefixes_in_the_readme_agree_with_the_table_and_code():
     derived = _enhanced_only_prefixes_in_readme_table(readme)
     assert derived, "no Enhanced-only prefix parsed from the Supported Devices table"
 
-    listed_match = _ENHANCED_ONLY_LIST_RE.search(readme)
+    listed_match = _ENHANCED_ONLY_LIST_RE.search(
+        CONNECTION_MODES_PATH.read_text(encoding="utf-8")
+    )
     assert listed_match, (
-        "README.md lost its 'All except the Enhanced-only serials' list"
+        "connection-modes.md lost its 'All except the Enhanced-only serials' list"
     )
     listed = set(_BACKTICK_PREFIX_RE.findall(listed_match.group(1)))
     assert listed == derived, (
-        f"README.md's Enhanced-only list and its Supported Devices table "
+        f"connection-modes.md's Enhanced-only list and the Supported Devices table "
         f"disagree: only in the list {sorted(listed - derived)}, only in the "
         f"table {sorted(derived - listed)}"
     )

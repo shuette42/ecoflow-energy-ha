@@ -64,3 +64,7 @@ Full list of all entities created for Smart Plug devices (`HW52` series).
 - Enhanced Mode provides ~3s real-time updates via WSS
 - The Smart Plug is ideal for automation scenarios (e.g., charge a Delta on solar surplus via the Plug switch)
 - The Max Power Limit acts as overload protection - the plug disconnects when exceeded
+
+## Overview
+
+Power (W), current (A), voltage (V), frequency, temperature · Plug on/off switch · **Numbers:** LED brightness (0-100%), max power limit (0-2500 W) · Real-time MQTT push in Standard Mode · ~3 s updates in Enhanced Mode. Ideal for automating charging (e.g. charge Delta on solar surplus).

@@ -1386,13 +1386,16 @@ def test_ocean2_sensor_count_matches_documentation():
     )
 
     readme_match = _OCEAN2_README_TABLE_RE.search(
-        (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        (REPO_ROOT / "documentation" / "supported-devices.md").read_text(
+            encoding="utf-8"
+        )
     )
     assert readme_match, (
-        "could not find the Ocean 2 device table row ('N + 12 per module') in README.md"
+        "could not find the Ocean 2 device table row ('N + 12 per module') "
+        "in documentation/supported-devices.md"
     )
     assert int(readme_match.group(1)) == actual, (
-        f"README.md's Ocean 2 table row states {readme_match.group(1)} + 12 "
+        f"supported-devices.md's Ocean 2 table row states {readme_match.group(1)} + 12 "
         f"per module, but OCEAN2_SENSORS has {actual} non-module sensors"
     )
 
