@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from ecoflow_energy.ecoflow.iot_api import IoTApiClient
 
+pytestmark = pytest.mark.usefixtures("long_running_host")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

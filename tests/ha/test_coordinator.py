@@ -585,8 +585,13 @@ class TestProperties:
         )
         coordinator._mqtt_client = MagicMock()
         coordinator._mqtt_client.is_connected.return_value = True
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
-        assert coordinator.mqtt_status == "connected_stale"
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            assert coordinator.mqtt_status == "connected_stale"
 
     async def test_data_receiving_false_without_client(
         self,
@@ -612,8 +617,13 @@ class TestProperties:
         )
         coordinator._mqtt_client = MagicMock()
         coordinator._mqtt_client.is_connected.return_value = True
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
-        assert coordinator.data_receiving is False
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            assert coordinator.data_receiving is False
 
     async def test_data_receiving_true_when_fresh(
         self,
@@ -2579,10 +2589,15 @@ class TestStaleDetection:
             hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
         )
         coordinator._http_client = MagicMock()  # simulate developer-auth with HTTP
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
         assert coordinator.update_interval is None
 
-        coordinator._check_stale()
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            coordinator._check_stale()
 
         assert coordinator.update_interval is not None
         assert coordinator.update_interval.total_seconds() == HTTP_FALLBACK_INTERVAL_S
@@ -2689,8 +2704,13 @@ class TestStaleDetection:
         coordinator._mqtt_client = MagicMock()
         coordinator._mqtt_client.is_connected.return_value = True
 
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
-        coordinator._check_stale()
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            coordinator._check_stale()
 
         assert coordinator.device_available is True
         assert coordinator._last_stale_reconnect_ts == 0.0
@@ -2976,12 +2996,18 @@ class TestStaleDetection:
         mock_mqtt.is_connected.return_value = False
         mock_mqtt.try_reconnect.return_value = False
         coordinator._mqtt_client = mock_mqtt
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
 
-        coordinator._check_stale()
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            coordinator._check_stale()
+        self._cleanup_stale_timer(coordinator)
+        await hass.async_block_till_done()
 
         mock_mqtt.try_reconnect.assert_called_once()
-        self._cleanup_stale_timer(coordinator)
 
     async def test_stale_check_reschedules_with_health_interval(
         self,
@@ -6541,8 +6567,13 @@ class TestDiagnosticProperties:
         mock_mqtt = MagicMock()
         mock_mqtt.is_connected.return_value = True
         coordinator._mqtt_client = mock_mqtt
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
-        assert coordinator.mqtt_status == "connected_stale"
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            assert coordinator.mqtt_status == "connected_stale"
 
     async def test_mqtt_status_disconnected(
         self,
@@ -6674,8 +6705,12 @@ class TestEventLog:
         coordinator = EcoFlowDeviceCoordinator(
             hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
         )
-        # First call always logs (no previous timestamp)
-        coordinator._apply_data({"solar_w": 3000})
+        # First call logs (no previous timestamp) once the host is up for 60 s
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=10_000.0,
+        ):
+            coordinator._apply_data({"solar_w": 3000})
 
         log = coordinator.event_log
         assert any(e["type"] == "mqtt_data" for e in log)
@@ -6738,9 +6773,14 @@ class TestEventLog:
             hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
         )
         coordinator._http_client = MagicMock()
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
 
-        coordinator._check_stale()
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            coordinator._check_stale()
 
         log = coordinator.event_log
         assert any(e["type"] == "stale_detected" for e in log)
@@ -6785,12 +6825,17 @@ class TestEventLog:
         coordinator._mqtt_client.try_reconnect.return_value = None
         coordinator._mqtt_client.force_reconnect.return_value = None
         coordinator._mqtt_client.reconnect_attempts = 0
-        coordinator._last_mqtt_ts = time.monotonic() - STALE_THRESHOLD_S - 10
         coordinator._last_stale_reconnect_ts = 0.0
         # Re-activation already tried, so this check escalates.
         coordinator._stale_reactivate_tried = True
 
-        coordinator._check_stale()
+        now = 10_000.0
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=now,
+        ):
+            coordinator._last_mqtt_ts = now - STALE_THRESHOLD_S - 10
+            coordinator._check_stale()
 
         log = coordinator.event_log
         assert any(e["type"] == "stale_force_reconnect" for e in log)
@@ -7211,10 +7256,6 @@ class TestAppAuthMode:
         coordinator._mqtt_client.cert_account = "old-account"
         coordinator._mqtt_client.update_credentials.return_value = None
         coordinator._mqtt_client.force_reconnect.return_value = None
-        # Credentials older than CREDENTIAL_MAX_AGE_S
-        coordinator._credential_obtained_ts = (
-            time.monotonic() - CREDENTIAL_MAX_AGE_S - 100
-        )
 
         mock_app_api = MagicMock()
         mock_app_api.login = AsyncMock(return_value=True)
@@ -10236,7 +10277,12 @@ class TestLinkedUnitHandOver:
         last_mqtt_ts = unit_a._last_mqtt_ts
         unit_a._device_available = False
         unit_a._consecutive_http_failures = 3
-        unit_b._apply_data(_pair_frame(fixture, 19))
+        # Past the first 60 s of uptime, where no mqtt_data event is logged
+        with patch(
+            "custom_components.ecoflow_energy.coordinator.time.monotonic",
+            return_value=10_000.0,
+        ):
+            unit_b._apply_data(_pair_frame(fixture, 19))
         assert self._pv(unit_a) == self.A_LAST
         assert unit_a.data["pv_total_w"] == 319.0
         assert unit_a._device_available is False

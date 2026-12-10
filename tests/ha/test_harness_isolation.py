@@ -66,7 +66,8 @@ class TestStateDoesNotLeakAcrossTests:
             integrator.integrate("solar_energy_kwh", 1000.0)
         with patch(_CLOCK, return_value=1036.0):
             integrator.integrate("solar_energy_kwh", 1000.0)
-        integrator.flush()
+            # Under the same clock: flush() skips the first 60 s of uptime.
+            integrator.flush()
 
         state_file = Path(hass.config.path(f".storage/{_STATE_FILE_NAME}"))
         assert state_file.exists()

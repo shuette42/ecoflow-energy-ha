@@ -12,8 +12,11 @@ parent ``ecoflow_energy.__init__`` would fail (HA imports).
 """
 
 import sys
+import time
 import types
 from pathlib import Path
+
+import pytest
 
 _CC = Path(__file__).resolve().parent.parent / "custom_components"
 
@@ -30,3 +33,15 @@ if _PKG not in sys.modules:
     pkg.__path__ = [str(_CC / _PKG)]
     pkg.__package__ = _PKG
     sys.modules[_PKG] = pkg
+
+
+@pytest.fixture
+def long_running_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the monotonic clock read as on a host that is up for an hour or more.
+
+    On Linux it counts from boot, and the "last call" times of the clients
+    start at 0.0. On a CI runner that booted less than a minute ago the first
+    call therefore looks like a repeat inside the rate limit and is refused.
+    """
+    real_monotonic = time.monotonic
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + 3600.0)
