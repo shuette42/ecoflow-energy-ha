@@ -396,7 +396,8 @@ def build_band_write_payload(
     """
     _validate_band_value("upper limit", upper)
     _validate_band_value("lower limit", lower)
-    if upper - lower < WAVE3_BAND_MIN_WIDTH_K:
+    # Float subtraction on the 0.1 grid gives 3.9999999999999982 for 19.9 - 15.9.
+    if upper - lower < WAVE3_BAND_MIN_WIDTH_K - 1e-6:
         raise Wave3WriteRefused(
             f"the band must be at least {WAVE3_BAND_MIN_WIDTH_K} degrees wide"
         )

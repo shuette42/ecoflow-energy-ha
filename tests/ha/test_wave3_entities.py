@@ -1355,3 +1355,70 @@ class TestTheClimateHasNoOptimisticHold:
         # No optimistic write followed that call - the coordinator's own
         # state is unchanged, and the entity reports exactly that.
         assert entity.hvac_mode == HVACMode.COOL
+
+
+class TestWave3SelectThenThermostat:
+    """A mode picked on the select is only the integration's own guess until
+    the unit reports it. A thermostat call right behind it must still wait for
+    that report: a setpoint sent into the unit's switch window is acknowledged
+    and dropped (#364)."""
+
+    async def test_a_thermostat_call_after_the_select_waits_for_the_units_own_report(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(hass, {"running": True})
+        coordinator._apply_data({"operating_mode": "fan"})
+        select = _select(coordinator, "operating_mode")
+        await select.async_select_option("cooling")
+        # The select seeded the store; the unit has not reported the mode yet.
+        assert coordinator.data["operating_mode"] == "cooling"
+
+        unit_said: list[bool] = []
+        sent_after_report: list[bool] = []
+
+        def _record(*args: Any, **kwargs: Any) -> bool:
+            sent_after_report.append(bool(unit_said))
+            return True
+
+        mqtt.send_proto_set.side_effect = _record
+
+        def _unit_reports() -> None:
+            unit_said.append(True)
+            coordinator._apply_data({"operating_mode": "cooling"})
+
+        handle = asyncio.get_running_loop().call_later(0.2, _unit_reports)
+        try:
+            await _climate(coordinator).async_set_temperature(
+                temperature=19.5, hvac_mode=HVACMode.COOL
+            )
+        finally:
+            handle.cancel()
+
+        # Exactly one frame, the setpoint, and only once the unit said cooling.
+        assert sent_after_report == [True]
+
+    async def test_with_the_mode_already_reported_the_thermostat_call_does_not_wait(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(hass, {"running": True})
+        coordinator._apply_data({"operating_mode": "cooling"})
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await _climate(coordinator).async_set_temperature(
+            temperature=19.5, hvac_mode=HVACMode.COOL
+        )
+        assert loop.time() - started < 0.1
+        assert _all_pdata(mqtt) == ["e50900009c41"]
+
+
+class TestWave3BandWidth:
+    async def test_a_band_of_exactly_four_degrees_on_the_tenth_grid_is_sent(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(
+            hass, {"running": True, "operating_mode": "constant_temp"}
+        )
+        await _climate(coordinator).async_set_temperature(
+            target_temp_low=15.9, target_temp_high=19.9
+        )
+        assert len(_all_pdata(mqtt)) == 1

@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - PowerOcean, Local mode: after a Charging Power write the unit did not take (the write failed or the unit never read it back), Charge and Discharge no longer start with that value, which could be up to 4,000 W the owner never confirmed. They use the last setpoint the unit confirmed, or 500 W if there is none. One limit remains: if the failed value did reach the unit's register without being processed, the first Charge with the old value can fail with an error and end in Automatic, and the next one works. A visible error is the safer result.
+- WAVE 3: a thermostat call right after picking the mode in the Operating Mode select now waits for the mode the unit itself reports, as it already did when the mode came with the same call. Before, the setpoint went out at once and the unit dropped it without an error. The wait takes 1 to 3 seconds, 6 at most, and the value is sent anyway if the unit never reports the mode. (Ref #364)
+- WAVE 3: a constant temperature band of exactly 4 degrees is accepted. A service call with 15.9 and 19.9 was refused as too narrow because of a rounding error. The card, which moves in steps of 0.5, was never affected.
 
 ## [1.29.0] - 2026-11-29
 

@@ -370,9 +370,11 @@ class EcoFlowWave3Climate(
             new_mode = kwargs[ATTR_HVAC_MODE]
             if new_mode != self.hvac_mode:
                 await self.async_set_hvac_mode(new_mode)
-                target_mode = _HVAC_TO_MODE.get(new_mode)
-                if target_mode is not None:
-                    await self._await_mode(target_mode)
+            # The wait sits outside the mode check: a select may have put the
+            # mode into the store already, which the unit has not confirmed.
+            target_mode = _HVAC_TO_MODE.get(new_mode)
+            if target_mode is not None:
+                await self._await_mode(target_mode)
 
         if ATTR_TARGET_TEMP_LOW in kwargs or ATTR_TARGET_TEMP_HIGH in kwargs:
             lower = kwargs.get(ATTR_TARGET_TEMP_LOW)
@@ -410,7 +412,13 @@ class EcoFlowWave3Climate(
         loop = asyncio.get_running_loop()
         deadline = loop.time() + MODE_SETTLE_TIMEOUT_S
         while loop.time() < deadline:
-            if self._read("operating_mode") == mode:
+            # What the unit itself reported, not the store: a mode select seeds
+            # the store before the unit has switched. Before the first report
+            # there is nothing else to compare with.
+            current = self.coordinator.wave3_reported_mode
+            if current is None:
+                current = self._read("operating_mode")
+            if current == mode:
                 return
             await asyncio.sleep(MODE_SETTLE_POLL_S)
         _LOGGER.debug(
