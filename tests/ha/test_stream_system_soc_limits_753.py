@@ -41,6 +41,7 @@ from .test_stream_system_soc_limits_entities_753 import (
     _entity_id,
     _platform,
     _set_value,
+    _state,
 )
 
 REPORTED = {
@@ -430,7 +431,7 @@ class TestWholeNumbers:
 
         await _set_value(hass, charge, 90.9)
 
-        assert hass.states.get(charge).state == "90"
+        assert _state(hass, charge) == "90"
         assert encode_field_varint(33, 90) in _sent(unit)[1]
         # A fraction left in the store would make this write read the charge
         # limit as not reported yet.

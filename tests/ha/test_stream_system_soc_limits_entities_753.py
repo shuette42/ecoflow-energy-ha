@@ -8,13 +8,20 @@ role and its own range.
 
 from __future__ import annotations
 
+import logging
+import re
+import textwrap
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import script
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
@@ -317,10 +324,14 @@ def _custom(enable_custom_integrations: Any) -> None:
 
 
 async def _platform(
-    hass: HomeAssistant, units: list[tuple[str, str | None]]
-) -> dict[str, EcoFlowDeviceCoordinator]:
+    hass: HomeAssistant,
+    units: list[tuple[str, str | None]],
+    names: list[str] | None = None,
+) -> dict[str, Any]:
     """The number platform in the real state machine, `units` = (prefix, role)."""
     devices = [_device(prefix, i + 1) for i, (prefix, _) in enumerate(units)]
+    for device, name in zip(devices, names or [], strict=False):
+        device["name"] = name
     entry = _entry(devices)
     entry.add_to_hass(hass)
     coordinators = {
@@ -341,6 +352,12 @@ def _entity_id(hass: HomeAssistant, sn: str, key: str) -> str:
     found = er.async_get(hass).async_get_entity_id("number", DOMAIN, f"{sn}_{key}")
     assert found
     return found
+
+
+def _state(hass: HomeAssistant, entity_id: str) -> str:
+    found = hass.states.get(entity_id)
+    assert found is not None
+    return found.state
 
 
 async def _set_value(hass: HomeAssistant, entity_id: str, value: float) -> None:
@@ -364,7 +381,7 @@ async def test_the_hold_lets_an_availability_change_through(
     (unit,) = (await _platform(hass, [("BK11", "main")])).values()
     entity_id = _entity_id(hass, unit.device_sn, CHARGE)
     await _set_value(hass, entity_id, 90)
-    assert hass.states.get(entity_id).state == "90"
+    assert _state(hass, entity_id) == "90"
 
     if cause == "disconnect":
         unit._on_mqtt_status("disconnected", 7, "Disconnected (rc=7)")
@@ -372,7 +389,7 @@ async def test_the_hold_lets_an_availability_change_through(
     else:
         await _apply(hass, unit, **{ROLE: "secondary"})
 
-    assert hass.states.get(entity_id).state == "unavailable"
+    assert _state(hass, entity_id) == "unavailable"
 
 
 @pytest.mark.usefixtures("_custom")
@@ -385,4 +402,68 @@ async def test_the_hold_still_keeps_the_value(hass: HomeAssistant) -> None:
 
     await _apply(hass, unit, max_charge_soc_pct=95, **{ROLE: "main"})
 
-    assert hass.states.get(entity_id).state == "90"
+    assert _state(hass, entity_id) == "90"
+
+
+_STREAM_PAGE = Path(__file__).parents[2] / "documentation" / "entities" / "stream.md"
+
+
+def _documented_automation() -> list[dict[str, Any]]:
+    """The YAML block the Stream page shows, as the actions of a script."""
+    found = re.search(r"```yaml\n(.*?)```", _STREAM_PAGE.read_text(), re.DOTALL)
+    assert found, "the Stream page no longer shows the automation"
+    action = yaml.safe_load(textwrap.dedent(found.group(1)))
+    return [action, {"event": "after_the_call"}]
+
+
+async def _run_documented_automation(hass: HomeAssistant) -> bool:
+    """Run it; True when the step after the call was reached."""
+    reached: list[Any] = []
+    hass.bus.async_listen("after_the_call", reached.append)
+    actions = await script.async_validate_actions_config(
+        hass, cv.SCRIPT_SCHEMA(_documented_automation())
+    )
+    await script.Script(hass, actions, "stream_page", "test").async_run(
+        context=Context()
+    )
+    await hass.async_block_till_done()
+    return bool(reached)
+
+
+@pytest.mark.usefixtures("_custom")
+async def test_one_list_of_entity_ids_follows_the_main_unit(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The automation on the Stream page, run as written: a former main, the
+    main and a unit that never was main, then the role moves to the third."""
+    units = await _platform(
+        hass, [("BK11", "main"), ("BK61", None)], names=["Garage", "Cellar"]
+    )
+    garage, cellar = units.values()
+    assert hass.states.get("number.ecoflow_garage_max_charge_soc")
+    assert hass.states.get("number.ecoflow_cellar_max_charge_soc") is None
+
+    # The first unit is main, the second has no number yet: it is only logged.
+    caplog.clear()
+    assert await _run_documented_automation(hass)
+    garage.async_send_proto_set_command.assert_called_once()
+    cellar.async_send_proto_set_command.assert_not_called()
+    assert "are missing or not currently available" in caplog.text
+
+    # The main unit moves to the unit that never was main: no change by hand.
+    await _apply(hass, garage, **{ROLE: "secondary"})
+    await _apply(hass, cellar, **{ROLE: "main"})
+    assert await _run_documented_automation(hass)
+    cellar.async_send_proto_set_command.assert_called_once()
+    garage.async_send_proto_set_command.assert_called_once()
+
+    # Nobody is main: the run goes on, nothing is sent, the log says so.
+    await _apply(hass, cellar, **{ROLE: "not_leading"})
+    caplog.clear()
+    assert await _run_documented_automation(hass)
+    cellar.async_send_proto_set_command.assert_called_once()
+    garage.async_send_proto_set_command.assert_called_once()
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "are missing or not currently available" in " ".join(
+        r.getMessage() for r in warnings
+    )
