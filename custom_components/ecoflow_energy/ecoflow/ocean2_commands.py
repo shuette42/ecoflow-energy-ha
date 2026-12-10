@@ -1,10 +1,13 @@
 """SET command builder for the Ocean 2 family (`RE11` and its variants).
 
-Two writes so far: the Backup Reserve (`254/38`, a property command) and the
-Storm Guard switch (`254/37`, an action command). Each frame reproduces the
-app's own write, captured from the `/app/{uid}/{sn}/thing/property/set` topic
-while the setting was changed in the app, and `tests/test_ocean2_commands.py`
-rebuilds it byte for byte (the serial masked to a run of `X`).
+Three writes so far: the Backup Reserve (`254/38`, a property command), the
+Storm Guard switch and the power saving record (both `254/37`, action
+commands). The reserve and storm guard frames reproduce the app's own writes
+byte for byte, captured from the `/app/{uid}/{sn}/thing/property/set` topic
+while the setting was changed in the app; for power saving only the payload
+does, the header around it is the Storm Guard one.
+`tests/test_ocean2_commands.py` rebuilds them (the serial masked to a run of
+`X`).
 
 The device answers on the same topic with `is_ack` set and `cmd_ok` in the
 payload. Five app writes of the reserve shape were acknowledged with
@@ -30,10 +33,16 @@ caller passes the larger of the reported ratio and the new reserve.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
+from math import isfinite
 
 from .delta3_commands import _read_varint_field
 from .proto.decoder import decode_header_message
-from .proto_encoding import encode_field_bytes, encode_field_varint
+from .proto_encoding import (
+    encode_field_bytes,
+    encode_field_fixed32,
+    encode_field_varint,
+)
 
 # Header values. 254 / 38 is the generic property command; the request and
 # its acknowledgement share the pair, the acknowledgement adds `is_ack`.
@@ -52,8 +61,13 @@ DEST_DEVICE = 96
 PROPERTY_BACKUP_RESERVE = 10
 PROPERTY_EDEV_SOC_RATIO = 92
 
-# Payload field numbers of the action command, and the one action built here.
+# Payload field numbers of the action command, and the two actions built here.
 ACTION_ID_FIELD = 1
+# Power saving: action 129 carries its record on field 59, the mode on field 1
+# and six thresholds on fields 2 to 7 (`POWER_SAVING_THRESHOLD_COUNT`).
+ACTION_POWER_SAVING = 129
+ACTION_POWER_SAVING_PARAM = 59
+POWER_SAVING_THRESHOLD_COUNT = 6
 ACTION_STORM = 17
 ACTION_STORM_PARAM = 25
 # StormParam: `storm_pattern_enable` is the switch, `storm_pattern_open_flag`
@@ -151,6 +165,46 @@ def build_ocean2_storm_guard_payload(
     return _build_envelope(pdata, CMD_ID_ACTION_CMD, device_sn, seq)
 
 
+def build_ocean2_power_saving_payload(
+    mode: int, thresholds: Sequence[float], device_sn: str, seq: int = 0
+) -> bytes:
+    """Build a power saving SET frame (action 129, parameters on field 59).
+
+    The message is always the whole record: the mode on field 1 and six
+    thresholds in watts on fields 2 to 7, so a caller that changes one value
+    re-sends the other six as the unit reported them. ``mode`` is the wire
+    number, written as an explicit varint even when it is 0 (the Deep mode,
+    which the recorded app write sends as ``08 00``). The thresholds are
+    fixed32 floats, also when 0.
+
+    Raises ``ValueError`` for a mode outside 0..3, a count other than six, or
+    a threshold that is not finite or is negative. There is no upper limit
+    here: values sent back are the unit's own.
+
+    The envelope is the one of :func:`build_ocean2_storm_guard_payload`
+    (``254/37``); only the payload, its length and the sequence number differ.
+    """
+    if isinstance(mode, bool) or not isinstance(mode, int) or not 0 <= mode <= 3:
+        raise ValueError(f"power saving mode must be 0..3, got {mode!r}")
+    if len(thresholds) != POWER_SAVING_THRESHOLD_COUNT:
+        raise ValueError(
+            f"power saving needs {POWER_SAVING_THRESHOLD_COUNT} thresholds, "
+            f"got {len(thresholds)}"
+        )
+    param = encode_field_varint(1, mode)
+    for number, value in enumerate(thresholds, start=2):
+        if not isfinite(value) or value < 0:
+            raise ValueError(
+                f"power saving threshold {number} must be finite and not "
+                f"negative, got {value!r}"
+            )
+        param += encode_field_fixed32(number, float(value))
+    pdata = encode_field_varint(ACTION_ID_FIELD, ACTION_POWER_SAVING) + (
+        encode_field_bytes(ACTION_POWER_SAVING_PARAM, param)
+    )
+    return _build_envelope(pdata, CMD_ID_ACTION_CMD, device_sn, seq)
+
+
 def _build_envelope(pdata: bytes, cmd_id: int, device_sn: str, seq: int) -> bytes:
     """Wrap ``pdata`` in the request header the app sends to this family."""
     if not device_sn:
@@ -179,13 +233,25 @@ def _build_envelope(pdata: bytes, cmd_id: int, device_sn: str, seq: int) -> byte
     return encode_field_bytes(1, bytes(header))
 
 
-def _ack_pdata(payload: bytes, cmd_id: int) -> bytes | None:
+def new_ocean2_seq() -> int:
+    """A request sequence number, never 0 (0 asks the envelope to pick one)."""
+    return (int(time.time() * 1000) & 0x7FFFFFFF) or 1
+
+
+def _ack_pdata(
+    payload: bytes, cmd_id: int, seq: int | None = None, *, exact_seq: bool = False
+) -> bytes | None:
     """Return the readable payload of the first acknowledgement of ``cmd_id``.
 
     ``None`` when the frame is not one (wrong command pair, ``is_ack`` not
     set, not a frame at all) or when the header masks its payload (non-zero
     ``enc_type``): nothing on this path unmasks it, so its payload cannot be
     told from a refusal.
+
+    With ``seq`` given, an acknowledgement that echoes a different sequence
+    number answers another request and is skipped. One that carries no
+    sequence number is read as before, unless ``exact_seq`` is set: then only
+    an echo of ``seq`` counts.
     """
     try:
         headers, _ = decode_header_message(payload)
@@ -199,6 +265,9 @@ def _ack_pdata(payload: bytes, cmd_id: int) -> bytes | None:
             or header.get("is_ack") != 1
         ):
             continue
+        echoed = header.get("seq")
+        if seq is not None and echoed != seq and (exact_seq or echoed is not None):
+            continue
         if header.get("enc_type"):
             continue
         try:
@@ -208,7 +277,7 @@ def _ack_pdata(payload: bytes, cmd_id: int) -> bytes | None:
     return None
 
 
-def parse_ocean2_property_ack(payload: bytes) -> bool | None:
+def parse_ocean2_property_ack(payload: bytes, seq: int | None = None) -> bool | None:
     """Read the device's answer to a property write.
 
     Returns ``None`` when the frame is not an acknowledgement of a property
@@ -219,15 +288,22 @@ def parse_ocean2_property_ack(payload: bytes) -> bool | None:
     ``False`` when it carries ``cmd_ok = 0`` or no ``cmd_ok`` at all: the
     device answered, and did not say it applied the write.
 
-    The payload is read as received.
+    ``seq`` restricts the answer to the request that carried that sequence
+    number (see ``_ack_pdata``). The payload is read as received.
     """
-    pdata = _ack_pdata(payload, CMD_ID_PROPERTY_CMD)
+    pdata = _ack_pdata(payload, CMD_ID_PROPERTY_CMD, seq)
     if pdata is None:
         return None
     return _read_varint_field(pdata, ACK_CMD_OK_FIELD) == 1
 
 
-def parse_ocean2_action_ack(payload: bytes, action_id: int) -> bool | None:
+def parse_ocean2_action_ack(
+    payload: bytes,
+    action_id: int,
+    seq: int | None = None,
+    *,
+    exact_seq: bool = False,
+) -> bool | None:
     """Read the device's answer to an action write (``254/37``).
 
     A sibling of :func:`parse_ocean2_property_ack` rather than a command id
@@ -239,9 +315,11 @@ def parse_ocean2_action_ack(payload: bytes, action_id: int) -> bool | None:
     Returns ``None`` when the frame is not an acknowledgement of an action
     command, is masked (see ``_ack_pdata``), or answers a different
     ``action_id`` than the one asked about; ``True`` for ``cmd_ok = 1``;
-    ``False`` for ``cmd_ok = 0`` or no ``cmd_ok`` at all.
+    ``False`` for ``cmd_ok = 0`` or no ``cmd_ok`` at all. ``seq`` restricts
+    the answer to the request that carried that sequence number; with
+    ``exact_seq`` a reply that carries no number is not an answer either.
     """
-    pdata = _ack_pdata(payload, CMD_ID_ACTION_CMD)
+    pdata = _ack_pdata(payload, CMD_ID_ACTION_CMD, seq, exact_seq=exact_seq)
     if pdata is None or _read_varint_field(pdata, ACTION_ID_FIELD) != action_id:
         return None
     return _read_varint_field(pdata, ACK_CMD_OK_FIELD) == 1

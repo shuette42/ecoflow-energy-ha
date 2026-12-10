@@ -534,8 +534,13 @@ class TestGating:
         no write on record, RE17 and RE42, gets nothing.
         """
         for confirmed in ("RE11TEST00000001", "RE41TEST00000001", "RE43TEST00000001"):
-            assert _get_number_defs(DEVICE_TYPE_OCEAN2, confirmed) == OCEAN2_NUMBERS
-        assert [d.key for d in OCEAN2_NUMBERS] == ["backup_reserve"]
+            reserve = [
+                d.key
+                for d in _get_number_defs(DEVICE_TYPE_OCEAN2, confirmed)
+                if d.key == "backup_reserve"
+            ]
+            assert reserve == ["backup_reserve"], confirmed
+        assert OCEAN2_NUMBERS[0].key == "backup_reserve"
         for serial in (
             "RE17TEST00000001",
             "RE42TEST00000001",

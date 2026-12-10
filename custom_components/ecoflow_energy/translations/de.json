@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Energiesparmodus Eintrittsschwelle"
+      },
+      "power_saving_exit_w": {
+        "name": "Energiesparmodus Austrittsschwelle"
+      },
       "ac_charge_speed": {
         "name": "AC-Ladegeschwindigkeit"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Energiesparmodus",
+        "state": {
+          "deep": "Tief",
+          "standard": "Standard",
+          "off": "Aus"
+        }
+      },
       "work_mode": {
         "name": "Betriebsmodus",
         "state": {
@@ -4185,6 +4199,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Ein vorheriger Befehl wartet noch auf die Bestätigung durch die Wallbox. Versuche es erneut, sobald sie ihn bestätigt hat."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "Der Ocean 2 hat die neue Energiesparen-Einstellung nicht innerhalb der zulässigen Zeit gemeldet. Die Entitäten zeigen, was er meldet."
     },
     "powerpulse_action_not_confirmed": {
       "message": "Die Wallbox hat den angeforderten Status nicht innerhalb der zulässigen Zeit gemeldet. Ihre Sensoren zeigen, was sie tatsächlich meldet."

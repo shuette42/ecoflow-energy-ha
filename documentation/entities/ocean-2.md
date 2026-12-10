@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Ocean 2.
 
-**Totals:** 54 system sensors, plus 12 per battery module. 1 number and 1 switch on the `RE11` and `RE41`, 1 number on the `RE43`
+**Totals:** 54 system sensors, plus 12 per battery module. On the `RE11`: 3 numbers, 1 select and 1 switch. On the `RE41`: 1 number and 1 switch. On the `RE43`: 1 number
 
 The Ocean 2 reports through the account connection only, so it needs **Enhanced Mode**. The Developer API answers error 1006 for this device, the same position the `J32D`/`J32E` PowerOcean variants are in, so Standard Mode creates no usable entities.
 
@@ -10,7 +10,7 @@ Five serial prefixes, one device: `RE11` for the 10 kW unit, `RE17` for the 12 k
 
 `RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone; no frame from an `RE17` exists yet, so if you own one, a note either way is welcome.
 
-Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. No write frame for any other Ocean 2 setting has been observed, so there are no other controls, and the `RE17` and `RE42` have none at all.
+Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, the Storm Guard switch on the `RE11` and `RE41`, and on the `RE11` alone the Power Saving Mode select with two threshold numbers. No recorded app write exists for any other Ocean 2 setting, so there are no other controls, and the `RE17` and `RE42` have none at all.
 
 Battery modules are read as well: 12 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
 
@@ -75,9 +75,9 @@ Work Mode, System State and Control Mode come mostly with the unit's full status
 | Work Mode | - | diagnostic | enabled | Self-use or AI Schedule, as set in the app. Appears with the first full status report |
 | System State | - | diagnostic | enabled | Running, Idle, Stopped, Maintenance, Initializing, one of four Starting states or None, the same states the PowerOcean reports |
 | Control Mode | - | diagnostic | enabled | What currently overrides normal operation: None, Schedule, Task, Storm Guard, AC Backup, Eco and others. None means the work mode is in charge |
-| Power Saving Mode | - | diagnostic | enabled | `Deep`, `Standard` or `Off`, as set in the app. Read-only, appears once the unit reports it |
-| Power Saving Entry Threshold | W | diagnostic | enabled | The entry power of the power saving setting. Read-only, appears once the unit reports it |
-| Power Saving Exit Threshold | W | diagnostic | enabled | The exit power of the power saving setting. Read-only, appears once the unit reports it |
+| Power Saving Mode | - | diagnostic | enabled | `Deep`, `Standard` or `Off`, as set in the app. Appears once the unit reports it. The `RE11` also has a select of the same name (see Selects), the other models read only |
+| Power Saving Entry Threshold | W | diagnostic | enabled | The entry power of the power saving setting. Appears once the unit reports it. The `RE11` also has a number of the same name (see Numbers), the other models read only |
+| Power Saving Exit Threshold | W | diagnostic | enabled | The exit power of the power saving setting. Appears once the unit reports it. The `RE11` also has a number of the same name (see Numbers), the other models read only |
 
 ---
 
@@ -113,15 +113,41 @@ Each module creates 12 sensors (5 enabled by default, 7 disabled). They are crea
 
 ## Numbers
 
-`RE11`, `RE41` and `RE43` only. The number appears once the unit has reported its Backup Reserve, so a unit that never sends it gets no control.
+The Backup Reserve is on the `RE11`, `RE41` and `RE43`, the two power saving thresholds on the `RE11` only. Each number appears once the unit has reported its own value, so a unit that never sends it gets no control.
 
 | Entity | Unit | Range | Description |
 |:---|:---:|:---:|:---|
 | Backup Reserve | % | 1 (`RE11`, `RE43`) up to the unit's own charge reading, at most 100; 0 to 100 (`RE41`) | The charge level the battery keeps back instead of discharging into the house. A slider, in steps of 1 |
+| Power Saving Entry Threshold | W | 0 to 9,700 (`RE11`) | The power below which the unit goes into the power saving state, for the Deep mode. A box, in steps of 1 |
+| Power Saving Exit Threshold | W | 300 to 10,000 (`RE11`) | The power above which the unit leaves the power saving state again, for the Deep mode. A box, in steps of 1 |
 
 On the `RE11` and `RE43` the upper end of the slider is not a fixed 100. It follows a charge reading the unit sends itself: on a unit that reports 80 the slider stops at 80, and a request above that is refused before anything is sent. On the `RE41` the slider always runs to 100. A setting above that charge reading raises the reading together with the reserve, and a lower setting leaves it where it is. That is what the `RE41` app was recorded doing. Until the unit has sent that reading the slider shows its full range, 1 to 100 on the `RE11` and `RE43` and 0 to 100 on the `RE41`, and a write is refused with a "cannot be set yet" message. The lowest value on the `RE11` is 1: it is the lowest that unit was seen acknowledging, and 0 was never sent. The `RE41` accepted 0 when its app wrote it and kept it on the next report, so its slider starts at 0. The `RE43` takes its floor of 1 from the `RE11`. The lowest value seen on an `RE43` is 10, so its own floor is not established. A value the unit refuses goes back to the previous one. On the `RE43` the app's own write was recorded (10 % to 30 %): the unit acknowledged it and showed 30 % on its next report. A change from Home Assistant was confirmed on one `RE43` on 2026-10-18, in both directions, with the app following each time.
 
 Each write first asks the unit for its current state, waiting up to 5 seconds, and sends the new reserve together with the unit's own current reading of that charge value (on the `RE41` the higher of that reading and the new reserve). If the unit does not answer in time, the write is refused with a "cannot be set yet" message and nothing is sent. After a write the integration asks the unit again to confirm the value. If the unit refuses the write, or nothing confirms it within about 35 seconds, the control goes back to the value it had before. If the unit reports a different value, that value is shown.
+
+---
+
+## Selects
+
+`RE11` only. The select appears once the unit has reported its power saving setting.
+
+| Entity | Options | Description |
+|:---|:---|:---|
+| Power Saving Mode | Deep, Standard, Off | The unit's power saving mode, as the app offers it. See the power saving notes below |
+
+### Power saving: what to know before you use it
+
+Power saving lets the unit go to sleep when the power it handles stays low. The select picks the mode: Deep, Standard or Off. In Deep, as the owner who recorded it describes it, the entry threshold is the power below which the unit goes to sleep, and the exit threshold is the power above which it wakes up again. These controls are for the `RE11` only. They have not been tried on a unit yet, and nobody knows how a sleeping unit behaves in a power cut. The select and the two thresholds change the same stored setting, and they work as follows.
+
+- **Nothing changes on screen until the unit reports it.** A change is sent as the whole power saving setting at once, taken from a fresh report the unit sends on request. The select and the numbers do not show the new value when you set it. They show it once the unit reports it. If the unit has not reported the new value after about 20 seconds, you get a "not confirmed" message and the entities keep showing what the unit reports. If the unit does not answer the request for its current setting within 5 seconds, nothing is sent and you get a "cannot be set yet" message. While a change waits for the unit, other changes to the same unit wait their turn, Backup Reserve and Storm Guard included. That can take up to about 25 seconds for each power saving change ahead of them.
+- **The thresholds can be changed only while the mode is Deep.** The app edits them only there, and the numbers always show the pair that belongs to Deep, whatever mode is active. In Standard or Off a threshold change is refused before anything is sent.
+- **Limits.** The exit threshold must stay at least 300 W above the entry threshold, and neither may be above 10,000 W, the rated power of one unit. A unit that reports a higher value, for example in a parallel system, keeps it, and a mode change sends it back unchanged. A new entry threshold above 9,700 W or a new exit threshold above 10,000 W is refused there too, use the app for those. Only whole watts are accepted. A change that breaks the 300 W rule is refused with a message that names the other threshold.
+- **Order.** To raise both thresholds, change the exit threshold first. To lower both, change the entry threshold first. In the other order the first change can be refused, because it would leave the two less than 300 W apart.
+- **Automations.** Use the automation mode `single` or `queued` for automations that change these settings. With `restart`, a run that is stopped while it waits can have its change overwritten by the next one.
+- **Same content as the app.** The setting is sent with the same content as a recorded app write, every value of the stored setting included. Whether the unit accepts a message from Home Assistant in the same way has not been seen yet. If it ignores the message, you get the "not confirmed" message and nothing else changes.
+- **A change made in the app in between.** The setting is always sent as a whole, so a change you make in the app in the moment between the integration's request and its write is overwritten. The app has the same gap.
+- **Not tried on a unit yet.** These three controls are new and have not been tried on a unit. One owner reported that a change of the entry threshold from a modified copy of the integration seemed to take effect only after switching to Off and back to Deep. That is one observation and is not confirmed. The integration shows what the unit stores either way.
+- **Not known.** Nobody knows yet how a sleeping unit behaves in a power cut. One owner reported that a sleeping unit draws about 16 W from the battery and that a short load such as an oven, about 2.7 kW, woke it. With a very high exit threshold, household loads may no longer wake it, so set both thresholds with care and check the result in the app.
 
 ---
 

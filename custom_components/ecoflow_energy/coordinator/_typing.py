@@ -68,6 +68,9 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _powerocean_soc_flush_tasks: set[asyncio.Task[None]]
     _ocean2_snapshot_event: asyncio.Event
     _ocean2_writes: dict[str, _Ocean2Write]
+    _ocean2_power_saving_event: asyncio.Event
+    _ocean2_power_saving_block: tuple[float, ...] | None
+    _ocean2_power_saving_seq: int | None
     _powerocean_soc_write_tasks: set[asyncio.Future[Any]]
     _powerocean_soc_before: dict[str, Any]
     _powerocean_soc_generation: int
@@ -174,6 +177,8 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     def _ocean2_restore_write(self, write: _Ocean2Write) -> None: ...
 
     def _ocean2_reject_write(self, write: _Ocean2Write) -> None: ...
+
+    def _ocean2_power_saving_refused(self, seq: int) -> None: ...
 
     def latch_schedule_armed(
         self,

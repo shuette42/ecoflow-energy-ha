@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Soglia di ingresso nel risparmio energetico"
+      },
+      "power_saving_exit_w": {
+        "name": "Soglia di uscita dal risparmio energetico"
+      },
       "ac_charge_speed": {
         "name": "Velocità di carica AC"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Modalità di risparmio energetico",
+        "state": {
+          "deep": "Profondo",
+          "standard": "Standard",
+          "off": "Disattivato"
+        }
+      },
       "work_mode": {
         "name": "Modalità di funzionamento",
         "state": {
@@ -4185,6 +4199,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Un comando precedente è ancora in attesa della conferma della wallbox. Riprova quando sarà stato confermato."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "L'Ocean 2 non ha segnalato la nuova impostazione di risparmio energetico entro il tempo consentito. Le entità mostrano ciò che segnala."
     },
     "powerpulse_action_not_confirmed": {
       "message": "La wallbox non ha riportato lo stato richiesto entro il tempo consentito. I suoi sensori mostrano ciò che riporta."
