@@ -769,6 +769,9 @@ class EcoFlowNumber(
             ok = await self._async_set_stream_value(self._definition.key, value)
             if not ok:
                 raise_set_failed(self.entity_id)
+            # Shown and stored as sent: a fraction left in the store would make
+            # the next grouped write treat this limit as unreported.
+            value = float(int(value))
             if (
                 self._definition.key == "led_brightness"
                 and self.coordinator.device_sn[:4] in _STREAM_LED_READ_BACK_PREFIXES
@@ -1113,6 +1116,11 @@ class EcoFlowNumber(
         if key == "backup_reserve":
             return await self.coordinator.async_set_stream_backup_reserve(int(value))
         if key in ("stream_charge_limit", "stream_discharge_limit"):
+            if (
+                _is_main_only_limit(self.coordinator, self._definition)
+                and not float(value).is_integer()
+            ):
+                raise_set_rejected(self.entity_id, "whole numbers only")
             try:
                 if key == "stream_charge_limit":
                     return await self.coordinator.async_set_stream_soc_limits(

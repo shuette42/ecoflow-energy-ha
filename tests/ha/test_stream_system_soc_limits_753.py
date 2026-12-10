@@ -35,6 +35,13 @@ from custom_components.ecoflow_energy.entity import stream_is_main
 from custom_components.ecoflow_energy.number import EcoFlowNumber
 
 from .conftest import MOCK_STREAM_DEVICE
+from .test_stream_system_soc_limits_entities_753 import (
+    CHARGE,
+    DISCHARGE,
+    _entity_id,
+    _platform,
+    _set_value,
+)
 
 REPORTED = {
     "max_charge_soc_pct": 95,
@@ -179,15 +186,24 @@ class TestMainUnitWrite:
             await task
         _not_sent(coordinator)
 
+    @pytest.mark.parametrize("charge_first", [True, False])
     async def test_two_writes_in_a_row_keep_the_first_change(
-        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry, prefix: str
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        prefix: str,
+        charge_first: bool,
     ) -> None:
         """No report arrives in between, so the second frame can only carry
-        the new charge limit if the first write seeded it."""
+        the first change if the first write seeded it, in either order."""
         coordinator = _coordinator(hass, enhanced_config_entry, prefix)
 
-        assert await coordinator.async_set_stream_soc_limits(charge=90)
-        assert await coordinator.async_set_stream_soc_limits(discharge=15)
+        if charge_first:
+            assert await coordinator.async_set_stream_soc_limits(charge=90)
+            assert await coordinator.async_set_stream_soc_limits(discharge=15)
+        else:
+            assert await coordinator.async_set_stream_soc_limits(discharge=15)
+            assert await coordinator.async_set_stream_soc_limits(charge=90)
 
         _, pdata = _sent(coordinator, 1)
         assert encode_field_varint(33, 90) in pdata
@@ -379,3 +395,44 @@ class TestBk31IsUntouched:
         assert isinstance(mock, AsyncMock)
         assert mock.call_args.args[0] == expected
         assert 102 in _field_numbers(_sent(coordinator)[1])
+
+
+@pytest.fixture
+def _custom(enable_custom_integrations: Any) -> None:
+    return
+
+
+@pytest.mark.usefixtures("_custom")
+class TestWholeNumbers:
+    """A new control refuses a fraction, a shipped one keeps its rounding and
+    shows what it sent (#753)."""
+
+    @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
+    @pytest.mark.parametrize(("key", "value"), [(CHARGE, 90.5), (DISCHARGE, 15.5)])
+    async def test_a_fraction_is_refused_and_nothing_is_sent(
+        self, hass: HomeAssistant, prefix: str, key: str, value: float
+    ) -> None:
+        (unit,) = (await _platform(hass, [(prefix, "main")])).values()
+
+        with pytest.raises(HomeAssistantError) as err:
+            await _set_value(hass, _entity_id(hass, unit.device_sn, key), value)
+
+        assert err.value.translation_key == "set_value_rejected"
+        _not_sent(unit)
+
+    async def test_the_ac_pro_stores_a_fraction_as_sent(
+        self, hass: HomeAssistant
+    ) -> None:
+        (unit,) = (await _platform(hass, [("BK31", "main")])).values()
+        unit.set_device_value("backup_reserve_pct", 23)
+        unit.data["backup_reserve_pct"] = 23
+        charge = _entity_id(hass, unit.device_sn, CHARGE)
+
+        await _set_value(hass, charge, 90.9)
+
+        assert hass.states.get(charge).state == "90"
+        assert encode_field_varint(33, 90) in _sent(unit)[1]
+        # A fraction left in the store would make this write read the charge
+        # limit as not reported yet.
+        await _set_value(hass, _entity_id(hass, unit.device_sn, DISCHARGE), 15)
+        assert unit.async_send_proto_set_command.call_count == 2
