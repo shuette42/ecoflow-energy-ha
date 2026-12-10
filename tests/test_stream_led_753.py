@@ -84,12 +84,14 @@ class TestBk61Write:
 
 class TestGate:
     @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
-    def test_led_alone_and_enhanced_mode_only(self, prefix: str) -> None:
+    def test_led_and_limits_are_enhanced_mode_only_and_the_reserve_stays_out(
+        self, prefix: str
+    ) -> None:
         sn = f"{prefix}TEST00000001"
-        assert stream_number_allowed(sn, "led_brightness")
-        assert not stream_number_allowed(sn, "led_brightness", enhanced_mode=False)
-        for key in ("stream_charge_limit", "stream_discharge_limit", "backup_reserve"):
-            assert not stream_number_allowed(sn, key), key
+        for key in ("led_brightness", "stream_charge_limit", "stream_discharge_limit"):
+            assert stream_number_allowed(sn, key), key
+            assert not stream_number_allowed(sn, key, enhanced_mode=False), key
+        assert not stream_number_allowed(sn, "backup_reserve")
         assert stream_reserve_floor_offset(sn) is None
 
     def test_bk31_keeps_every_number_in_both_modes(self) -> None:

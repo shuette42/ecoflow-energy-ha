@@ -6567,7 +6567,9 @@ class StreamNumberControls:
 # has not been tried on either model. The reserve floor is not on record.
 # The two SoC limits are a system setting there (`soc_main_only`): the app
 # wrote them to the unit that reports itself as main, so that unit alone
-# takes the write (#753). `soc_limits` stays False until the numbers are on.
+# takes the write (#753). The app's own writes, acknowledgements and read-backs
+# are on record from both models; the integration's write has not been tried
+# from Home Assistant on either yet.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
@@ -6576,14 +6578,14 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         led_enhanced_only=False,
     ),
     "BK11": StreamNumberControls(
-        soc_limits=False,
+        soc_limits=True,
         led=True,
         reserve_floor_offset=None,
         led_enhanced_only=True,
         soc_main_only=True,
     ),
     "BK61": StreamNumberControls(
-        soc_limits=False,
+        soc_limits=True,
         led=True,
         reserve_floor_offset=None,
         led_enhanced_only=True,

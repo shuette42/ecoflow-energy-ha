@@ -122,15 +122,15 @@ class TestSystemSocLimitsPayload:
 
 class TestTableColumn:
     @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
-    def test_the_two_models_are_main_only_but_not_switched_on_yet(
-        self, prefix: str
-    ) -> None:
-        row = stream_number_controls(f"{prefix}TEST00000001")
+    def test_the_two_models_are_main_only_and_switched_on(self, prefix: str) -> None:
+        sn = f"{prefix}TEST00000001"
+        row = stream_number_controls(sn)
         assert row is not None
         assert row.soc_main_only is True
-        assert row.soc_limits is False
+        assert row.soc_limits is True
         for key in LIMIT_KEYS:
-            assert not stream_number_allowed(f"{prefix}TEST00000001", key)
+            assert stream_number_allowed(sn, key)
+            assert not stream_number_allowed(sn, key, enhanced_mode=False)
 
     def test_bk31_is_not_main_only(self) -> None:
         row = STREAM_NUMBER_CONTROLS["BK31"]
