@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Seuil d'entrée en économie d'énergie"
+      },
+      "power_saving_exit_w": {
+        "name": "Seuil de sortie de l'économie d'énergie"
+      },
       "ac_charge_speed": {
         "name": "Vitesse de charge AC"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Mode d'économie d'énergie",
+        "state": {
+          "deep": "Profond",
+          "standard": "Standard",
+          "off": "Désactivé"
+        }
+      },
       "work_mode": {
         "name": "Mode de fonctionnement",
         "state": {
@@ -4150,6 +4164,9 @@
     "set_command_not_ready": {
       "message": "{entity} ne peut pas encore être réglé - l'appareil n'a pas signalé son réglage actuel. Réessayez dans un instant."
     },
+    "set_command_not_main_unit": {
+      "message": "{entity} n'a pas été modifié - ce réglage appartient à l'unité principale du système lié, et cette unité ne se signale pas comme principale pour le moment. Voir Rôle dans le système lié."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} ne peut pas être réglé : l'appareil n'a pas signalé le seuil de surplus solaire, qui est envoyé en même temps. Tant qu'il ne l'a pas fait, modifiez le réglage dans l'application EcoFlow."
     },
@@ -4185,6 +4202,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Une commande précédente attend encore la confirmation de la wallbox. Réessayez dès qu'elle l'a confirmée."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "L'Ocean 2 n'a pas signalé le nouveau réglage d'économie d'énergie dans le délai imparti. Les entités affichent ce qu'il signale."
     },
     "powerpulse_action_not_confirmed": {
       "message": "La wallbox n'a pas signalé l'état demandé dans le délai imparti. Ses capteurs montrent ce qu'elle signale."

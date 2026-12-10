@@ -37,11 +37,13 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     DELTA3_SELECTS,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_WAVE3,
     DOMAIN,
+    OCEAN2_SELECTS,
     POWEROCEAN_SELECTS,
     POWEROCEANLOCALONLY_SELECTS,
     POWERPULSE2_SELECTS,
@@ -50,16 +52,19 @@ from .const import (
     EcoFlowSelectDef,
     filter_defs_for_serial,
     powerpulse_control_allowed,
+    supports_ocean2_power_saving,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
 )
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
+from .coordinator.set_commands import DeviceValueNotReported
 from .ecoflow.delta3_commands import build_select_command as build_delta3_select_command
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
     EcoFlowWriteGateMixin,
     raise_set_failed,
+    raise_set_not_ready,
     raise_set_rejected,
     raise_set_unsupported,
     reading_reported,
@@ -296,6 +301,24 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
                 await self.coordinator.async_set_powerpulse_charge_mode(option)
             return
 
+        if self.coordinator.device_type == DEVICE_TYPE_OCEAN2:
+            # Power saving mode (#771, RE11). Nothing is applied here: the
+            # coordinator returns only once the unit has reported the new
+            # mode, and that report is what moves the option. The whole
+            # record is re-sent from a fresh report inside the coordinator.
+            try:
+                ok = await self.coordinator.async_set_ocean2_power_saving(
+                    self._definition.key, option
+                )
+            except DeviceValueNotReported:
+                # No fresh report to take the other settings from: temporary.
+                raise_set_not_ready(self.entity_id)
+            except ValueError as err:
+                raise_set_rejected(self.entity_id, str(err))
+            if not ok:
+                raise_set_failed(self.entity_id)
+            return
+
         if self._definition.key == "ev_charge_mode":
             # PowerPulse 1 on a PowerOcean (#731): confirmed on the next
             # 209/8 report, which is what moves the option.
@@ -431,6 +454,11 @@ def _get_select_defs(device_type: str, device_sn: str = "") -> list[EcoFlowSelec
         return WAVE3_SELECTS
     if device_type == DEVICE_TYPE_POWERPULSE2:
         return POWERPULSE2_SELECTS
+    if device_type == DEVICE_TYPE_OCEAN2:
+        # Only the model whose app write is on record (#771, OCEAN2_CONTROLS).
+        if not supports_ocean2_power_saving(device_sn):
+            return []
+        return OCEAN2_SELECTS
     return []
 
 

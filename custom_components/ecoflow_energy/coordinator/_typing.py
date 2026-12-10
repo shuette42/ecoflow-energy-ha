@@ -48,6 +48,8 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _shutdown: bool
     _device_data: dict[str, Any]
     _mqtt_client: EcoFlowMQTTClient | None
+    _mqtt_loop_started: bool
+    _mqtt_recovery_task: asyncio.Task[None] | None
     _http_client: EcoFlowHTTPQuota | None
     _iot_api: IoTApiClient | None
     _config_writes_sent: dict[int, float]
@@ -66,6 +68,9 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _powerocean_soc_flush_tasks: set[asyncio.Task[None]]
     _ocean2_snapshot_event: asyncio.Event
     _ocean2_writes: dict[str, _Ocean2Write]
+    _ocean2_power_saving_event: asyncio.Event
+    _ocean2_power_saving_block: tuple[float, ...] | None
+    _ocean2_power_saving_seq: int | None
     _powerocean_soc_write_tasks: set[asyncio.Future[Any]]
     _powerocean_soc_before: dict[str, Any]
     _powerocean_soc_generation: int
@@ -159,6 +164,8 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
 
     def _mqtt_data_age(self) -> float: ...
 
+    def _start_standard_mqtt_recovery(self) -> None: ...
+
     def _drop_connection_bound_values(self) -> bool: ...
 
     def _on_mqtt_status(self, event: str, _code: Any, _reason: str) -> None: ...
@@ -170,6 +177,8 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     def _ocean2_restore_write(self, write: _Ocean2Write) -> None: ...
 
     def _ocean2_reject_write(self, write: _Ocean2Write) -> None: ...
+
+    def _ocean2_power_saving_refused(self, seq: int) -> None: ...
 
     def latch_schedule_armed(
         self,

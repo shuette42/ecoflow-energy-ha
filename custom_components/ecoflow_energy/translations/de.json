@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Energiesparmodus Eintrittsschwelle"
+      },
+      "power_saving_exit_w": {
+        "name": "Energiesparmodus Austrittsschwelle"
+      },
       "ac_charge_speed": {
         "name": "AC-Ladegeschwindigkeit"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Energiesparmodus",
+        "state": {
+          "deep": "Tief",
+          "standard": "Standard",
+          "off": "Aus"
+        }
+      },
       "work_mode": {
         "name": "Betriebsmodus",
         "state": {
@@ -4150,6 +4164,9 @@
     "set_command_not_ready": {
       "message": "{entity} kann noch nicht gesetzt werden - das Gerät hat seine aktuelle Einstellung noch nicht gemeldet. Bitte gleich noch einmal versuchen."
     },
+    "set_command_not_main_unit": {
+      "message": "{entity} wurde nicht geändert - diese Einstellung gehört zum Hauptgerät des verbundenen Systems, und dieses Gerät meldet sich gerade nicht als Hauptgerät. Siehe Rolle im verbundenen System."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} lässt sich nicht setzen: Das Gerät hat die Solarüberschuss-Schwelle nicht gemeldet, die zusammen damit gesendet wird. Bis dahin die Einstellung bitte in der EcoFlow-App ändern."
     },
@@ -4185,6 +4202,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Ein vorheriger Befehl wartet noch auf die Bestätigung durch die Wallbox. Versuche es erneut, sobald sie ihn bestätigt hat."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "Der Ocean 2 hat die neue Energiesparen-Einstellung nicht innerhalb der zulässigen Zeit gemeldet. Die Entitäten zeigen, was er meldet."
     },
     "powerpulse_action_not_confirmed": {
       "message": "Die Wallbox hat den angeforderten Status nicht innerhalb der zulässigen Zeit gemeldet. Ihre Sensoren zeigen, was sie tatsächlich meldet."

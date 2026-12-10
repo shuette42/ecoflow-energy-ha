@@ -1,0 +1,21 @@
+{
+ "source": "issue #753 diagnostics recorded by StudioCuda on 2026-11-18: the app writing both limits of a linked system to the unit that reports itself as main, one write on a Stream Ultra (BK11, 14:54:34 local) and one on a Stream Ultra X (BK61, 23:40:04 local). Only the payload of each write is kept (the three fields the app sent), the surrounding frame carries the unit serial. Field 6 is the sender's Unix time, 33 the upper charge limit, 34 the lower discharge limit, and there is no field 102.",
+ "writes": [
+  {
+   "label": "bk11_app_limits_96_10",
+   "model": "BK11",
+   "ts_unix": 1795010074,
+   "charge": 96,
+   "discharge": 10,
+   "pdata_hex": "309adcf6d70688026090020a"
+  },
+  {
+   "label": "bk61_app_limits_91_10",
+   "model": "BK61",
+   "ts_unix": 1795128004,
+   "charge": 91,
+   "discharge": 10,
+   "pdata_hex": "30c4f5fdd70688025b90020a"
+  }
+ ]
+}

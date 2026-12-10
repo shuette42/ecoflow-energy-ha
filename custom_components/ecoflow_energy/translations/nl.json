@@ -3613,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Instapdrempel energiebesparing"
+      },
+      "power_saving_exit_w": {
+        "name": "Uitstapdrempel energiebesparing"
+      },
       "ac_charge_speed": {
         "name": "AC-laadsnelheid"
       },
@@ -3930,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Energiebesparingsmodus",
+        "state": {
+          "deep": "Diep",
+          "standard": "Standaard",
+          "off": "Uit"
+        }
+      },
       "work_mode": {
         "name": "Werkmodus",
         "state": {
@@ -4150,6 +4164,9 @@
     "set_command_not_ready": {
       "message": "{entity} kan nog niet worden ingesteld - het apparaat heeft zijn huidige instelling nog niet gerapporteerd. Probeer het zo meteen opnieuw."
     },
+    "set_command_not_main_unit": {
+      "message": "{entity} is niet gewijzigd - deze instelling hoort bij het hoofdapparaat van het gekoppelde systeem en dit apparaat meldt zich nu niet als hoofdapparaat. Zie Rol in gekoppeld systeem."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} kan niet worden ingesteld: het apparaat heeft de drempel zonne-overschot niet gerapporteerd, die samen hiermee wordt verzonden. Wijzig de instelling tot die tijd in de EcoFlow-app."
     },
@@ -4185,6 +4202,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Een eerdere opdracht wacht nog op bevestiging door de laadpaal. Probeer het opnieuw zodra die is bevestigd."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "De Ocean 2 heeft de nieuwe energiebesparingsinstelling niet binnen de toegestane tijd gemeld. De entiteiten tonen wat hij meldt."
     },
     "powerpulse_action_not_confirmed": {
       "message": "De laadpaal heeft de gevraagde status niet binnen de toegestane tijd gemeld. Zijn sensoren tonen wat hij wel meldt."

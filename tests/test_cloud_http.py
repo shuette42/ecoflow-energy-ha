@@ -220,6 +220,7 @@ class TestSignature:
         )
 
 
+@pytest.mark.usefixtures("long_running_host")
 class TestRateLimit:
     def test_first_request_allowed(self):
         client = self._make_client()

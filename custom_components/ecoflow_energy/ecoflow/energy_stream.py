@@ -1754,6 +1754,53 @@ def build_stream_soc_limits_payload(
     )
 
 
+def build_stream_system_soc_limits_payload(
+    max_charge_soc: int,
+    min_discharge_soc: int,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Build the two-limit charge/discharge SET frame of a Stream Ultra/Ultra X.
+
+    The app's charge-limit page sends both limits together and never the
+    backup reserve: field 6 is the Unix timestamp, 33 the upper charge limit,
+    34 the lower discharge limit. Recordings of a Stream Ultra (BK11) and an
+    Ultra X (BK61) hold exactly these three fields (#753). The frame goes to
+    the unit that reports itself as main, addressed to its own serial; the
+    other units of the system follow by their own reports.
+
+    The recorded app writes carry `Android` in the header. `ios` is what the
+    LED write from Home Assistant uses and was acknowledged with it on both
+    models, so this frame uses the same. Same range checks as
+    `build_stream_soc_limits_payload`.
+    """
+    for name, value in (
+        ("max_charge_soc", max_charge_soc),
+        ("min_discharge_soc", min_discharge_soc),
+    ):
+        if not 0 <= value <= 100:
+            raise ValueError(f"{name} must be 0..100, got {value}")
+    if min_discharge_soc > max_charge_soc:
+        raise ValueError(
+            f"min_discharge_soc ({min_discharge_soc}) must be <= "
+            f"max_charge_soc ({max_charge_soc})"
+        )
+    if timestamp is None:
+        timestamp = int(time.time())
+    if not 0 <= timestamp <= 0xFFFFFFFF:
+        raise ValueError(f"timestamp must be a uint32, got {timestamp}")
+
+    return build_delta3_config_write_payload(
+        config_field=33,
+        value=max_charge_soc,
+        device_sn=device_sn,
+        seq=seq,
+        companions=((6, timestamp), (34, min_discharge_soc)),
+        source="ios",
+    )
+
+
 def build_stream_led_brightness_payload(
     brightness_pct: int,
     device_sn: str,

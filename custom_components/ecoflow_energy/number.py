@@ -11,6 +11,7 @@ from homeassistant.components.number import NumberEntity, NumberMode, RestoreNum
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -30,12 +31,15 @@ from .const import (
     DOMAIN,
     NUMBER_COMMANDS,
     OCEAN2_NUMBERS,
+    OCEAN2_POWER_SAVING_MIN_GAP_W,
+    OCEAN2_POWER_SAVING_NUMBER_KEYS,
     POWEROCEAN_NUMBERS,
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEANLOCALONLY_NUMBERS,
     POWERPULSE2_NUMBERS,
     SMARTPLUG_NUMBER_COMMANDS,
     SMARTPLUG_NUMBERS,
+    STREAM_MAIN_SOC_BOUNDS,
     STREAM_NUMBERS,
     STREAMAC5000_NUMBERS,
     WAVE3_NUMBERS,
@@ -44,7 +48,9 @@ from .const import (
     ocean2_controls,
     powerpulse_control_allowed,
     stream_number_allowed,
+    stream_number_controls,
     stream_reserve_floor_offset,
+    supports_ocean2_power_saving,
     supports_ocean2_reserve,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
@@ -53,6 +59,7 @@ from .coordinator import (
     DeviceValueNotReported,
     EcoFlowDeviceCoordinator,
     ScheduleTaskConflict,
+    StreamNotMainUnit,
 )
 from .coordinator.local_modbus import (
     BATTERY_SETPOINT_CAP_W,
@@ -87,12 +94,14 @@ from .entity import (
     as_known_int,
     raise_set_failed,
     raise_set_gone,
+    raise_set_not_main_unit,
     raise_set_not_ready,
     raise_set_partner_unreported,
     raise_set_rejected,
     raise_set_schedule_conflict,
     raise_set_unsupported,
     reading_reported,
+    stream_is_main,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,10 +164,24 @@ async def async_setup_entry(
                 if defn.powerpulse_route is None or defn.powerpulse_route == route
             ]
         pending: list[EcoFlowNumberDef] = []
+        registry = er.async_get(hass)
         for defn in defs:
             if defn.enhanced_only and not coordinator.enhanced_mode:
                 continue
             if defn.accessory and not reading_reported(coordinator, defn.state_key):
+                pending.append(defn)
+                continue
+            if (
+                _is_main_only_limit(coordinator, defn)
+                and not stream_is_main(coordinator)
+                and registry.async_get_entity_id(
+                    "number", DOMAIN, f"{coordinator.device_sn}_{defn.key}"
+                )
+                is None
+            ):
+                # A system setting waits for the unit to report `main`. A unit
+                # that was main before keeps its entity across a reload, it
+                # is unavailable until the role is reported again (#753).
                 pending.append(defn)
                 continue
             entities.append(EcoFlowNumber(coordinator, defn))
@@ -167,6 +190,20 @@ async def async_setup_entry(
             _watch_for_accessory(entry, coordinator, pending, async_add_entities)
 
     async_add_entities(entities)
+
+
+def _is_main_only_limit(coordinator: Any, defn: EcoFlowNumberDef) -> bool:
+    """Return whether `defn` is a Stream limit offered on the main unit only.
+
+    The two SoC limits of a model whose row says `soc_main_only` (#753). The
+    AC Pro keeps its numbers in every role and never answers True here.
+    """
+    if coordinator.device_type != DEVICE_TYPE_STREAM:
+        return False
+    if defn.key not in STREAM_MAIN_SOC_BOUNDS:
+        return False
+    row = stream_number_controls(coordinator.device_sn)
+    return row is not None and row.soc_main_only
 
 
 @callback
@@ -191,7 +228,11 @@ def _watch_for_accessory(
         ready = [
             definition
             for definition in pending
-            if reading_reported(coordinator, definition.state_key)
+            if (
+                stream_is_main(coordinator)
+                if _is_main_only_limit(coordinator, definition)
+                else reading_reported(coordinator, definition.state_key)
+            )
         ]
         for definition in ready:
             pending.remove(definition)
@@ -284,6 +325,10 @@ class EcoFlowNumber(
         """
         if not (self.coordinator.device_available and super().available):
             return False
+        if _is_main_only_limit(
+            self.coordinator, self._definition
+        ) and not stream_is_main(self.coordinator):
+            return False
         if self.coordinator.device_type != DEVICE_TYPE_POWERPULSE2:
             return True
         defn_route = self._definition.powerpulse_route
@@ -344,7 +389,12 @@ class EcoFlowNumber(
             self._seen_rollback_generation = rollback
             self._optimistic_lock_until = 0.0
         elif time.monotonic() < self._optimistic_lock_until:
-            return  # ignore incoming data during optimistic lock
+            # The hold keeps the value, never the availability: a lost
+            # connection or role is announced once and must not wait for the
+            # next report.
+            if self.available != self._last_written_available:
+                self._write_state_always(self.native_value)
+            return
         self._local_optimistic_value = None
         if self._bounds_moved():
             # Home Assistant snapshots min/max into the state machine only on
@@ -426,6 +476,9 @@ class EcoFlowNumber(
         down to whole amps and never below the 6 A floor (#725).
         Every other number keeps the range its definition declares.
         """
+        if _is_main_only_limit(self.coordinator, self._definition):
+            low, high = STREAM_MAIN_SOC_BOUNDS[self._definition.key]
+            return float(low), float(high)
         schedule_slot = self._schedule_slot()
         if schedule_slot is not None:
             return self._schedule_power_bounds(schedule_slot[0])
@@ -500,6 +553,19 @@ class EcoFlowNumber(
                 # a control whose slider ends cross.
                 return None
             return reserve_floor, ratio_upper
+        if self._is_ocean2_power_saving():
+            # The unit's rated power is the limit (the row's column, 10,000 W
+            # on the RE11): the entry runs from 0 to that minus the 300 W gap,
+            # the exit from 300 W to the limit. A value the unit reports above
+            # it (a parallel system) is shown, not clipped, by `native_value`.
+            row = ocean2_controls(self.coordinator.device_sn)
+            if row is None or row.power_saving_max_w is None:
+                return None
+            if self._definition.key == "power_saving_entry_w":
+                return 0.0, float(
+                    row.power_saving_max_w - OCEAN2_POWER_SAVING_MIN_GAP_W
+                )
+            return float(OCEAN2_POWER_SAVING_MIN_GAP_W), float(row.power_saving_max_w)
         if self._is_powerglow_target_power():
             # The app caps the prompt by the rod's serial prefix, and only the
             # rod's own 212/8 report carries that serial. A missing or
@@ -598,6 +664,13 @@ class EcoFlowNumber(
         """
         return (
             self._definition.key == "backup_reserve"
+            and self.coordinator.device_type == DEVICE_TYPE_OCEAN2
+        )
+
+    def _is_ocean2_power_saving(self) -> bool:
+        """Return True for the two Ocean 2 power saving thresholds (#771)."""
+        return (
+            self._definition.key in OCEAN2_POWER_SAVING_NUMBER_KEYS
             and self.coordinator.device_type == DEVICE_TYPE_OCEAN2
         )
 
@@ -719,6 +792,9 @@ class EcoFlowNumber(
             ok = await self._async_set_stream_value(self._definition.key, value)
             if not ok:
                 raise_set_failed(self.entity_id)
+            # Shown and stored as sent: a fraction left in the store would make
+            # the next grouped write treat this limit as unreported.
+            value = float(int(value))
             if (
                 self._definition.key == "led_brightness"
                 and self.coordinator.device_sn[:4] in _STREAM_LED_READ_BACK_PREFIXES
@@ -732,6 +808,23 @@ class EcoFlowNumber(
             if not ok:
                 raise_set_failed(self.entity_id)
             self._apply_optimistic_number(value)
+            return
+        if self._is_ocean2_power_saving():
+            # Nothing is applied here: the coordinator returns only once the
+            # unit has reported the value, and that report is what moves the
+            # number. An unconfirmed write raises its own translated error.
+            try:
+                ok = await self.coordinator.async_set_ocean2_power_saving(
+                    self._definition.key, float(value)
+                )
+            except DeviceValueNotReported:
+                # No fresh report to take the other settings from: temporary.
+                raise_set_not_ready(self.entity_id)
+            except ValueError as err:
+                # Out of range, not Deep, or less than 300 W from the partner.
+                raise_set_rejected(self.entity_id, str(err))
+            if not ok:
+                raise_set_failed(self.entity_id)
             return
         if self._is_ocean2_backup_reserve():
             try:
@@ -1063,6 +1156,11 @@ class EcoFlowNumber(
         if key == "backup_reserve":
             return await self.coordinator.async_set_stream_backup_reserve(int(value))
         if key in ("stream_charge_limit", "stream_discharge_limit"):
+            if (
+                _is_main_only_limit(self.coordinator, self._definition)
+                and not float(value).is_integer()
+            ):
+                raise_set_rejected(self.entity_id, "whole numbers only")
             try:
                 if key == "stream_charge_limit":
                     return await self.coordinator.async_set_stream_soc_limits(
@@ -1073,6 +1171,8 @@ class EcoFlowNumber(
                 )
             except DeviceValueNotReported:
                 raise_set_not_ready(self.entity_id)
+            except StreamNotMainUnit:
+                raise_set_not_main_unit(self.entity_id)
             except ValueError as err:
                 raise_set_rejected(self.entity_id, str(err))
         if key == "led_brightness":
@@ -1275,9 +1375,17 @@ def _get_number_defs(
             return []
         return STREAMAC5000_NUMBERS
     if device_type == DEVICE_TYPE_OCEAN2:
-        if not supports_ocean2_reserve(device_sn):
-            return []
-        return OCEAN2_NUMBERS
+        # Per key: the Backup Reserve and the power saving thresholds have
+        # separate gates (RE41 and RE43 keep the reserve only, RE11 has both).
+        return [
+            defn
+            for defn in OCEAN2_NUMBERS
+            if (
+                supports_ocean2_power_saving(device_sn)
+                if defn.key in OCEAN2_POWER_SAVING_NUMBER_KEYS
+                else supports_ocean2_reserve(device_sn)
+            )
+        ]
     if device_type == DEVICE_TYPE_WAVE3:
         return WAVE3_NUMBERS
     if device_type == DEVICE_TYPE_POWERPULSE2:
