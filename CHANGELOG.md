@@ -18,7 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Ocean 2 (`RE11`, `RE41`, `RE43`), Enhanced Mode: a late refusal of an older Backup Reserve or Storm Guard write no longer takes back a newer one. The unit's answer is now matched to its request by the sequence number it echoes, so an answer that belongs to the app or to an earlier write is only logged at debug level. An answer without a sequence number is handled as before.
+- Ocean 2 (`RE11`, `RE41`, `RE43`), Enhanced Mode: a late refusal of an older Backup Reserve or Storm Guard write no longer takes back a newer one. The unit's answer is now matched to its request by the sequence number it echoes, so an answer that belongs to the app or to an earlier write is only logged at debug level. An answer without a sequence number is handled as before. A Backup Reserve change now uses only a report that arrived after it asked the unit for one, and it is no longer sent while the integration is being unloaded. In the rare case that the only report was already waiting to be processed when the request went out, the change now says the reserve cannot be set yet, where it was sent before.
 
 ## [1.29.0] - 2026-11-29
 

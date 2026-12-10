@@ -202,13 +202,19 @@ async def _write(
     answer: dict[str, Any],
 ) -> bool:
     """Run a write and answer its get-all with `answer`, as the device does."""
-    wanted = mqtt.send_get_all.call_count + 1
+    # The request is posted to the loop from the executor, as the MQTT thread
+    # posts a frame: waiting on an event posted behind the clear keeps the
+    # answer after it. Not a sleep loop: the `timers` fixture patches
+    # `call_later`, so a sleeping test would never wake.
+    asked = asyncio.Event()
+
+    def _ask() -> bool:
+        hass.loop.call_soon_threadsafe(asked.set)
+        return True
+
+    mqtt.send_get_all.side_effect = _ask
     task = hass.async_create_task(coordinator.async_set_ocean2_backup_reserve(reserve))
-    for _ in range(300):
-        if mqtt.send_get_all.call_count >= wanted:
-            break
-        await asyncio.sleep(0.01)
-    assert mqtt.send_get_all.call_count >= wanted, "the write never asked the device"
+    await asyncio.wait_for(asked.wait(), 5)
     coordinator._apply_data(dict(answer))
     return await task
 
@@ -379,6 +385,7 @@ class TestWritePath:
         ):
             await asyncio.sleep(0)
         assert re41_mqtt.send_get_all.call_count == 1, "0 was refused before asking"
+        await asyncio.sleep(0)  # the request's own clear runs before the frame
         re41._apply_data(dict(SNAPSHOT_5_80))
         assert await task is True
         assert _sent_pdata(re41_mqtt) == _pdata(0, 80)

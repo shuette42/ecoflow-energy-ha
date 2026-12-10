@@ -155,6 +155,9 @@ def _ack(action_id: int, cmd_ok: bool, seq: int | None) -> bytes:
 async def _until(predicate: Any, what: str) -> None:
     for _ in range(300):
         if predicate():
+            # The MQTT thread posts a frame after the clear; one turn of the
+            # loop lets the posted clear of the request run first.
+            await asyncio.sleep(0)
             return
         await asyncio.sleep(0.01)
     raise AssertionError(what)
@@ -544,3 +547,80 @@ class TestColumn:
             assert row is None or row.power_saving_max_w is None
             assert not supports_ocean2_power_saving(prefix + "TEST00000001")
         assert supports_ocean2_power_saving(SERIAL)
+
+
+class TestOnlyAFrameAfterTheRequestAnswers:
+    async def test_a_report_queued_before_the_request_is_not_the_answer(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A frame already posted to the loop when the request leaves is old.
+
+        The request clears the event on the loop, in order with the frames the
+        MQTT thread posts: the queued report (exit 111 W) runs before the
+        clear and is not the block this write is built on.
+        """
+        coordinator, mqtt = _coordinator(hass)
+        stale = _replace(BLOCK_DEEP, 3, 111.0)
+        real = hass.async_add_executor_job
+        posted: list[int] = []
+
+        def job(target: Any, *args: Any) -> Any:
+            if not posted:
+                posted.append(1)
+                hass.loop.call_soon(coordinator._apply_data, _frame(stale))
+            return real(target, *args)
+
+        with (
+            _fast(confirm_s=1.0, getall_at=(0.9,)),
+            patch.object(hass, "async_add_executor_job", side_effect=job),
+        ):
+            task = hass.async_create_task(
+                coordinator.async_set_ocean2_power_saving("power_saving_exit_w", 2000)
+            )
+            await _until(lambda: mqtt.send_get_all.call_count, "no get-all")
+            await asyncio.sleep(0.02)
+            coordinator._apply_data(_frame(BLOCK_DEEP))
+            await _published(mqtt)
+            sent = _sent(mqtt)
+            wanted = _expected(mqtt, _replace(BLOCK_DEEP, 2, 2000.0))
+            coordinator._apply_data(_frame(_replace(BLOCK_DEEP, 2, 2000.0)))
+            assert await task is True
+
+        assert sent == wanted
+
+    @pytest.mark.parametrize("at", ["lock", "snapshot", "report"])
+    async def test_shutdown_ends_the_write(self, hass: HomeAssistant, at: str) -> None:
+        coordinator, mqtt = _coordinator(hass)
+
+        with _fast(snapshot_s=0.5, confirm_s=2.0, getall_at=()):
+            if at == "lock":
+                # Queued behind another write when the unload starts.
+                await coordinator._device_config_lock.acquire()
+                task = hass.async_create_task(
+                    coordinator.async_set_ocean2_power_saving(
+                        "power_saving_mode", "off"
+                    )
+                )
+                await asyncio.sleep(0)
+                coordinator._shutdown = True
+                coordinator._device_config_lock.release()
+                assert await task is False
+                mqtt.send_get_all.assert_not_called()
+            elif at == "snapshot":
+                task = await _start(
+                    hass, coordinator, mqtt, "power_saving_mode", "off", None
+                )
+                await _until(lambda: mqtt.send_get_all.call_count, "no get-all")
+                await asyncio.sleep(0.02)
+                coordinator._shutdown = True
+                coordinator._apply_data(_frame())
+                assert await asyncio.wait_for(task, 1) is False
+                mqtt.send_proto_set.assert_not_called()
+            else:
+                task = await _start(hass, coordinator, mqtt, "power_saving_mode", "off")
+                await _published(mqtt)
+                await coordinator.async_shutdown()
+                with pytest.raises(HomeAssistantError):
+                    await asyncio.wait_for(task, 1)
+
+        assert not coordinator._device_config_lock.locked()

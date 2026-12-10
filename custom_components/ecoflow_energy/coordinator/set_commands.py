@@ -1374,16 +1374,33 @@ class SetCommandsMixin(_Base):
     ) -> bool:
         """Ask the unit for a full report and wait for the frame `event` marks.
 
-        Runs inside `_device_config_lock`. The event is cleared before the
-        request goes out, so only a frame that arrives after it wakes the
-        waiter (`_note_ocean2_snapshot`, event loop). False: the request could
-        not be sent. `DeviceValueNotReported(what)`: nothing arrived within
+        Runs inside `_device_config_lock`. Only a frame that arrives after the
+        request wakes the waiter (`_note_ocean2_snapshot`, event loop): the
+        event is cleared on the loop by a callback posted right before the
+        request leaves, so a frame the MQTT thread posted earlier is applied
+        before the clear and one posted later after it. Clearing here instead
+        would leave a report that is already queued to wake the waiter.
+        False: the request could not be sent, or the integration is being
+        unloaded (nothing was sent then; at the end the answer is not used).
+        `DeviceValueNotReported(what)`: nothing arrived within
         `_OCEAN2_SNAPSHOT_TIMEOUT_S`.
         """
-        event.clear()
-        _LOGGER.debug("Ocean 2 get-all before write sent for %s", self.device_tag)
-        if not await self.hass.async_add_executor_job(client.send_get_all):
+        if self._shutdown:
             return False
+        loop = self.hass.loop
+
+        def _clear_then_ask() -> bool:
+            # Posted callbacks run in order: a frame posted before this line
+            # is applied before the clear, the answer after it.
+            loop.call_soon_threadsafe(event.clear)
+            return bool(client.send_get_all())
+
+        _LOGGER.debug("Ocean 2 get-all before write sent for %s", self.device_tag)
+        if not await self.hass.async_add_executor_job(_clear_then_ask):
+            return False
+        # A job that is already done does not suspend us: let the posted clear
+        # run before the wait starts.
+        await asyncio.sleep(0)
         try:
             await asyncio.wait_for(event.wait(), _OCEAN2_SNAPSHOT_TIMEOUT_S)
         except TimeoutError:
@@ -1393,7 +1410,9 @@ class SetCommandsMixin(_Base):
                 self.device_tag,
             )
             raise DeviceValueNotReported(what) from None
-        return True
+        # No await between this return and the publish of either write, so
+        # this is the last shutdown check before anything leaves.
+        return not self._shutdown
 
     async def async_set_ocean2_power_saving(self, key: str, value: str | float) -> bool:
         """Change one power saving setting and wait until the unit reports it.
