@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -83,6 +84,20 @@ _OCEAN2_SNAPSHOT_TIMEOUT_S = 5.0
 _OCEAN2_READBACK_REQUEST_S = 8.0
 _OCEAN2_READBACK_RETRY_S = 30.0
 _OCEAN2_READBACK_EXPIRE_S = 35.0
+# Power saving (#771): the write returns only once the unit has reported the
+# value. The window opens at the publish; a get-all goes out at each offset in
+# it, then the call gives up.
+_OCEAN2_POWER_SAVING_CONFIRM_S = 20.0
+_OCEAN2_POWER_SAVING_GETALL_AT_S: tuple[float, ...] = (2.0, 8.0, 15.0)
+# The app's own check (the exit threshold stays at least this far above the
+# entry threshold) and the keys the write changes, with their block position.
+_OCEAN2_POWER_SAVING_MIN_GAP_W = 300
+_OCEAN2_POWER_SAVING_MODE_WIRE = {"deep": 0, "standard": 2, "off": 3}
+_OCEAN2_POWER_SAVING_BLOCK_INDEX = {
+    "power_saving_mode": 0,
+    "power_saving_entry_w": 1,
+    "power_saving_exit_w": 2,
+}
 # An acknowledgement within this long after our own write is attributed to it.
 # The set_reply topic is shared with the vendor app, same rule as the WAVE 3.
 _OCEAN2_OWN_WRITE_WINDOW_S = 30.0
@@ -1309,23 +1324,10 @@ class SetCommandsMixin(_Base):
                 )
                 return False
 
-            # Cleared before the request goes out: `_apply_data` (event loop)
-            # sets it when a frame carrying field 92 is in the store.
-            self._ocean2_snapshot_event.clear()
-            _LOGGER.debug("Ocean 2 get-all before write sent for %s", self.device_tag)
-            if not await self.hass.async_add_executor_job(client.send_get_all):
+            if not await self._ocean2_get_all_and_wait(
+                client, self._ocean2_snapshot_event, "Ocean 2 backup reserve"
+            ):
                 return False
-            try:
-                await asyncio.wait_for(
-                    self._ocean2_snapshot_event.wait(), _OCEAN2_SNAPSHOT_TIMEOUT_S
-                )
-            except TimeoutError:
-                _LOGGER.debug(
-                    "No Ocean 2 snapshot within %.0f s for %s",
-                    _OCEAN2_SNAPSHOT_TIMEOUT_S,
-                    self.device_tag,
-                )
-                raise DeviceValueNotReported("Ocean 2 backup reserve") from None
 
             data = self.data or {}
             ratio = as_known_int(data.get("edev_soc_ratio_pct"))
@@ -1365,6 +1367,208 @@ class SetCommandsMixin(_Base):
                     f"Ocean 2 backup reserve {reserve_pct} was refused by the device"
                 ),
             )
+
+    async def _ocean2_get_all_and_wait(
+        self, client: Any, event: asyncio.Event, what: str
+    ) -> bool:
+        """Ask the unit for a full report and wait for the frame `event` marks.
+
+        Runs inside `_device_config_lock`. The event is cleared before the
+        request goes out, so only a frame that arrives after it wakes the
+        waiter (`_note_ocean2_snapshot`, event loop). False: the request could
+        not be sent. `DeviceValueNotReported(what)`: nothing arrived within
+        `_OCEAN2_SNAPSHOT_TIMEOUT_S`.
+        """
+        event.clear()
+        _LOGGER.debug("Ocean 2 get-all before write sent for %s", self.device_tag)
+        if not await self.hass.async_add_executor_job(client.send_get_all):
+            return False
+        try:
+            await asyncio.wait_for(event.wait(), _OCEAN2_SNAPSHOT_TIMEOUT_S)
+        except TimeoutError:
+            _LOGGER.debug(
+                "No Ocean 2 snapshot within %.0f s for %s",
+                _OCEAN2_SNAPSHOT_TIMEOUT_S,
+                self.device_tag,
+            )
+            raise DeviceValueNotReported(what) from None
+        return True
+
+    async def async_set_ocean2_power_saving(self, key: str, value: str | int) -> bool:
+        """Change one power saving setting and wait until the unit reports it.
+
+        `key` is `power_saving_mode` (`deep`, `standard`, `off`),
+        `power_saving_entry_w` or `power_saving_exit_w` (watts). The unit takes
+        the whole record in one message, so a fresh copy is requested first and
+        one element of it is replaced; the six others go back as the unit
+        reported them in that very frame, never as the store holds them. The
+        device lock is held until the report (or the end of the window): a
+        second write started meanwhile reads a block that already holds this
+        one, instead of re-sending the old mode from a snapshot taken before it.
+
+        Raises `ValueError` (unavailable on this unit, value out of range,
+        thresholds only while the report says Deep, less than 300 W apart,
+        refused by the device), `DeviceValueNotReported` (no fresh block within
+        5 s) and `HomeAssistantError` (`ocean2_power_saving_not_confirmed`, the
+        unit did not report the value within the window). False: MQTT is down
+        or the publish failed. Nothing is written to the store here: it
+        changes only by the unit's own report.
+        """
+        from ..ecoflow.ocean2_commands import (
+            ACTION_POWER_SAVING,
+            build_ocean2_power_saving_payload,
+            new_ocean2_seq,
+        )
+        from .core import PendingDeviceWrite
+
+        row = ocean2_controls(self.device_sn)
+        if (
+            not self._enhanced_mode
+            or self.device_type != DEVICE_TYPE_OCEAN2
+            or row is None
+            or row.power_saving_max_w is None
+        ):
+            raise ValueError("Ocean 2 power saving is not available on this unit")
+        max_w = row.power_saving_max_w
+        index = _OCEAN2_POWER_SAVING_BLOCK_INDEX.get(key)
+        if index is None:
+            raise ValueError(f"Ocean 2 power saving has no setting {key!r}")
+        request: float | str
+        wire: float
+        if key == "power_saving_mode":
+            if value not in _OCEAN2_POWER_SAVING_MODE_WIRE:
+                raise ValueError(f"Ocean 2 power saving mode {value!r} is unknown")
+            request = str(value)
+            wire = _OCEAN2_POWER_SAVING_MODE_WIRE[request]
+        else:
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                raise ValueError(f"Ocean 2 power saving {key} needs a number")
+            if key == "power_saving_entry_w":
+                low, high = 0, max_w - _OCEAN2_POWER_SAVING_MIN_GAP_W
+            else:
+                low, high = _OCEAN2_POWER_SAVING_MIN_GAP_W, max_w
+            if not low <= value <= high:
+                raise ValueError(
+                    f"Ocean 2 power saving {key} must be {low}..{high} W, got {value}"
+                )
+            request = wire = float(value)
+
+        async with self._device_config_lock:
+            client = self._mqtt_client
+            if client is None or not client.is_connected():
+                _LOGGER.debug(
+                    "Cannot write Ocean 2 power saving - MQTT not connected (%s)",
+                    self.device_tag,
+                )
+                return False
+
+            # The block is taken from the frame that answers this request and
+            # nowhere else (`_note_ocean2_snapshot` copies it out of the
+            # arriving frame; the store never serves a write).
+            self._ocean2_power_saving_block = None
+            if not await self._ocean2_get_all_and_wait(
+                client, self._ocean2_power_saving_event, "Ocean 2 power saving"
+            ):
+                return False
+            block = self._ocean2_power_saving_block
+            if block is None:
+                raise DeviceValueNotReported("Ocean 2 power saving")
+
+            if key != "power_saving_mode":
+                if block[0] != 0:
+                    raise ValueError(
+                        "The thresholds can only be changed while Power Saving "
+                        "Mode is Deep"
+                    )
+                if key == "power_saving_entry_w":
+                    partner, gap = block[2], block[2] - wire
+                else:
+                    partner, gap = block[1], wire - block[1]
+                if gap < _OCEAN2_POWER_SAVING_MIN_GAP_W:
+                    raise ValueError(
+                        f"Ocean 2 power saving thresholds must be at least "
+                        f"{_OCEAN2_POWER_SAVING_MIN_GAP_W} W apart: the "
+                        f"{'exit' if key == 'power_saving_entry_w' else 'entry'} "
+                        f"threshold is {partner:g} W"
+                    )
+
+            if block[index] == wire:
+                # Already what the unit reports; also what keeps an old frame
+                # from ever confirming a write (it holds a different value).
+                return True
+
+            new_block = block[:index] + (wire,) + block[index + 1 :]
+            seq = new_ocean2_seq()
+            payload = build_ocean2_power_saving_payload(
+                int(new_block[0]), new_block[1:], self.device_sn, seq
+            )
+            future: asyncio.Future[str | float] = self.hass.loop.create_future()
+            record = PendingDeviceWrite(
+                action="ocean2_power_saving",
+                issued_at=time.monotonic(),
+                future=future,
+                state_key=key,
+                expected_value=request,
+            )
+            self._pending_write = record
+            self._ocean2_power_saving_seq = seq
+            try:
+                if not await self.async_send_proto_set_command(
+                    payload, label="ocean2_power_saving"
+                ):
+                    return False
+                if await self._ocean2_await_report(future):
+                    return True
+                self._log_event("readback_missing", f"action={ACTION_POWER_SAVING}")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="ocean2_power_saving_not_confirmed",
+                )
+            finally:
+                if not future.done():
+                    future.cancel()
+                self._clear_pending_write(record)
+                self._ocean2_power_saving_seq = None
+
+    async def _ocean2_await_report(self, future: asyncio.Future[str | float]) -> bool:
+        """Wait for `future` inside the confirmation window, asking on the way.
+
+        True: the unit reported the requested value. False: the window ran out
+        or the future was cancelled (shutdown). A refusal raises its
+        `ValueError` here. A done future is read through `result()`, never
+        taken for a confirmation: a refusal resolves it as well.
+        """
+        elapsed = 0.0
+        for at in (*_OCEAN2_POWER_SAVING_GETALL_AT_S, _OCEAN2_POWER_SAVING_CONFIRM_S):
+            if at > _OCEAN2_POWER_SAVING_CONFIRM_S or at < elapsed:
+                continue
+            await asyncio.wait({future}, timeout=at - elapsed)
+            elapsed = at
+            if future.done():
+                if future.cancelled():
+                    return False
+                future.result()
+                return True
+            if at < _OCEAN2_POWER_SAVING_CONFIRM_S:
+                self._ocean2_send_get_all("power saving read-back")
+        return False
+
+    def _ocean2_power_saving_refused(self, seq: int) -> None:
+        """End the wait of the power saving write `seq` after a refusal (loop)."""
+        record = self._pending_write
+        if (
+            self._ocean2_power_saving_seq != seq
+            or record is None
+            or record.future.done()
+        ):
+            return
+        record.future.set_exception(
+            ValueError("Ocean 2 power saving was refused by the device")
+        )
 
     async def async_set_ocean2_storm_guard(self, enable: bool) -> bool:
         """Switch the Ocean 2 Storm Guard on or off with a read-back (PLAN-192).
@@ -1594,6 +1798,12 @@ class SetCommandsMixin(_Base):
         """
         if "edev_soc_ratio_pct" in parsed:
             self._ocean2_snapshot_event.set()
+        block = parsed.get("_power_saving_set")
+        if block is not None:
+            # Taken from this frame, not from the store: a write built on the
+            # store would re-send whatever an older frame held.
+            self._ocean2_power_saving_block = block
+            self._ocean2_power_saving_event.set()
         for write in list(self._ocean2_writes.values()):
             if write.state_key not in parsed:
                 continue

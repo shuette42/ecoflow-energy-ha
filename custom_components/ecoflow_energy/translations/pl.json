@@ -4186,6 +4186,9 @@
     "powerpulse_action_in_progress": {
       "message": "Wcześniejsze polecenie nadal czeka na potwierdzenie przez wallbox. Spróbuj ponownie, gdy je potwierdzi."
     },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "Ocean 2 nie zgłosił nowego ustawienia oszczędzania energii w dozwolonym czasie. Encje pokazują to, co zgłasza urządzenie."
+    },
     "powerpulse_action_not_confirmed": {
       "message": "Wallbox nie zgłosił żądanego stanu w wyznaczonym czasie. Jego czujniki pokazują, co zgłasza."
     },

@@ -6735,11 +6735,16 @@ class Ocean2Controls:
     presence-tracked, so the two are different messages. ``reserve_ceiling_follows``
     says the unit's own upper limit (field 92) is raised together with the
     reserve, so the reserve is not capped by what field 92 reads now (RE41).
+    ``power_saving_max_w`` is both the gate and the limit of the power saving
+    write (#771): None means no control on the model, a number is the highest
+    threshold the write accepts (the single unit's rated power, 10,000 W on
+    the RE11, whose app write is the one on record).
     """
 
     reserve_floor: int | None
     storm_param_full: bool | None
     reserve_ceiling_follows: bool = False
+    power_saving_max_w: int | None = None
 
 
 # Ocean 2 variants that may be written to, and the write facts of each. Only
@@ -6765,7 +6770,9 @@ class Ocean2Controls:
 # names for one. The two columns part where a model has one control confirmed
 # and not the other.
 OCEAN2_CONTROLS: dict[str, Ocean2Controls] = {
-    "RE11": Ocean2Controls(reserve_floor=1, storm_param_full=False),
+    "RE11": Ocean2Controls(
+        reserve_floor=1, storm_param_full=False, power_saving_max_w=10000
+    ),
     "RE41": Ocean2Controls(
         reserve_floor=0, storm_param_full=True, reserve_ceiling_follows=True
     ),
@@ -6790,6 +6797,12 @@ def supports_ocean2_storm_guard(device_sn: str) -> bool:
     """Return whether this Ocean 2 variant has a Storm Guard switch."""
     row = ocean2_controls(device_sn)
     return row is not None and row.storm_param_full is not None
+
+
+def supports_ocean2_power_saving(device_sn: str) -> bool:
+    """Return whether this Ocean 2 variant has the power saving controls."""
+    row = ocean2_controls(device_sn)
+    return row is not None and row.power_saving_max_w is not None
 
 
 class _HasKey(Protocol):

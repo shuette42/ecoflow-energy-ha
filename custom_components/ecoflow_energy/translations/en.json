@@ -4186,6 +4186,9 @@
     "powerpulse_action_in_progress": {
       "message": "An earlier command is still waiting for the wallbox to confirm it. Try again once it has."
     },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "The Ocean 2 did not report the new power saving setting within the time allowed. The entities show what it reports."
+    },
     "powerpulse_action_not_confirmed": {
       "message": "The wallbox did not report the requested state within the time allowed. Its sensors show what it reports."
     },

@@ -4186,6 +4186,9 @@
     "powerpulse_action_in_progress": {
       "message": "Een eerdere opdracht wacht nog op bevestiging door de laadpaal. Probeer het opnieuw zodra die is bevestigd."
     },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "De Ocean 2 heeft de nieuwe energiebesparingsinstelling niet binnen de toegestane tijd gemeld. De entiteiten tonen wat hij meldt."
+    },
     "powerpulse_action_not_confirmed": {
       "message": "De laadpaal heeft de gevraagde status niet binnen de toegestane tijd gemeld. Zijn sensoren tonen wat hij wel meldt."
     },

@@ -597,10 +597,35 @@ class MqttIngestMixin(_Base):
         pre-write value back.
         """
         from ..ecoflow.ocean2_commands import (
+            ACTION_POWER_SAVING,
             ACTION_STORM,
             parse_ocean2_action_ack,
             parse_ocean2_property_ack,
         )
+
+        # The power saving write (#771) is no `_Ocean2Write`: it is not seeded
+        # and has no timers, only a sequence number. Its reply counts when it is
+        # the action 129 acknowledgement echoing exactly that number; a refusal
+        # ends the write's wait on the event loop. The caller gets the error, so
+        # nothing above DEBUG is logged here.
+        power_saving_seq = self._ocean2_power_saving_seq
+        if power_saving_seq is not None:
+            ours = parse_ocean2_action_ack(
+                payload, ACTION_POWER_SAVING, seq=power_saving_seq
+            )
+            if ours is not None:
+                if ours:
+                    _LOGGER.debug("Setting applied on %s", self.device_tag)
+                else:
+                    _LOGGER.debug(
+                        "Device %s rejected the power saving setting",
+                        self.device_tag,
+                    )
+                    self._log_event("set_rejected", f"action={ACTION_POWER_SAVING}")
+                    self.hass.loop.call_soon_threadsafe(
+                        self._ocean2_power_saving_refused, power_saving_seq
+                    )
+                return
 
         write = None
         cmd_ok = None
