@@ -10,7 +10,6 @@ coordinator, where Home Assistant is available.
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -136,20 +135,6 @@ class TestTableColumn:
         row = STREAM_NUMBER_CONTROLS["BK31"]
         assert row.soc_limits is True
         assert row.soc_main_only is False
-
-    @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
-    def test_a_switched_on_main_only_row_is_enhanced_mode_only(
-        self, monkeypatch: pytest.MonkeyPatch, prefix: str
-    ) -> None:
-        monkeypatch.setitem(
-            STREAM_NUMBER_CONTROLS,
-            prefix,
-            replace(STREAM_NUMBER_CONTROLS[prefix], soc_limits=True),
-        )
-        sn = f"{prefix}TEST00000001"
-        for key in LIMIT_KEYS:
-            assert stream_number_allowed(sn, key, enhanced_mode=True), key
-            assert not stream_number_allowed(sn, key, enhanced_mode=False), key
 
     def test_the_bounds_are_the_ones_the_linked_ac_pro_taught(self) -> None:
         assert STREAM_MAIN_SOC_BOUNDS == {

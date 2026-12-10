@@ -6563,8 +6563,9 @@ class StreamNumberControls:
 # units acknowledged the app's field 384 write with the value echoed and
 # reported the new level in field 994, from 0 to 20 and back, each unit on
 # its own. The BK11 recording also holds the app's write itself. All of it is
-# Enhanced Mode, hence `led_enhanced_only`. The integration's own LED write
-# has not been tried on either model. The reserve floor is not on record.
+# Enhanced Mode, hence `led_enhanced_only`. An owner wrote the LED from Home
+# Assistant on one unit of each model (#753). The reserve floor is not on
+# record.
 # The two SoC limits are a system setting there (`soc_main_only`): the app
 # wrote them to the unit that reports itself as main, so that unit alone
 # takes the write (#753). The app's own writes, acknowledgements and read-backs

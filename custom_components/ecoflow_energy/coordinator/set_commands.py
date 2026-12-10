@@ -1047,6 +1047,9 @@ class SetCommandsMixin(_Base):
         changes is held to `STREAM_MAIN_SOC_BOUNDS`, the other goes back as
         the unit reported it even outside them; after a successful send the
         two limits (and nothing else) are seeded.
+
+        The limits are not dropped with the connection. They need not be:
+        every recorded report that carries the role carries both limits (#753).
         """
         from ..ecoflow.energy_stream import build_stream_system_soc_limits_payload
 

@@ -287,8 +287,8 @@ _GRID_CONNECTION_STATE = {
 
 # Field 990 values. In two recordings of one group exactly one unit reported 1,
 # and the app sent the system settings to it (#753). 0 is `ELECTION` in the
-# app's enum, seen only on a chained Stream AC Pro; reading it as "not leading"
-# is an assumption.
+# app's enum, recorded on BK11, BK31 and BK61; reading it as "not leading" is
+# an assumption.
 _LINKED_SYSTEM_ROLE = {
     0: "not_leading",
     1: "main",

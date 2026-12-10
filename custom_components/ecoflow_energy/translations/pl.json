@@ -4151,7 +4151,7 @@
       "message": "Nie można jeszcze ustawić {entity} - urządzenie nie zgłosiło swojego bieżącego ustawienia. Spróbuj ponownie za chwilę."
     },
     "set_command_not_main_unit": {
-      "message": "Nie zmieniono {entity} - to ustawienie należy do jednostki głównej połączonego systemu, a ta jednostka obecnie nie zgłasza się jako główna. Zobacz Rola w połączonym systemie."
+      "message": "Nie zmieniono {entity} - to ustawienie należy do urządzenia głównego połączonego systemu, a to urządzenie obecnie nie zgłasza się jako główne. Zobacz Rola w połączonym systemie."
     },
     "set_command_surplus_unreported": {
       "message": "Nie można ustawić {entity}: urządzenie nie zgłosiło ustawienia „Próg nadwyżki solarnej”, które jest wysyłane razem z nim. Do tego czasu zmień to ustawienie w aplikacji EcoFlow."
