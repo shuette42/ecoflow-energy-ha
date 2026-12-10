@@ -2227,6 +2227,7 @@ class SetCommandsMixin(_Base):
                 builder refuses (run-out or unknown repeat).
         """
         from ..ecoflow.energy_stream import build_stream_task_enabled_payload
+        from ..ecoflow.parsers.stream_proto import STREAM_TASK_ECHO_KEY
 
         async with self._device_config_lock:
             if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
@@ -2237,7 +2238,7 @@ class SetCommandsMixin(_Base):
                 raise StreamNotMainUnit(self.device_tag)
             data = self.data or {}
             tasks = data.get("scheduled_tasks")
-            echoes = data.get("stream_task_echo")
+            echoes = data.get(STREAM_TASK_ECHO_KEY)
             if not isinstance(tasks, list) or not isinstance(echoes, dict):
                 raise DeviceValueNotReported("scheduled_tasks")
             listed = [

@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Stream Ultra (`BK11`), Enhanced Mode: one switch per scheduled task, to turn it on or off, as on the STREAM AC 5000. The tasks belong to the whole linked system, so a unit gets the switches the first time it reports itself as main (Linked System Role sensor), and they work only while it is main. If another unit takes over, they stay and show as unavailable. Only a task that leaves the list removes its switch. The task goes back as the unit last reported it, with only the on/off state changed. Daily, weekly and once tasks can be switched; a once task that has run out is refused. Recordings of nine toggles in the app, each acknowledged by the unit, give the frame Home Assistant sends byte for byte. (Ref #738)
+- Stream Ultra (`BK11`), Enhanced Mode: one switch per scheduled task, to turn it on or off, as on the STREAM AC 5000. The tasks belong to the whole linked system, so a unit gets the switches the first time it reports itself as main (Linked System Role sensor), and they work only while it is main. If another unit takes over, they stay and show as unavailable. Only a task that leaves the list removes its switch. The task goes back as the unit last reported it, with only the on/off state changed. Daily, weekly and once tasks can be switched; a task the unit reports without a repeat (repeat 0) is refused. Because the task goes back as last reported, an app change made a moment before is undone. Recordings of nine toggles in the app, each acknowledged by the unit, give the frame Home Assistant sends byte for byte. (Ref #738)
 
 ## [1.30.0] - 2026-12-09
 

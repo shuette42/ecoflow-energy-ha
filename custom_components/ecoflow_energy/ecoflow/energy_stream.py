@@ -17,6 +17,7 @@ from .const import (
     powerpulse2_display_value_valid,
 )
 from .parsers.powerocean_proto import _MINUTES_PER_DAY, SCHEDULE_MAX_INDEX
+from .parsers.stream_proto import _iter_fields, _varint_value
 from .proto_encoding import (
     encode_field_bytes,
     encode_field_fixed32,
@@ -1814,43 +1815,29 @@ _STREAM_TASK_WRITE_FIELD = 595
 _STREAM_TASK_UPDATE = 2
 
 
-def _read_raw_varint(data: bytes, pos: int) -> tuple[int, int]:
-    """Return the varint at ``pos`` and the offset after it."""
-    value = 0
-    shift = 0
-    while True:
-        if pos >= len(data) or shift > 63:
-            raise ValueError("truncated varint")
-        byte = data[pos]
-        pos += 1
-        value |= (byte & 0x7F) << shift
-        if not byte & 0x80:
-            return value, pos
-        shift += 7
-
-
 def _raw_task_fields(entry: bytes) -> list[tuple[int, int, int, bytes]]:
     """Split one task entry into (field, wire type, value, raw bytes).
 
-    The raw bytes are the field exactly as the unit sent it, tag included, so
-    a write can return it without re-encoding. The value is the varint, or the
-    length for a length-delimited field. Other wire types do not occur in a
-    task and raise ValueError.
+    Reads the entry with the parser's own `_iter_fields`. The raw bytes are
+    the field rebuilt as the unit sent it: tag plus the varint's own bytes, or
+    `encode_field_bytes` of the length-delimited value. The value is the
+    varint, or the length for a length-delimited field. A truncated entry or
+    another wire type raises ValueError.
     """
+    try:
+        fields = _iter_fields(entry, strict=True)
+    except IndexError as err:
+        raise ValueError("truncated task entry") from err
     out: list[tuple[int, int, int, bytes]] = []
-    pos = 0
-    while pos < len(entry):
-        start = pos
-        tag, pos = _read_raw_varint(entry, pos)
-        number, wire = tag >> 3, tag & 7
-        value, pos = _read_raw_varint(entry, pos)
-        if wire == 2:
-            pos += value
-            if pos > len(entry):
-                raise ValueError("truncated task field")
-        elif wire != 0:
+    for number, wire, raw in fields:
+        if wire == 0:
+            out.append(
+                (number, wire, _varint_value(raw), encode_varint(number << 3) + raw)
+            )
+        elif wire == 2:
+            out.append((number, wire, len(raw), encode_field_bytes(number, raw)))
+        else:
             raise ValueError(f"task field {number} has wire type {wire}")
-        out.append((number, wire, value, entry[start:pos]))
     return out
 
 

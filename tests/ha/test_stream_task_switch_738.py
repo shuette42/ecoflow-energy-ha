@@ -40,7 +40,11 @@ from custom_components.ecoflow_energy.const import (
     MODE_ENHANCED,
     MODE_STANDARD,
 )
-from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
+from custom_components.ecoflow_energy.coordinator import (
+    DeviceValueNotReported,
+    EcoFlowDeviceCoordinator,
+    StreamNotMainUnit,
+)
 from custom_components.ecoflow_energy.ecoflow.energy_stream import (
     build_stream_task_enabled_payload,
 )
@@ -350,3 +354,53 @@ class TestWrite:
         with pytest.raises(HomeAssistantError) as err:
             await switch.async_turn_off()
         assert err.value.translation_key == "set_command_gone"
+
+
+class TestCoordinatorRefusals:
+    """The refusals of `async_set_stream_task_enabled` itself (#825 review)."""
+
+    @staticmethod
+    def _sent(coordinator: EcoFlowDeviceCoordinator) -> bool:
+        mock = coordinator.async_send_proto_set_command
+        assert isinstance(mock, AsyncMock)
+        return mock.called
+
+    async def test_a_slot_listed_twice_is_refused(self, hass: HomeAssistant) -> None:
+        coordinator, _created, _ = await _platform(hass)
+        tasks = list(coordinator.data["scheduled_tasks"])
+        twin = next(t for t in tasks if t["slot"] == 3)
+        tasks.append({**twin, "kind": "discharge"})
+        coordinator.data["scheduled_tasks"] = tasks
+        with pytest.raises(ValueError, match="listed more than once"):
+            await coordinator.async_set_stream_task_enabled(3, "charge", False)
+        assert not self._sent(coordinator)
+
+    async def test_a_listed_slot_of_the_other_kind_is_not_reported(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _created, _ = await _platform(hass)
+        with pytest.raises(DeviceValueNotReported):
+            await coordinator.async_set_stream_task_enabled(3, "discharge", False)
+        assert not self._sent(coordinator)
+
+    async def test_a_slot_without_its_reported_entry_is_not_reported(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _created, _ = await _platform(hass)
+        coordinator.data[STREAM_TASK_ECHO_KEY] = {
+            slot: raw
+            for slot, raw in coordinator.data[STREAM_TASK_ECHO_KEY].items()
+            if slot != 3
+        }
+        with pytest.raises(DeviceValueNotReported):
+            await coordinator.async_set_stream_task_enabled(3, "charge", False)
+        assert not self._sent(coordinator)
+
+    async def test_standard_mode_refuses_even_on_the_main_unit(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _created, _ = await _platform(hass)
+        coordinator._enhanced_mode = False
+        with pytest.raises(StreamNotMainUnit):
+            await coordinator.async_set_stream_task_enabled(3, "charge", False)
+        assert not self._sent(coordinator)

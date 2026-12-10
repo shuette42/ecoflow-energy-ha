@@ -236,6 +236,55 @@ class TestRefusals:
                 reported, slot, kind, True, MASKED_SN, timestamp=1
             )
 
+    @pytest.mark.parametrize(
+        ("field", "encoded"),
+        [
+            (8, encode_field_bytes(8, b"\x01")),
+            (10, encode_field_varint(10, 5)),
+            (12, encode_field_bytes(12, b"\x01")),
+        ],
+    )
+    def test_a_field_with_an_unexpected_wire_type_is_refused(
+        self, field: int, encoded: bytes
+    ) -> None:
+        reported = (
+            encode_field_varint(3, 1)
+            + encode_field_varint(8, 1)
+            + encode_field_bytes(10, bytes([0xFC, 0x87, 0xC8, 0x24]))
+            + encode_field_varint(12, 300)
+        )
+        fields = {
+            8: encode_field_varint(8, 1),
+            10: encode_field_bytes(10, bytes([0xFC, 0x87, 0xC8, 0x24])),
+            12: encode_field_varint(12, 300),
+        }
+        reported = reported.replace(fields[field], encoded, 1)
+        with pytest.raises(ValueError, match="wire type"):
+            build_stream_task_enabled_payload(
+                reported, 1, "discharge", True, MASKED_SN, timestamp=1
+            )
+
+    def test_a_fixed32_field_is_refused(self) -> None:
+        reported = _discharge() + bytes([(7 << 3) | 5, 0, 0, 0, 0])
+        with pytest.raises(ValueError, match="wire type"):
+            build_stream_task_enabled_payload(
+                reported, 1, "discharge", True, MASKED_SN, timestamp=1
+            )
+
+    def test_a_task_without_a_window_is_refused(self) -> None:
+        reported = _discharge().replace(
+            encode_field_bytes(10, bytes([0xFC, 0x87, 0xC8, 0x24])), b"", 1
+        )
+        with pytest.raises(ValueError, match="no window"):
+            build_stream_task_enabled_payload(
+                reported, 1, "discharge", True, MASKED_SN, timestamp=1
+            )
+
+    def test_a_charge_entry_sent_as_discharge_is_refused(self) -> None:
+        charge = next(c for c in _cases() if c["kind"] == "charge")
+        with pytest.raises(ValueError, match="not a discharge task"):
+            _build(charge, kind="discharge")
+
     def test_a_reported_task_without_repeat_is_refused(self) -> None:
         reported = _discharge().replace(encode_field_varint(8, 1), b"", 1)
         with pytest.raises(ValueError, match="repeat 0"):
