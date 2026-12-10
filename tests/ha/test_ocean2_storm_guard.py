@@ -130,7 +130,7 @@ def _coordinator(
     return coordinator, mqtt, entry
 
 
-def _action_ack(action_id: int, cmd_ok: bool) -> bytes:
+def _action_ack(action_id: int, cmd_ok: bool, seq: int | None = None) -> bytes:
     """A 254/37 acknowledgement; a refusal is a payload without `cmd_ok`."""
     pdata = encode_field_varint(1, action_id)
     if cmd_ok:
@@ -141,6 +141,8 @@ def _action_ack(action_id: int, cmd_ok: bool) -> bytes:
         + encode_field_varint(9, 37)
         + encode_field_varint(12, 1)
     )
+    if seq is not None:
+        header += encode_field_varint(14, seq)
     return encode_field_bytes(1, header)
 
 
@@ -149,6 +151,32 @@ async def _deliver(hass: HomeAssistant, coordinator: Any, payload: bytes) -> Non
     coordinator._on_mqtt_message(SET_REPLY_TOPIC, payload)
     await asyncio.sleep(0)
     await _settle(hass)
+
+
+class TestStormGuardAcknowledgementBySequence:
+    async def test_a_late_refusal_of_an_older_write_leaves_the_newer_one(
+        self, hass: HomeAssistant, timers: _Timers
+    ) -> None:
+        """The number binds the refusal to its write, not only the action id.
+
+        Two writes within a millisecond would get one number, so the builder's
+        number is patched to two.
+        """
+        coordinator, _, _ = _coordinator(hass)
+        coordinator._apply_data({"storm_guard_enabled": False})
+
+        with patch(
+            "custom_components.ecoflow_energy.ecoflow.ocean2_commands.new_ocean2_seq",
+            side_effect=[101, 102],
+        ):
+            await coordinator.async_set_ocean2_storm_guard(True)
+            await coordinator.async_set_ocean2_storm_guard(True)
+
+        # The first write's refusal arrives late: the second one stays.
+        await _deliver(hass, coordinator, _action_ack(ACTION_STORM, False, 101))
+        assert coordinator.data["storm_guard_enabled"] is True
+        await _deliver(hass, coordinator, _action_ack(ACTION_STORM, False, 102))
+        assert coordinator.data["storm_guard_enabled"] is False
 
 
 class TestStormGuardWrite:
