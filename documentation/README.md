@@ -2,7 +2,7 @@
 
 User-facing documentation for the EcoFlow Energy integration.
 
-For installation and quick-start, see the main [README](../README.md).
+For installation and quick-start, see the main [README](../README.md). The [supported devices](supported-devices.md) table lists every serial prefix with its connection and update rate.
 
 ## Entity Reference
 
@@ -48,3 +48,9 @@ Counts are the device-specific entity definitions. Every account entry additiona
 - [Charging an electric car from solar surplus](guides/pv-surplus-ev-charging.md) - a package that hands PowerOcean surplus to a third-party wallbox, with the one number that decides between the car and the home battery, why the thresholds sit above the 6 A floor, and why a PowerPulse owner does not need any of it
 - [Connecting a PowerOcean locally over Modbus](guides/powerocean-local-modbus.md) - the Local connection for a three-phase PowerOcean: what EcoFlow support has to enable, what it shows and leaves out, the Modbus Control switch and the two numbers it can set, why three energy sensors are separate, and how to switch with Reconfigure
 - [Running a PowerOcean with Predbat](guides/powerocean-predbat.md) - charging a PowerOcean battery from Predbat in Enhanced mode: the daily energy helpers, the scripts that switch an EcoFlow schedule, the `apps.yaml` inverter section, and what the guide leaves out (export control)
+- [Connection modes](guides/connection-modes.md) - Standard, Enhanced and Local compared, with the serial prefixes that need the account sign-in
+- [Energy Dashboard](guides/energy-dashboard.md) - which sensor goes into which slot, per device
+- [Automation examples](guides/automation-examples.md) - ready-made automations for the battery, the backup reserve and the work mode
+- [How it works](guides/how-it-works.md) - the design decisions, and how the connection recovers on its own
+- [Troubleshooting](guides/troubleshooting.md) - no entities, no data updates, the local connection, credentials, diagnostics
+- [Upgrading](guides/upgrading.md) - notes for owners who upgrade

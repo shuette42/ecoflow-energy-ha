@@ -205,3 +205,11 @@ setting made in the app.
 - **Enhanced Mode (~2 s)** delivers the same sensors with the same entity IDs, so switching modes keeps history and dashboards intact. Switches and numbers work here as well: commands travel on the live device connection instead of the HTTP endpoint, and the device confirms each one.
 - Energy Dashboard sensors (solar, solar 2, AC input, total output) are integrated from the live power telemetry, since the device exposes no native energy counters. Values accumulate over time and start at 0 on a fresh install.
 - The remaining charge time is only reported while the battery is charging. The remaining discharge time is reported while it is discharging or idle. The device keeps both values populated at all times and parks the one not in use on a placeholder, which would otherwise show a runtime of several hundred hours. While discharging, the discharge time is the runtime estimate the app shows. The long estimate shown while idle has not been compared with the app on every model (on the DELTA 3 Ultra Plus it has not).
+
+## Overview
+
+Battery SoC and its precise reading · input and output power per port · solar input on both strings · AC input and output · temperatures, voltages and cycle count · four energy counters (solar 1 and 2, AC in, output).
+
+**Switches and numbers:** AC and DC output, X-Boost, beeper, backup reserve and its level, charge and discharge limits, AC charge power. `D3M` serials add port priority for three ports, each with its own cutoff, and a binary sensor reporting which port is currently served.
+
+**Enhanced Mode only:** the screen timeout, the four idle shutdowns (AC, DC, car and unit), the AC charge power and the port priority cutoffs. These settings never appear in the polled data, so they need the EcoFlow account sign-in. Everything else works in both modes.

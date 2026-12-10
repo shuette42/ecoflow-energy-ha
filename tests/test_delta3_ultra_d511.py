@@ -522,7 +522,9 @@ class TestReadOnlyEntitySet:
             readback_binary_defs_for_serial(DELTA3_SWITCHES, D511_SN)
         )
         assert (count, binaries) == (42, 4)
-        readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+        readme = (_ROOT / "documentation" / "supported-devices.md").read_text(
+            encoding="utf-8"
+        )
         row = next(
             line
             for line in readme.splitlines()

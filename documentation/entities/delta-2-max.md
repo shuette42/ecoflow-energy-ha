@@ -198,3 +198,7 @@ Sensors, with the reading each one was checked against in the recording:
 - Remaining Time: the unit's runtime estimate, shown only while the unit runs from its battery (286 min, the app: 4 h 40 min). Full on AC, the unit sent 4092 min in one recording and 5999 min (99 h 59 min) in another, while the app and the unit's screen show 99 h 59 min. So the sensor stays empty whenever power comes in. It also stays empty while charging below 100 %: the app then shows a time to full of 5 min that does not count down, the same figure the unit sends
 
 Left out until a recording backs them: battery voltage (the unit sends a whole number of 25 or 26 where the Delta 2 Max sends millivolts), the charge state, the USB 2 and QC USB readings (they stayed at 0 W with a load on each USB-A port) and the 12 V power, the solar input, and every switch and number. The unit pushes about every 1.5 seconds in the recording. The energy counters are integrated from the AC power, so they are approximate. If the USB-C reading drops out in the app once the unit reaches 100 %, the unit itself reports 0 W at that point.
+
+## Overview
+
+Battery SoC/SoH · All input/output power, temperatures, voltages · **Expansion battery packs** (up to 2, disabled by default) · **Switches:** AC, DC, 12V output, beeper, X-Boost, AC auto restart, backup reserve · **Numbers:** AC charge speed (200-2400 W), max/min SoC, standby timeout, screen brightness/timeout, 12V port timeout, backup reserve level · Real-time MQTT push for faster-than-polling updates.

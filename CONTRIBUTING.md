@@ -100,7 +100,7 @@ The file-by-file walk, with the WAVE 3 as the worked example, is in
   translates those texts before the merge. Home Assistant renders English for
   any key a language file lacks, so a copied text is never worse than a missing
   one. The tests still reject a missing one.
-- **Updated device counts.** The sensor counts in `README.md` and in
+- **Updated device counts.** The sensor counts in `documentation/supported-devices.md` and in
   `documentation/entities/` are per device type. If your PR adds sensors, adjust
   the numbers in the same PR.
 - **A `CHANGELOG.md` entry** and a green test suite.
