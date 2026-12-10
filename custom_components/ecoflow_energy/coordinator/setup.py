@@ -190,32 +190,10 @@ class SetupMixin(_Base):
         # for real-time push alongside HTTP polling. A subscription that
         # stays silent costs nothing here: with developer keys the HTTP poll
         # is the primary source and a stale MQTT only keeps it running.
-        subscribe_mqtt = self.device_type in (
-            DEVICE_TYPE_DELTA,
-            DEVICE_TYPE_DELTA3,
-            DEVICE_TYPE_POWERSTREAM,
-            DEVICE_TYPE_SMARTPLUG,
-            DEVICE_TYPE_STREAM,
-        )
+        subscribe_mqtt = self._standard_subscribes_mqtt()
         creds = await self._iot_api.get_mqtt_credentials()
         if creds is not None:
-            cert_account = creds.get("certificateAccount", "")
-            cert_password = creds.get("certificatePassword", "")
-            broker = broker_from_credentials(creds, wss_mode=False)
-            self._mqtt_client = EcoFlowMQTTClient(
-                certificate_account=cert_account,
-                certificate_password=cert_password,
-                device_sn=self.device_sn,
-                message_handler=self._on_mqtt_message,
-                user_id="",
-                mqtt_host=broker.host,
-                mqtt_port=broker.port,
-                wss_mode=False,
-                subscribe_data=subscribe_mqtt,
-                auth_error_handler=(
-                    self._on_mqtt_auth_error if subscribe_mqtt else None
-                ),
-            )
+            self._mqtt_client = self._build_standard_mqtt_client(creds)
             self._credential_obtained_ts = time.monotonic()
             await self.hass.async_add_executor_job(self._start_mqtt)
         if subscribe_mqtt:
@@ -231,6 +209,53 @@ class SetupMixin(_Base):
                 self.device_tag,
             )
 
+    def _standard_subscribes_mqtt(self) -> bool:
+        """Whether this Standard Mode device also takes the MQTT /quota push."""
+        return self.device_type in (
+            DEVICE_TYPE_DELTA,
+            DEVICE_TYPE_DELTA3,
+            DEVICE_TYPE_POWERSTREAM,
+            DEVICE_TYPE_SMARTPLUG,
+            DEVICE_TYPE_STREAM,
+        )
+
+    def _build_standard_mqtt_client(self, creds: dict[str, Any]) -> EcoFlowMQTTClient:
+        """Build the TCP client for Standard Mode from IoT API credentials."""
+        subscribe_mqtt = self._standard_subscribes_mqtt()
+        broker = broker_from_credentials(creds, wss_mode=False)
+        return EcoFlowMQTTClient(
+            certificate_account=creds.get("certificateAccount", ""),
+            certificate_password=creds.get("certificatePassword", ""),
+            device_sn=self.device_sn,
+            message_handler=self._on_mqtt_message,
+            user_id="",
+            mqtt_host=broker.host,
+            mqtt_port=broker.port,
+            wss_mode=False,
+            subscribe_data=subscribe_mqtt,
+            auth_error_handler=(self._on_mqtt_auth_error if subscribe_mqtt else None),
+        )
+
+    async def _recover_standard_mqtt(self) -> None:
+        """Connect MQTT later when the first attempt at setup did not start it."""
+        if self._shutdown or self._mqtt_loop_started or self._iot_api is None:
+            return
+        client = self._mqtt_client
+        if client is None:
+            creds = await self._iot_api.get_mqtt_credentials()
+            if creds is None or self._shutdown or self._mqtt_client is not None:
+                return
+            client = self._mqtt_client = self._build_standard_mqtt_client(creds)
+            self._credential_obtained_ts = time.monotonic()
+        started = await self.hass.async_add_executor_job(client.try_reconnect)
+        if self._shutdown:
+            await self.hass.async_add_executor_job(client.disconnect)
+            return
+        if started:
+            self._mqtt_loop_started = True
+            self._log_event("mqtt_connect", "TCP Standard, recovered")
+            _LOGGER.info("MQTT started for %s (TCP Standard)", self.device_tag)
+
     def _start_mqtt(self) -> None:
         """Start the MQTT client (runs in executor thread)."""
         if self._mqtt_client is None:
@@ -238,11 +263,14 @@ class SetupMixin(_Base):
         if self._mqtt_client.create_client():
             if self._mqtt_client.connect():
                 self._mqtt_client.start_loop()
+                self._mqtt_loop_started = True
                 mode_label = "WSS Enhanced" if self._enhanced_mode else "TCP Standard"
                 _LOGGER.info("MQTT started for %s (%s)", self.device_tag, mode_label)
                 self._log_event("mqtt_connect", mode_label)
             else:
-                _LOGGER.error("MQTT connect failed for %s", self.device_tag)
+                _LOGGER.info(
+                    "MQTT connect failed for %s, will be retried", self.device_tag
+                )
                 self._log_event("mqtt_disconnect", "connect failed")
         else:
             _LOGGER.error("MQTT client creation failed for %s", self.device_tag)

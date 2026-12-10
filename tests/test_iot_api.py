@@ -284,6 +284,46 @@ class TestErrorHandling:
         result = await client.get_mqtt_credentials()
         assert result is None
 
+    @pytest.mark.asyncio
+    async def test_unreadable_answer_returns_none(self):
+        """A body that is not JSON must not escape into the poll."""
+        client, session = _make_client()
+        ctx = _mock_response({})
+        ctx.__aenter__.return_value.json = AsyncMock(side_effect=ValueError("bad"))
+        session.get = MagicMock(return_value=ctx)
+        assert await client.refresh_credentials() is None
+
+    @pytest.mark.asyncio
+    async def test_credential_fetch_warns_once_per_outage(self, caplog):
+        """A retry about once a minute must not repeat the same warning."""
+        import aiohttp
+
+        def warnings():
+            return [r for r in caplog.records if r.levelname == "WARNING"]
+
+        client, session = _make_client()
+        creds = {"certificateAccount": "user", "certificatePassword": "pass"}
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+
+        session.get = MagicMock(side_effect=aiohttp.ClientError("connection lost"))
+        assert await client.refresh_credentials() is None
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 1
+
+        # An empty answer is the same outage: still silent.
+        session.get = MagicMock(
+            return_value=_mock_response({"code": "1234", "data": None})
+        )
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 1
+
+        session.get = MagicMock(return_value=_mock_response({"data": creds}))
+        assert await client.refresh_credentials() == creds
+
+        session.get = MagicMock(side_effect=aiohttp.ClientError("connection lost"))
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 2
+
 
 # ===========================================================================
 # Device List

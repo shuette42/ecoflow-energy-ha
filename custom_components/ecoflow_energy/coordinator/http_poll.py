@@ -51,6 +51,11 @@ class HttpPollMixin(_Base):
 
         # All device types use GET /quota/all - returns the most complete data
         raw = await self._http_client.get_quota_all()
+        # EcoFlow answered (data, an empty answer or 1006): a Standard Mode
+        # MQTT connection that never started is made now. No answer, a rate
+        # limit or another API error says nothing about the credential service.
+        if raw is not None or self._http_client.last_error_code == "1006":
+            await self._recover_standard_mqtt()
         if not raw:
             error_code = self._http_client.last_error_code
 

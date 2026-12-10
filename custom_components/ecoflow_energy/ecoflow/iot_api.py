@@ -49,6 +49,7 @@ class IoTApiClient:
 
         self._cached: _Credentials | None = None
         self._last_fetch_ts: float = 0.0
+        self._fetch_failing: bool = False
 
     async def get_mqtt_credentials(self) -> _Credentials | None:
         """Return cached credentials or fetch on-demand.
@@ -155,10 +156,11 @@ class IoTApiClient:
                 body = await resp.json()
                 data = body.get("data")
                 if not data:
-                    _LOGGER.warning(
+                    self._warn_once(
                         "IoT API: empty response - code=%s", body.get("code")
                     )
                     return None
+                self._fetch_failing = False
                 self._cached = data
                 _LOGGER.debug(
                     "IoT API: credentials obtained (account=%s..., keys=%s)",
@@ -166,6 +168,19 @@ class IoTApiClient:
                     sorted(data.keys()) if isinstance(data, dict) else "n/a",
                 )
                 return data
-        except (aiohttp.ClientError, TimeoutError) as exc:
-            _LOGGER.warning("IoT API: fetch failed - %s", exc)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            self._warn_once("IoT API: fetch failed - %s", exc)
             return None
+
+    def _warn_once(self, msg: str, *args: object) -> None:
+        """Warn on the first failure of an outage, debug on every repeat.
+
+        A Standard Mode poll retries the credential fetch about once a minute
+        while the first attempt at setup is missing; the same line every
+        minute would only be noise. A success clears the flag.
+        """
+        if self._fetch_failing:
+            _LOGGER.debug(msg, *args)
+            return
+        self._fetch_failing = True
+        _LOGGER.warning(msg, *args)
