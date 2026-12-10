@@ -1,10 +1,13 @@
 """SET command builder for the Ocean 2 family (`RE11` and its variants).
 
-Two writes so far: the Backup Reserve (`254/38`, a property command) and the
-Storm Guard switch (`254/37`, an action command). Each frame reproduces the
-app's own write, captured from the `/app/{uid}/{sn}/thing/property/set` topic
-while the setting was changed in the app, and `tests/test_ocean2_commands.py`
-rebuilds it byte for byte (the serial masked to a run of `X`).
+Three writes so far: the Backup Reserve (`254/38`, a property command), the
+Storm Guard switch and the power saving record (both `254/37`, action
+commands). The power saving record is built from a recorded app write; its
+payload is byte-exact, the header around it is the Storm Guard one. Each
+frame reproduces the app's own write, captured from the
+`/app/{uid}/{sn}/thing/property/set` topic while the setting was changed in
+the app, and `tests/test_ocean2_commands.py` rebuilds it byte for byte (the
+serial masked to a run of `X`).
 
 The device answers on the same topic with `is_ack` set and `cmd_ok` in the
 payload. Five app writes of the reserve shape were acknowledged with
@@ -30,10 +33,16 @@ caller passes the larger of the reported ratio and the new reserve.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
+from math import isfinite
 
 from .delta3_commands import _read_varint_field
 from .proto.decoder import decode_header_message
-from .proto_encoding import encode_field_bytes, encode_field_varint
+from .proto_encoding import (
+    encode_field_bytes,
+    encode_field_fixed32,
+    encode_field_varint,
+)
 
 # Header values. 254 / 38 is the generic property command; the request and
 # its acknowledgement share the pair, the acknowledgement adds `is_ack`.
@@ -54,6 +63,11 @@ PROPERTY_EDEV_SOC_RATIO = 92
 
 # Payload field numbers of the action command, and the one action built here.
 ACTION_ID_FIELD = 1
+# Power saving: action 129 carries its record on field 59, the mode on field 1
+# and six thresholds on fields 2 to 7 (`POWER_SAVING_THRESHOLD_COUNT`).
+ACTION_POWER_SAVING = 129
+ACTION_POWER_SAVING_PARAM = 59
+POWER_SAVING_THRESHOLD_COUNT = 6
 ACTION_STORM = 17
 ACTION_STORM_PARAM = 25
 # StormParam: `storm_pattern_enable` is the switch, `storm_pattern_open_flag`
@@ -147,6 +161,46 @@ def build_ocean2_storm_guard_payload(
         storm_param += encode_field_varint(STORM_PATTERN_OPEN_FLAG, 0)
     pdata = encode_field_varint(ACTION_ID_FIELD, ACTION_STORM) + encode_field_bytes(
         ACTION_STORM_PARAM, storm_param
+    )
+    return _build_envelope(pdata, CMD_ID_ACTION_CMD, device_sn, seq)
+
+
+def build_ocean2_power_saving_payload(
+    mode: int, thresholds: Sequence[float], device_sn: str, seq: int = 0
+) -> bytes:
+    """Build a power saving SET frame (action 129, parameters on field 59).
+
+    The message is always the whole record: the mode on field 1 and six
+    thresholds in watts on fields 2 to 7, so a caller that changes one value
+    re-sends the other six as the unit reported them. ``mode`` is the wire
+    number, written as an explicit varint even when it is 0 (the Deep mode,
+    which the recorded app write sends as ``08 00``). The thresholds are
+    fixed32 floats, also when 0.
+
+    Raises ``ValueError`` for a mode outside 0..3, a count other than six, or
+    a threshold that is not finite or is negative. There is no upper limit
+    here: values sent back are the unit's own.
+
+    The envelope is the one of :func:`build_ocean2_storm_guard_payload`
+    (``254/37``); only the payload, its length and the sequence number differ.
+    """
+    if isinstance(mode, bool) or not isinstance(mode, int) or not 0 <= mode <= 3:
+        raise ValueError(f"power saving mode must be 0..3, got {mode!r}")
+    if len(thresholds) != POWER_SAVING_THRESHOLD_COUNT:
+        raise ValueError(
+            f"power saving needs {POWER_SAVING_THRESHOLD_COUNT} thresholds, "
+            f"got {len(thresholds)}"
+        )
+    param = encode_field_varint(1, mode)
+    for number, value in enumerate(thresholds, start=2):
+        if not isfinite(value) or value < 0:
+            raise ValueError(
+                f"power saving threshold {number} must be finite and not "
+                f"negative, got {value!r}"
+            )
+        param += encode_field_fixed32(number, float(value))
+    pdata = encode_field_varint(ACTION_ID_FIELD, ACTION_POWER_SAVING) + (
+        encode_field_bytes(ACTION_POWER_SAVING_PARAM, param)
     )
     return _build_envelope(pdata, CMD_ID_ACTION_CMD, device_sn, seq)
 
