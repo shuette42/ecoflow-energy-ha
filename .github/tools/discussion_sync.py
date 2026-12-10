@@ -61,13 +61,13 @@ ps = bw.ps
 REPO_OWNER = "shuette42"
 REPO_NAME = "ecoflow-energy-ha"
 SOURCE_PREFIX = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/discussions/"
-MAINTAINERS = frozenset({"shuette42", "shuette42-bot"})
 ASSIGNEE = "shuette42"
 
 STATUS_FIELD = ps.STATUS_FIELD
 WAITING_FIELD = ps.WAITING_FIELD
 EVENT_FIELD = ps.EVENT_FIELD
 DATE_FIELD = ps.DATE_FIELD
+ANSWER_FIELD = ps.ANSWER_FIELD
 NEXT_FIELD = "Nächster Schritt"
 SYNCED_FIELD = "Letzter Abgleich"
 TYPE_FIELD = "Typ"
@@ -80,6 +80,7 @@ OWN_FIELDS = (
     WAITING_FIELD,
     EVENT_FIELD,
     DATE_FIELD,
+    ANSWER_FIELD,
     NEXT_FIELD,
     SYNCED_FIELD,
 )
@@ -115,13 +116,15 @@ VIEW_FIELDS = (
 )
 
 DISCUSSION_FIELDS = """
-        number title url closed closedAt createdAt
-        author { login }
+        id number title url closed closedAt createdAt
+        author { login __typename }
         comments(last: 100) {
           totalCount
           nodes {
-            author { login } createdAt
-            replies(last: 1) { nodes { author { login } createdAt } }
+            id author { login __typename } createdAt
+            replies(last: 20) {
+              nodes { id author { login __typename } createdAt }
+            }
           }
         }
 """
@@ -179,6 +182,9 @@ ITEM_FIELDS = """
   }
   next: fieldValueByName(name: "Nächster Schritt") {
     ... on ProjectV2ItemFieldTextValue { text }
+  }
+  since: fieldValueByName(name: "Antwort offen seit") {
+    ... on ProjectV2ItemFieldDateValue { date }
   }
 """
 
@@ -242,6 +248,8 @@ mutation($view: ID!, $filter: String!, $fields: [ID!]) {
 class Event(NamedTuple):
     at: str  # ISO timestamp, sorts as text
     login: str
+    id: str = ""
+    bot: bool = False  # a bot that is not ours: its post counts for nobody
 
 
 class Discussion(NamedTuple):
@@ -269,6 +277,7 @@ class Card(NamedTuple):
     source: str | None
     next_step: str | None
     assignees: tuple[str, ...]
+    since: str | None = None
 
 
 class Wanted(NamedTuple):
@@ -296,15 +305,23 @@ def login_of(author: dict | None) -> str:
     return (author or {}).get("login") or "ghost"  # a deleted account has no author
 
 
+def event_of(node: dict) -> Event:
+    """One post as an event. A bot that is not one of ours counts for nobody."""
+    author = node.get("author") or {}
+    login = login_of(author)
+    bot = author.get("__typename") == "Bot" and login not in ps.MAINTAINERS
+    return Event(node["createdAt"], login, node.get("id") or "", bot)
+
+
 def parse_discussion(node: dict) -> Discussion:
-    """A Discussion from a GraphQL node: the post, comments and newest replies."""
+    """A Discussion from a GraphQL node: the post, comments and their replies."""
     author = login_of(node.get("author"))
-    events = [Event(node["createdAt"], author)]
+    events = [event_of(node)]
     comments = node.get("comments") or {}
     for comment in comments.get("nodes") or []:
-        events.append(Event(comment["createdAt"], login_of(comment.get("author"))))
+        events.append(event_of(comment))
         for reply in (comment.get("replies") or {}).get("nodes") or []:
-            events.append(Event(reply["createdAt"], login_of(reply.get("author"))))
+            events.append(event_of(reply))
     return Discussion(
         number=node["number"],
         title=node["title"],
@@ -322,11 +339,27 @@ def last_event(d: Discussion) -> Event:
     return max(d.events, key=lambda e: e.at)
 
 
+def posts_of(d: Discussion) -> list[ps.Post]:
+    """The posts that count: everything but other bots' (the shared rule's input)."""
+    return [ps.Post(e.id, e.at, e.login) for e in d.events if not e.bot]
+
+
+def closed_time(d: Discussion) -> str | None:
+    """When a closed discussion was closed, None while it is open."""
+    return (d.closed_at or last_event(d).at) if d.closed else None
+
+
+def pending_ids(d: Discussion) -> list[str]:
+    """Ids of the outside posts nobody has answered yet (before any thumbs-up)."""
+    return [p.id for p in ps.unanswered(posts_of(d), closed_time(d)) if p.id]
+
+
 def waiting_on(d: Discussion) -> str | None:
     """Who we wait for: the author, else the newest outside voice, else nobody."""
-    if d.author not in MAINTAINERS:
+    first = d.events[0]
+    if not first.bot and d.author not in ps.MAINTAINERS:
         return d.author
-    outside = [e for e in d.events if e.login not in MAINTAINERS]
+    outside = [e for e in d.events if not e.bot and e.login not in ps.MAINTAINERS]
     return max(outside, key=lambda e: e.at).login if outside else None
 
 
@@ -334,8 +367,20 @@ def is_script_text(text: str | None) -> bool:
     return not text or text.startswith(OWN_PREFIXES)
 
 
-def derive(d: Discussion, today: str, current_next: str | None = None) -> Wanted:
-    """The card fields a discussion calls for (first match wins)."""
+def derive(
+    d: Discussion,
+    today: str,
+    current_next: str | None = None,
+    acked: frozenset | set = frozenset(),
+) -> Wanted:
+    """The card fields a discussion calls for (first match wins).
+
+    Bereit or Wartet follows the shared rule that also dates the question: an
+    outside post nobody answered (by post, thumbs-up or closing) means Bereit
+    and the date is its day, otherwise Wartet and the date is empty.
+    """
+    posts = posts_of(d)
+    since = ps.answer_open_since(posts, closed_time(d), acked) or ""
     if d.closed:
         day = (d.closed_at or last_event(d).at)[:10]
         values = {
@@ -343,19 +388,23 @@ def derive(d: Discussion, today: str, current_next: str | None = None) -> Wanted
             WAITING_FIELD: ps.NO_WAIT,
             EVENT_FIELD: "Geschlossen",
             DATE_FIELD: day,
+            ANSWER_FIELD: since,
         }
         return Wanted(values, None, ())
     last = last_event(d)
     day = last.at[:10]
     event = "Kommentiert" if d.comment_count else "Neu"
-    if last.login not in MAINTAINERS:
+    pending = ps.unanswered(posts, None, acked)
+    if pending:
         values = {
             STATUS_FIELD: "Bereit",
             WAITING_FIELD: ps.NO_WAIT,
             EVENT_FIELD: event,
             DATE_FIELD: day,
+            ANSWER_FIELD: since,
         }
-        step = f"Antworten: letzter Beitrag von @{last.login} am {day}"
+        newest = pending[-1]
+        step = f"Antworten: letzter Beitrag von @{newest.login} am {newest.at[:10]}"
         assignees: tuple[str, ...] = (ASSIGNEE,)
     else:
         values = {
@@ -363,6 +412,7 @@ def derive(d: Discussion, today: str, current_next: str | None = None) -> Wanted
             WAITING_FIELD: "Reporter",
             EVENT_FIELD: event,
             DATE_FIELD: day,
+            ANSWER_FIELD: "",
         }
         who = waiting_on(d)
         step = (
@@ -403,6 +453,7 @@ def plan_changes(
     cards: dict[int, Card],
     today: str,
     orphans: bool = True,
+    acked: frozenset | set = frozenset(),
 ) -> tuple[list[Change], list[str]]:
     """The writes that make the cards match the discussions, and notes. Pure.
 
@@ -417,13 +468,16 @@ def plan_changes(
                 f"#{d.number}: {d.comment_count} comments, only the newest 100 are read"
             )
         card = cards.get(d.number)
-        wanted = derive(d, today, card.next_step if card else None)
+        wanted = derive(d, today, card.next_step if card else None, acked)
         title = card_title(d)
         source = f"{SOURCE_PREFIX}{d.number}"
         values = dict(wanted.values)
         if wanted.next_step:
             values[NEXT_FIELD] = wanted.next_step
         if card is None:
+            # A new card has no date to clear.
+            if not values[ANSWER_FIELD]:
+                del values[ANSWER_FIELD]
             # Typ and Quelle first: if a later write fails, the half-made card
             # is still recognised as this discussion's and is not made again.
             values = {
@@ -451,6 +505,7 @@ def plan_changes(
             WAITING_FIELD: card.waiting,
             EVENT_FIELD: card.event,
             DATE_FIELD: card.changed,
+            ANSWER_FIELD: card.since,
             NEXT_FIELD: card.next_step or "",
         }
         diff = {k: v for k, v in values.items() if (current[k] or "") != v}
@@ -550,6 +605,8 @@ def card_from_node(node: dict) -> Card | None:
                 n["login"] for n in (content.get("assignees") or {}).get("nodes", [])
             )
         ),
+        # A board without the date field answers null: read as empty.
+        since=name("since", "date"),
     )
 
 
@@ -623,15 +680,14 @@ def apply_change(
             )
     for name, value in change.values.items():
         field = fields.get(name)
+        if field is None and name == ANSWER_FIELD:
+            # The project sync's sweep creates this field; until then go on.
+            print(f"::warning::Project field '{ANSWER_FIELD}' not found, skipped")
+            continue
         if field is None:
             raise RuntimeError(f"The board has no field '{name}'")
-        ps.run_graphql(
-            ps.SET_VALUE_MUTATION,
-            project=project_id,
-            item=item_id,
-            field=field["id"],
-            value=ps.to_field_value(name, field, value),
-        )
+        # Sets the value, or clears the field when the value is empty.
+        ps.write_value(project_id, item_id, name, field, value)
 
 
 def describe(change: Change) -> str:
@@ -645,6 +701,7 @@ def describe(change: Change) -> str:
         WAITING_FIELD: card.waiting,
         EVENT_FIELD: card.event,
         DATE_FIELD: card.changed,
+        ANSWER_FIELD: card.since,
         NEXT_FIELD: card.next_step,
         SYNCED_FIELD: None,
         TYPE_FIELD: card.typ,
@@ -690,8 +747,10 @@ def cmd_sync(
     else:
         discussions = load_discussions()
     listed = load_cards()
+    # Thumbs-ups count as answers; ask only about posts that are still open.
+    acked = ps.load_acks([i for d in discussions for i in pending_ids(d)])
     changes, plan_notes = plan_changes(
-        discussions, cards_by_number(listed), today, orphans=not event_run
+        discussions, cards_by_number(listed), today, orphans=not event_run, acked=acked
     )
     notes += plan_notes
     cutoff = fresh_cutoff(now or datetime.datetime.now(datetime.UTC))

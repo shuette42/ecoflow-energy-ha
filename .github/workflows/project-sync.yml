@@ -1,35 +1,92 @@
 name: Project Sync
 
-# Mirrors issue events onto the project board: what happened and when.
-# The built-in project workflows handle added, closed and reopened for the
-# Status field; this one adds edited issues, new comments and label changes,
-# and derives Status and "Wartet auf" from the labels.
+# What this does, in plain words.
+#
+# The project board shows, for every issue, who holds it, what it waits for and
+# since which day somebody outside the maintainers asked something that has not
+# been answered yet ("Antwort offen seit"). This workflow keeps the board in
+# step with the issues. It has two jobs:
+#
+# 1. reply: when somebody comments on an issue that waits for them (label
+#    needs-info), the issue is handed back: action:respond goes on first,
+#    needs-info comes off second. It never touches an issue that another label
+#    already claims. It uses only the built-in GITHUB_TOKEN with issues: write.
+# 2. sync: writes the board fields (event stamp, Status, "Wartet auf" and the
+#    date above). It uses a separate token with access to the board only. It
+#    runs also when job 1 failed or did not apply, so a failed hand-back never
+#    leaves the board stale. It also runs for a comment on a pull request,
+#    because the date is written there too.
+#
+# The two tokens never meet in one job. Nothing from a title, a body or a
+# comment reaches a shell: the jobs get the event name, the action, the node id
+# of the thread and the name of a label, and read everything else from GitHub
+# when they run. Twice a day (and on demand, and when this file or the script
+# changes on main) a sweep re-checks every open thread and repairs what a
+# missed event left behind. The date is always recomputed from who posted when,
+# never taken from the value on the board.
 
-# No workflow_dispatch on purpose: this run needs the payload of an issues or issue_comment event,
-# a manual run would start with empty event data. Re-run a failed run with `gh run rerun`.
 on:
   issues:
     types: [opened, edited, closed, reopened, labeled, unlabeled]
   issue_comment:
     types: [created]
+  schedule:
+    - cron: "15 5,17 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/project-sync.yml
+      - .github/tools/project_sync.py
 
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.issue.number }}
-  cancel-in-progress: false
+# Each job asks for what it needs.
+permissions: {}
 
 jobs:
-  sync:
-    name: Sync issue to project
+  reply:
+    name: Hand the issue back after a reply
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Pull requests share the issue_comment trigger and are not tracked here.
-    if: github.repository == 'shuette42/ecoflow-energy-ha' && !github.event.issue.pull_request
+    timeout-minutes: 5
+    # Pull requests share the issue_comment trigger and are not handled here.
+    if: >-
+      github.repository == 'shuette42/ecoflow-energy-ha'
+      && github.event_name == 'issue_comment'
+      && !github.event.issue.pull_request
+    permissions:
+      contents: read
+      issues: write
+    # One entry per issue. A newer comment waits for the running job and then
+    # reads the live state; a label event on the other job never pushes it out.
+    concurrency:
+      group: project-sync-reply-${{ github.event.issue.number }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+          sparse-checkout: .github/tools
+      - name: Swap needs-info for action:respond
+        run: python3 .github/tools/project_sync.py reply
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
+
+  sync:
+    name: Sync issue to project
+    needs: reply
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Runs when reply failed or was skipped as well.
+    if: always() && github.repository == 'shuette42/ecoflow-energy-ha'
+    permissions:
+      contents: read
+    concurrency:
+      group: project-sync-board-${{ github.event.issue.number || 'all' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
           sparse-checkout: .github/tools
       - name: Update project item
         run: python3 .github/tools/project_sync.py

@@ -216,10 +216,19 @@ def set_field(number: int, field: str, value: str) -> int:
     issue = load_issue(number, project_id)
 
     # Labels decide Status whenever plan_status says anything. "Wartet auf" is
-    # only decided by a claim label: under needs-info a hand-set reason stays.
+    # decided by a claim label, and by any label whose plan_status wait differs
+    # from the value asked for (waiting-release, a leftover Release under
+    # needs-info): the next sync would undo that write. Under needs-info a
+    # hand-set reason like Hardwaredaten stays.
+    planned_wait = dict(ps.plan_status(issue["labels"], value, "sync")).get(
+        ps.WAITING_FIELD, value
+    )
     decided = (
         field == ps.STATUS_FIELD and ps.plan_status(issue["labels"], None, "sync")
-    ) or (field == ps.WAITING_FIELD and any(map(ps.is_claim_label, issue["labels"])))
+    ) or (
+        field == ps.WAITING_FIELD
+        and (any(map(ps.is_claim_label, issue["labels"])) or planned_wait != value)
+    )
     if decided:
         raise RuntimeError(
             f"#{number} carries labels that decide '{field}' "

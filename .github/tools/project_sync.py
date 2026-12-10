@@ -10,10 +10,15 @@ derives Status and "Wartet auf" from the issue's labels.
 The labels are the source and the board follows them. Triage and the maintainer
 only ever set labels, so whoever changes a label has changed the board.
 
-It never writes to the issue itself, so it cannot trigger itself.
+It also keeps the date "Antwort offen seit": the UTC day of the first post by
+somebody outside the maintainers that nobody has answered yet. The date is
+always recomputed from who posted when (logins and times only) and never from
+the value on the board, so every run repairs the one before. A scheduled sweep
+checks all open threads and every card that still has a date.
 
 Everything the event carries arrives through environment variables. Nothing
-user-controlled (title, body, comment text) is read or interpolated.
+user-controlled (title, body, comment text) is read or interpolated, and no
+query asks for it.
 """
 
 from __future__ import annotations
@@ -23,9 +28,26 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable, Iterator
+from typing import NamedTuple
 
 PROJECT_OWNER = "shuette42"
 PROJECT_NUMBER = 2
+REPO_NAME = "ecoflow-energy-ha"
+
+# Logins whose posts count as our word, and whose thumbs-up counts as "seen".
+MAINTAINERS = frozenset({"shuette42", "shuette42-bot"})
+ACK_LOGIN = "shuette42"
+
+ANSWER_FIELD = "Antwort offen seit"
+# Closed threads only count posts from this day on, so old threads stay quiet.
+CLOSED_FROM = "2026-12-10"
+CLOSED_WINDOW_DAYS = 60
+# A scheduled sweep is red only for a question older than this and still undated.
+MISSED_AFTER_MINUTES = 60
+SWEEP_EVENTS = frozenset({"schedule", "workflow_dispatch", "push"})
+VIEW_NAME = "Antwort offen"
+VIEW_FILTER = f'has:"{ANSWER_FIELD}"'
 
 # Board field names. The board itself is German, so the values stay German.
 EVENT_FIELD = "Letztes Ereignis"
@@ -64,6 +86,8 @@ IN_PROGRESS = "in-progress"
 SHIP_READY = "ship-ready"
 ANALYSIS_READY = "analysis-ready"
 NEEDS_INFO = "needs-info"
+WAITING_RELEASE = "waiting-release"
+RESPOND = "action:respond"
 ACTION_PREFIX = "action:"
 
 
@@ -90,15 +114,21 @@ def plan_status(
     2. ship-ready         -> Auslieferung, waiting for the maintainer's approval
     3. any action: label  -> Bereit, the maintainer owes the next step
     4. analysis-ready     -> Review, waiting for the maintainer's decision
-    5. needs-info         -> Wartet, on what the board already names
-                             (Hardwaredaten, Release, ...) or else the reporter
-    6. a claim label was just removed and none of the above holds
-                          -> Wartet, as in rule 5: our step is done
+    5. waiting-release    -> Wartet, on the release
+    6. needs-info         -> Wartet, on what the board already names
+                             (Hardwaredaten, ...) or else the reporter; a
+                             leftover "Release" without the label is the reporter
+    7. a claim label was just removed and none of the above holds
+                          -> Wartet, as in rule 6: our step is done
 
     Anything else returns nothing, so a value set by hand on the board stays.
     """
     names = set(labels)
-    named_wait = waiting_on if waiting_on and waiting_on != NO_WAIT else "Reporter"
+    named_wait = (
+        waiting_on
+        if waiting_on and waiting_on not in (NO_WAIT, "Release")
+        else "Reporter"
+    )
     if IN_PROGRESS in names:
         return [(STATUS_FIELD, "In Arbeit"), (WAITING_FIELD, NO_WAIT)]
     if SHIP_READY in names:
@@ -107,6 +137,8 @@ def plan_status(
         return [(STATUS_FIELD, "Bereit"), (WAITING_FIELD, NO_WAIT)]
     if ANALYSIS_READY in names:
         return [(STATUS_FIELD, "Review"), (WAITING_FIELD, "Freigabe")]
+    if WAITING_RELEASE in names:
+        return [(STATUS_FIELD, "Wartet"), (WAITING_FIELD, "Release")]
     if NEEDS_INFO in names:
         return [(STATUS_FIELD, "Wartet"), (WAITING_FIELD, named_wait)]
     if action == "unlabeled" and is_claim_label(label_name):
@@ -138,21 +170,110 @@ mutation($project: ID!, $content: ID!) {
 }
 """
 
-ISSUE_QUERY = """
-query($id: ID!) {
-  node(id: $id) {
-    ... on Issue {
-      state
-      labels(first: 50) { nodes { name } }
-      projectItems(first: 20) {
-        nodes {
-          project { id }
-          fieldValueByName(name: "Wartet auf") {
-            ... on ProjectV2ItemFieldSingleSelectValue { name }
-          }
-        }
+AUTHOR = "author { login __typename }"
+THREAD_PARTS = f"""
+  id number state closedAt createdAt {AUTHOR}
+  labels(first: 50) {{ nodes {{ name }} }}
+  comments(last: 100) {{ nodes {{ id createdAt {AUTHOR} }} }}
+"""
+REVIEW_PARTS = f"reviews(last: 50) {{ nodes {{ id createdAt {AUTHOR} }} }}"
+# Only our own card on the board is read, and only three of its values.
+BOARD_PARTS = """
+  projectItems(first: 20) {
+    nodes {
+      id
+      project { id }
+      status: fieldValueByName(name: "Status") {
+        ... on ProjectV2ItemFieldSingleSelectValue { name }
+      }
+      wait: fieldValueByName(name: "Wartet auf") {
+        ... on ProjectV2ItemFieldSingleSelectValue { name }
+      }
+      since: fieldValueByName(name: "Antwort offen seit") {
+        ... on ProjectV2ItemFieldDateValue { date }
       }
     }
+  }
+"""
+
+ACKS_QUERY = """
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on Reactable {
+      id
+      reactions(content: THUMBS_UP, first: 100) { nodes { user { login } } }
+    }
+  }
+}
+"""
+
+PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+ISSUES_QUERY = f"""
+query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime,
+      $cursor: String) {{
+  repository(owner: $owner, name: $name) {{
+    issues(first: 100, after: $cursor, states: $states, filterBy: {{since: $since}}) {{
+      nodes {{ id }} {PAGE_INFO}
+    }}
+  }}
+}}
+"""
+PRS_QUERY = f"""
+query($owner: String!, $name: String!, $states: [PullRequestState!], $cursor: String) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequests(first: 100, after: $cursor, states: $states) {{
+      nodes {{ id }} {PAGE_INFO}
+    }}
+  }}
+}}
+"""
+ITEMS_QUERY = f"""
+query($owner: String!, $number: Int!, $cursor: String) {{
+  user(login: $owner) {{
+    projectV2(number: $number) {{
+      items(first: 100, after: $cursor) {{
+        nodes {{
+          content {{ ... on Issue {{ id }} ... on PullRequest {{ id }} }}
+          since: fieldValueByName(name: "{ANSWER_FIELD}") {{
+            ... on ProjectV2ItemFieldDateValue {{ date }}
+          }}
+        }}
+        {PAGE_INFO}
+      }}
+    }}
+  }}
+}}
+"""
+
+CLEAR_VALUE_MUTATION = """
+mutation($project: ID!, $item: ID!, $field: ID!) {
+  clearProjectV2ItemFieldValue(
+    input: {projectId: $project, itemId: $item, fieldId: $field}
+  ) {
+    projectV2Item { id }
+  }
+}
+"""
+CREATE_FIELD_MUTATION = """
+mutation($project: ID!, $name: String!) {
+  createProjectV2Field(input: {projectId: $project, dataType: DATE, name: $name}) {
+    projectV2Field { ... on ProjectV2Field { id } }
+  }
+}
+"""
+VIEWS_QUERY = """
+query($project: ID!) {
+  node(id: $project) {
+    ... on ProjectV2 { views(first: 50) { nodes { id filter } } }
+  }
+}
+"""
+CREATE_VIEW_MUTATION = """
+mutation($project: ID!, $name: String!, $filter: String!) {
+  createProjectV2View(
+    input: {projectId: $project, name: $name, layout: TABLE_LAYOUT, filter: $filter}
+  ) {
+    projectV2View { id }
   }
 }
 """
@@ -240,18 +361,188 @@ def to_field_value(field_name: str, field: dict, value: str) -> dict:
     return {"singleSelectOptionId": option_id}
 
 
-def read_issue(
-    issue_node_id: str, project_id: str
-) -> tuple[str, list[str], str | None]:
-    """Return the issue's state, its label names and its current "Wartet auf"."""
-    data = run_graphql(ISSUE_QUERY, id=issue_node_id)
-    issue = data.get("node") or {}
-    labels = [n["name"] for n in (issue.get("labels") or {}).get("nodes", []) if n]
-    waiting_on = None
-    for item in (issue.get("projectItems") or {}).get("nodes", []):
+def write_value(
+    project_id: str, item_id: str, name: str, field: dict, value: str
+) -> None:
+    """Set a field value, or clear the field when the value is empty."""
+    if value:
+        run_graphql(
+            SET_VALUE_MUTATION,
+            project=project_id,
+            item=item_id,
+            field=field["id"],
+            value=to_field_value(name, field, value),
+        )
+    else:
+        run_graphql(
+            CLEAR_VALUE_MUTATION, project=project_id, item=item_id, field=field["id"]
+        )
+
+
+def run_gh(args: list[str]) -> None:
+    """Run one gh command as an argument list (no shell) against this repository."""
+    result = subprocess.run(
+        ["gh", *args, "-R", f"{PROJECT_OWNER}/{REPO_NAME}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args[:2])} failed: {result.stderr.strip()}")
+
+
+# --- Who spoke when ---------------------------------------------------------
+# Times are UTC strings like 2026-12-10T09:00:00Z, so they compare as text.
+
+
+class Post(NamedTuple):
+    id: str
+    at: str
+    login: str
+
+
+def parse_posts(node: dict) -> list[Post]:
+    """Opening post, comments and reviews of a thread, oldest first, bots dropped.
+
+    A deleted account has no login and counts as outside.
+    """
+    nodes = [node]
+    for key in ("comments", "reviews"):
+        nodes += (node.get(key) or {}).get("nodes", [])
+    posts = []
+    for n in nodes:
+        who = (n or {}).get("author") or {}
+        login = who.get("login", "")
+        if n and (who.get("__typename") != "Bot" or login in MAINTAINERS):
+            posts.append(Post(n["id"], n["createdAt"], login))
+    return sorted(posts, key=lambda p: p.at)
+
+
+def unanswered(
+    posts: list[Post], closed_at: str | None, acked: frozenset | set = frozenset()
+) -> list[Post]:
+    """Outside posts after the latest answer.
+
+    An answer is one of our posts, a post carrying our thumbs-up, or the closing
+    of the thread. A closed thread only counts posts from CLOSED_FROM on.
+    """
+    marks = [p.at for p in posts if p.login in MAINTAINERS or p.id in acked]
+    if closed_at is not None:
+        marks += [closed_at, f"{CLOSED_FROM}T00:00:00Z"]
+    cutoff = max(marks, default="")
+    return [p for p in posts if p.login not in MAINTAINERS and p.at > cutoff]
+
+
+def answer_open_since(
+    posts: list[Post], closed_at: str | None, acked: frozenset | set
+) -> str | None:
+    """UTC day of the first outside post nobody answered, else None."""
+    pending = unanswered(posts, closed_at, acked)
+    return pending[0].at[:10] if pending else None
+
+
+def load_acks(ids: list[str]) -> set[str]:
+    """Ids among `ids` that carry a thumbs-up by the maintainer (by login)."""
+    acked: set[str] = set()
+    for start in range(0, len(ids), 100):
+        for n in run_graphql(ACKS_QUERY, ids=ids[start : start + 100])["nodes"]:
+            reactions = ((n or {}).get("reactions") or {}).get("nodes", [])
+            if any((r.get("user") or {}).get("login") == ACK_LOGIN for r in reactions):
+                acked.add(n["id"])
+    return acked
+
+
+class Thread(NamedTuple):
+    kind: str
+    id: str
+    number: int
+    state: str
+    closed_at: str | None
+    labels: list[str]
+    posts: list[Post]
+    item_id: str | None = None
+    status: str | None = None
+    waiting_on: str | None = None
+    since: str | None = None
+
+
+def thread_query(with_board: bool) -> str:
+    board = BOARD_PARTS if with_board else ""
+    return (
+        "query($id: ID!) { node(id: $id) { __typename "
+        f"... on Issue {{ {THREAD_PARTS} {board} }} "
+        f"... on PullRequest {{ {THREAD_PARTS} {REVIEW_PARTS} {board} }} }} }}"
+    )
+
+
+def load_thread(node_id: str, project_id: str | None = None) -> Thread:
+    """Read an issue or pull request live (and our card when a project id is given)."""
+    node = (
+        run_graphql(thread_query(project_id is not None), id=node_id).get("node") or {}
+    )
+    state = node.get("state", "")
+    card: dict = {}
+    for item in (node.get("projectItems") or {}).get("nodes", []):
         if item and (item.get("project") or {}).get("id") == project_id:
-            waiting_on = (item.get("fieldValueByName") or {}).get("name")
-    return issue.get("state", ""), labels, waiting_on
+            card = item
+    return Thread(
+        kind=node.get("__typename", ""),
+        id=node_id,
+        number=node.get("number", 0),
+        state=state,
+        closed_at=None if state == "OPEN" else (node.get("closedAt") or ""),
+        labels=[n["name"] for n in (node.get("labels") or {}).get("nodes", []) if n],
+        posts=parse_posts(node) if node else [],
+        item_id=card.get("id"),
+        status=(card.get("status") or {}).get("name"),
+        waiting_on=(card.get("wait") or {}).get("name"),
+        since=(card.get("since") or {}).get("date"),
+    )
+
+
+def open_post(thread: Thread) -> Post | None:
+    """The first outside post nobody answered. A finished pull request has none."""
+    if thread.kind == "PullRequest" and thread.state != "OPEN":
+        return None
+    pending = unanswered(thread.posts, thread.closed_at)
+    if not pending:
+        return None
+    acked = load_acks([p.id for p in pending])
+    still = unanswered(thread.posts, thread.closed_at, acked)
+    return still[0] if still else None
+
+
+# --- The label swap ---------------------------------------------------------
+
+
+def hand_back(node_id: str) -> int:
+    """After an outside comment on a needs-info issue, hand it back to us.
+
+    Adds action:respond first and removes needs-info second, so an interrupted
+    run leaves the issue visible and the next comment finishes the swap. It never
+    touches waiting-release and never acts beside another claim label. Returns the
+    number of label edits.
+    """
+    thread = load_thread(node_id)
+    if (
+        thread.kind != "Issue"
+        or thread.state != "OPEN"
+        or NEEDS_INFO not in thread.labels
+        or {n for n in thread.labels if is_claim_label(n)} - {RESPOND}
+        or open_post(thread) is None
+    ):
+        return 0
+    number = str(thread.number)
+    edits = 0
+    if RESPOND not in thread.labels:
+        run_gh(["issue", "edit", number, "--add-label", RESPOND])
+        edits += 1
+    run_gh(["issue", "edit", number, "--remove-label", NEEDS_INFO])
+    print(f"Issue #{number}: needs-info handed back with {RESPOND}")
+    return edits + 1
+
+
+# --- One event --------------------------------------------------------------
 
 
 def sync(
@@ -271,9 +562,9 @@ def sync(
 
     # A closed issue gets its Status from the built-in workflow; the labels it
     # still carries say nothing about who holds it.
-    state, labels, waiting_on = read_issue(issue_node_id, project_id)
-    if state == "OPEN":
-        updates += plan_status(labels, waiting_on, action, label_name)
+    thread = load_thread(issue_node_id, project_id)
+    if thread.kind == "Issue" and thread.state == "OPEN":
+        updates += plan_status(thread.labels, thread.waiting_on, action, label_name)
 
     # The two stamp fields are the point of this workflow: when they are missing
     # the run must fail loudly instead of looking like it worked.
@@ -284,6 +575,19 @@ def sync(
                 "create it before enabling this workflow"
             )
 
+    post = open_post(thread)
+    day = post.at[:10] if post else ""
+    if thread.kind == "PullRequest":
+        # A pull request gets only the date, and a card only when it is set.
+        updates = []
+        if not day and thread.item_id is None:
+            print("Pull request without an open question: no card")
+            return 0
+    if ANSWER_FIELD not in fields:
+        print(f"::warning::Project field '{ANSWER_FIELD}' not found, the sweep adds it")
+    elif day != (thread.since or ""):
+        updates.append((ANSWER_FIELD, day))
+
     added = run_graphql(ADD_ITEM_MUTATION, project=project_id, content=issue_node_id)
     item_id = added["addProjectV2ItemById"]["item"]["id"]
 
@@ -293,23 +597,199 @@ def sync(
         if field is None:
             print(f"::warning::Project field '{name}' not found, skipped")
             continue
-        run_graphql(
-            SET_VALUE_MUTATION,
-            project=project_id,
-            item=item_id,
-            field=field["id"],
-            value=to_field_value(name, field, value),
-        )
+        write_value(project_id, item_id, name, field, value)
         written += 1
     print(f"Wrote {written} field(s) for {event_name}/{action}")
     return written
 
 
-def main() -> int:
+# --- The sweep ----------------------------------------------------------------
+
+
+def _pages(query: str, pick: Callable[[dict], dict], **variables: object) -> Iterator:
+    cursor = None
+    while True:
+        connection = pick(run_graphql(query, cursor=cursor, **variables))
+        yield from connection["nodes"]
+        if not connection["pageInfo"]["hasNextPage"]:
+            return
+        cursor = connection["pageInfo"]["endCursor"]
+
+
+def _stamp(moment: datetime.datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def thread_ids(project_id: str, fields: dict, now: datetime.datetime) -> list[str]:
+    """Every thread the sweep looks at: open ones, recently closed ones, dated cards."""
+    since = max(
+        _stamp(now - datetime.timedelta(days=CLOSED_WINDOW_DAYS)),
+        f"{CLOSED_FROM}T00:00:00Z",
+    )
+    repo = {"owner": PROJECT_OWNER, "name": REPO_NAME}
+    ids = [
+        n["id"]
+        for n in _pages(
+            ISSUES_QUERY, lambda d: d["repository"]["issues"], states=["OPEN"], **repo
+        )
+    ]
+    ids += [
+        n["id"]
+        for n in _pages(
+            ISSUES_QUERY,
+            lambda d: d["repository"]["issues"],
+            states=["CLOSED"],
+            since=since,
+            **repo,
+        )
+    ]
+    ids += [
+        n["id"]
+        for n in _pages(
+            PRS_QUERY,
+            lambda d: d["repository"]["pullRequests"],
+            states=["OPEN"],
+            **repo,
+        )
+    ]
+    if ANSWER_FIELD in fields:
+        for n in _pages(
+            ITEMS_QUERY,
+            lambda d: d["user"]["projectV2"]["items"],
+            owner=PROJECT_OWNER,
+            number=PROJECT_NUMBER,
+        ):
+            if (n.get("content") or {}).get("id") and (n.get("since") or {}).get(
+                "date"
+            ):
+                ids.append(n["content"]["id"])
+    return list(dict.fromkeys(ids))
+
+
+def plan_thread(
+    node_id: str, project_id: str
+) -> tuple[Thread, Post | None, list[tuple[str, str]]]:
+    """Read one thread and return what its card should change."""
+    thread = load_thread(node_id, project_id)
+    post = open_post(thread)
+    changes: list[tuple[str, str]] = []
+    if thread.kind == "Issue" and thread.state == "OPEN":
+        planned = dict(plan_status(thread.labels, thread.waiting_on, "sync"))
+        for name, current in (
+            (STATUS_FIELD, thread.status),
+            (WAITING_FIELD, thread.waiting_on),
+        ):
+            if planned.get(name) not in (None, current):
+                changes.append((name, planned[name]))
+    day = post.at[:10] if post else ""
+    if day != (thread.since or ""):
+        changes.append((ANSWER_FIELD, day))
+    return thread, post, changes
+
+
+def apply_changes(
+    project_id: str, fields: dict, thread: Thread, changes: list[tuple[str, str]]
+) -> None:
+    item_id = thread.item_id
+    if item_id is None:
+        added = run_graphql(ADD_ITEM_MUTATION, project=project_id, content=thread.id)
+        item_id = added["addProjectV2ItemById"]["item"]["id"]
+        if thread.kind == "Issue":
+            changes = [*NEW_ISSUE_DEFAULTS.items(), *changes]
+    for name, value in changes:
+        if name in fields:
+            write_value(project_id, item_id, name, fields[name], value)
+
+
+def ensure_field(project_id: str, fields: dict) -> bool:
+    """Create the date field when it is missing (only the sweep calls this)."""
+    if ANSWER_FIELD in fields:
+        return False
+    run_graphql(CREATE_FIELD_MUTATION, project=project_id, name=ANSWER_FIELD)
+    return True
+
+
+def ensure_view(project_id: str) -> None:
+    """Add a table view filtered on the date, unless one with that filter exists."""
+    views = run_graphql(VIEWS_QUERY, project=project_id)["node"]["views"]["nodes"]
+    if not any(v.get("filter") == VIEW_FILTER for v in views):
+        run_graphql(
+            CREATE_VIEW_MUTATION, project=project_id, name=VIEW_NAME, filter=VIEW_FILTER
+        )
+
+
+def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
+    """Bring every card's date, Status and "Wartet auf" in line with the threads.
+
+    Returns the exit code: 1 when a thread could not be handled, or when `loud`
+    and an issue had a question older than an hour and no date (an event was
+    missed; the sweep repairs it first and then ends red).
+    """
+    now = now or datetime.datetime.now(datetime.UTC)
+    project_id, fields = load_project()
+    created = False
+    if apply:
+        created = ensure_field(project_id, fields)
+        if created:
+            _, fields = load_project()
+    else:
+        created = ANSWER_FIELD not in fields
+    stale = _stamp(now - datetime.timedelta(minutes=MISSED_AFTER_MINUTES))
+    failed, missed, changed = 0, [], 0
+    ids = thread_ids(project_id, fields, now)
+    for node_id in ids:
+        try:
+            thread, post, changes = plan_thread(node_id, project_id)
+            if changes and apply:
+                # Read again right before writing: a comment may have arrived.
+                thread, post, changes = plan_thread(node_id, project_id)
+            if not changes:
+                continue
+            current = {
+                STATUS_FIELD: thread.status,
+                WAITING_FIELD: thread.waiting_on,
+                ANSWER_FIELD: thread.since,
+            }
+            for name, value in changes:
+                old = current[name] or "empty"
+                print(f"#{thread.number} {name}: {old} -> {value or 'empty'}")
+            changed += len(changes)
+            if apply:
+                apply_changes(project_id, fields, thread, changes)
+            if (
+                post
+                and thread.kind == "Issue"
+                and thread.since is None
+                and post.at < stale
+            ):
+                missed.append((thread.number, post.at[:10]))
+        except (RuntimeError, KeyError) as err:
+            failed += 1
+            print(f"::error::thread {node_id} failed: {err}")
+    if apply:
+        ensure_view(project_id)
+    print(f"Checked {len(ids)} thread(s): {changed} change(s), {failed} failed")
+    if loud and not created:
+        for number, day in missed:
+            print(
+                f"::error::issue #{number}: unanswered since {day} had no date "
+                "(an event was missed, or the date was cleared by hand); repaired"
+            )
+    return 1 if failed or (loud and not created and missed) else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
     today = datetime.datetime.now(datetime.UTC).date().isoformat()
     try:
+        if args[:1] == ["reply"]:
+            hand_back(os.environ["ISSUE_NODE_ID"])
+            return 0
+        event = os.environ["EVENT_NAME"]
+        if event in SWEEP_EVENTS:
+            return sweep(True, event == "schedule")
         sync(
-            os.environ["EVENT_NAME"],
+            event,
             os.environ["EVENT_ACTION"],
             os.environ["ISSUE_NODE_ID"],
             today,
