@@ -12,6 +12,8 @@ See the [README](README.md) for installation and configuration instructions.
 
 An issue is work that is open right now: a bug, or work that is scheduled. An idea becomes an issue once there is data, someone with the hardware to test it, and the work is scheduled. The issue is then opened from the Discussion.
 
+If users want different things, the question goes to a Discussion where the community settles it, and we help with what is technically possible.
+
 ## How an issue ends
 
 - It closes when you confirm the fix or the feature.
