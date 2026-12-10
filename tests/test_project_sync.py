@@ -75,6 +75,7 @@ ME = "shuette42"
 OPENED = "2026-12-08T10:00:00Z"
 NOW = datetime.datetime(2026, 12, 10, 12, 0, tzinfo=datetime.UTC)
 ANSWER = "Antwort offen seit"
+REPO = "shuette42/ecoflow-energy-ha"
 
 
 def author(login: str | None) -> dict | None:
@@ -93,8 +94,13 @@ def make_thread(
     opened: tuple = (OPENED, "reporter"),
     comments: tuple | list = (),
     card: dict | None = None,
+    reviews: tuple | list = (),
 ) -> dict:
-    """One issue or pull request as the thread query returns it."""
+    """One issue or pull request as the thread query returns it.
+
+    reviews: (submitted at or None for a draft, login) pairs. The query aliases
+    submittedAt to createdAt, so a draft arrives with createdAt null.
+    """
     items: list[dict] = [
         {"id": "OTHER_ITEM", "project": {"id": "OTHER"}, "wait": {"name": "Keine"}}
     ]
@@ -102,6 +108,7 @@ def make_thread(
         items.append(
             {
                 "id": "ITEM",
+                "isArchived": bool(card.get("archived")),
                 "project": {"id": "PROJECT"},
                 "status": {"name": card["status"]} if card.get("status") else None,
                 "wait": {"name": card["wait"]} if card.get("wait") else None,
@@ -123,15 +130,79 @@ def make_thread(
                 for i, (at, who) in enumerate(comments)
             ]
         },
-        "reviews": {"nodes": []},
+        "reviews": {
+            "nodes": [
+                {"id": f"{node_id}_R{i}", "createdAt": at, "author": author(who)}
+                for i, (at, who) in enumerate(reviews)
+            ]
+        },
         "projectItems": {"nodes": items},
     }
+
+
+# Input keys of each mutation as the live schema lists them (introspected
+# 2026-12-10 with __type(name: "<Name>Input") { inputFields { name } }). A
+# mutation that sends a key outside its set is refused by GitHub.
+LIVE_INPUT_KEYS = {
+    "createProjectV2View": {
+        "clientMutationId",
+        "projectId",
+        "name",
+        "layout",
+        "configuration",
+    },
+    "updateProjectV2View": {
+        "clientMutationId",
+        "viewId",
+        "name",
+        "layout",
+        "filter",
+        "configuration",
+    },
+    "unarchiveProjectV2Item": {"clientMutationId", "projectId", "itemId"},
+    "updateProjectV2ItemFieldValue": {
+        "clientMutationId",
+        "projectId",
+        "itemId",
+        "fieldId",
+        "value",
+    },
+    "clearProjectV2ItemFieldValue": {
+        "clientMutationId",
+        "projectId",
+        "itemId",
+        "fieldId",
+    },
+    "createProjectV2Field": {
+        "clientMutationId",
+        "projectId",
+        "dataType",
+        "name",
+        "singleSelectOptions",
+        "multiSelectOptions",
+        "iterationConfiguration",
+    },
+    "addProjectV2ItemById": {"clientMutationId", "projectId", "contentId"},
+}
+
+
+def check_input_keys(query: str) -> None:
+    """Fail when a mutation sends an input key the live schema does not have."""
+    match = re.search(r"(\w+)\(\s*input:\s*\{([^}]*)\}", query)
+    if match is None:
+        return
+    name, body = match.groups()
+    assert name in LIVE_INPUT_KEYS, f"mutation {name} has no pinned schema keys"
+    sent = set(re.findall(r"(\w+):", body))
+    assert sent <= LIVE_INPUT_KEYS[name], f"{name} sends {sent - LIVE_INPUT_KEYS[name]}"
 
 
 def kind_of(query: str) -> str:
     for needle, kind in (
         ("createProjectV2Field", "field_create"),
         ("createProjectV2View", "view_create"),
+        ("updateProjectV2View", "view_update"),
+        ("unarchiveProjectV2Item", "unarchive"),
         ("views(first", "views"),
         ("clearProjectV2ItemFieldValue", "clear"),
         ("updateProjectV2ItemFieldValue", "set"),
@@ -170,24 +241,33 @@ class FakeGraphQL:
         self.calls: list[tuple[str, dict]] = []
         self.snapshots: dict[str, list[dict]] = {}
         self.broken: set[str] = set()
+        self.broken_error: type[Exception] = RuntimeError
         self.lists: dict[tuple[str, str], list[list[str]]] = {}
         self.item_list: list[str] = []
         self.views: list[dict] = []
         self.acks: dict[str, list[str]] = {}
         self.loaded: list[str] = []
+        self.foreign_items: list[str] = []
+        self.view_error: str | None = None
 
-    def __call__(self, query: str, **variables: object) -> dict:
+    def __call__(self, query: str, **variables: Any) -> dict:
         self.calls.append((query, variables))
         kind = kind_of(query)
+        check_input_keys(query)
         if kind == "field_create":
-            self.project["fields"]["nodes"].append(
-                {"id": "F_ANS", "name": ANSWER, "dataType": "DATE"}
-            )
-            return {"createProjectV2Field": {"projectV2Field": {"id": "F_ANS"}}}
+            # The board lists the new field only on a later read, as the real one
+            # does for a moment: the caller must use the id of this answer.
+            return {"createProjectV2Field": {"projectV2Field": {"id": "F_NEW"}}}
         if kind == "views":
             return {"node": {"views": {"nodes": self.views}}}
+        if kind in ("view_create", "view_update") and self.view_error:
+            raise RuntimeError(self.view_error)
         if kind == "view_create":
-            return {"createProjectV2View": {"projectV2View": {"id": "V"}}}
+            return {"createProjectV2View": {"projectV2View": {"id": "V_NEW"}}}
+        if kind == "view_update":
+            return {"updateProjectV2View": {"projectV2View": {"id": "V"}}}
+        if kind == "unarchive":
+            return {"unarchiveProjectV2Item": {"item": {"id": "ITEM"}}}
         if kind == "clear":
             return {"clearProjectV2ItemFieldValue": {"projectV2Item": {"id": "ITEM"}}}
         if kind == "add":
@@ -209,10 +289,26 @@ class FakeGraphQL:
                 ]
             }
         if kind == "items":
-            nodes = [
-                {"content": {"id": i}, "since": {"date": "2026-12-01"}}
-                for i in self.item_list
-            ] + [{"content": {}, "since": {"date": "2026-12-01"}}]
+            nodes = (
+                [
+                    {
+                        "content": {"id": i, "repository": {"nameWithOwner": REPO}},
+                        "since": {"date": "2026-12-01"},
+                    }
+                    for i in self.item_list
+                ]
+                + [
+                    {
+                        "content": {
+                            "id": i,
+                            "repository": {"nameWithOwner": "someone/else"},
+                        },
+                        "since": {"date": "2026-12-01"},
+                    }
+                    for i in self.foreign_items
+                ]
+                + [{"content": {}, "since": {"date": "2026-12-01"}}]
+            )
             page = {"nodes": nodes, "pageInfo": {"hasNextPage": False}}
             return {"user": {"projectV2": {"items": page}}}
         if kind in ("issues", "prs"):
@@ -232,7 +328,7 @@ class FakeGraphQL:
         node_id = str(variables["id"])
         self.loaded.append(node_id)
         if node_id in self.broken:
-            raise RuntimeError("thread unreadable")
+            raise self.broken_error("thread unreadable")
         snaps = self.snapshots.get(node_id, [self.issue])
         return {"node": snaps.pop(0) if len(snaps) > 1 else snaps[0]}
 
@@ -333,8 +429,12 @@ def test_missing_default_field_is_skipped_but_stamps_still_land(monkeypatch, cap
 
 def test_unknown_option_name_is_an_error():
     field = {"id": "F", "type": "SINGLE_SELECT", "options": {"Neu": "O"}}
-    with pytest.raises(RuntimeError, match="no option 'Bearbeitet'"):
+    with pytest.raises(RuntimeError, match="Letztes Ereignis") as raised:
         project_sync.to_field_value("Letztes Ereignis", field, "Bearbeitet")
+    # The log is public: the field is named, no value and no option list.
+    assert "no option" in str(raised.value)
+    assert "Bearbeitet" not in str(raised.value)
+    assert "'Neu'" not in str(raised.value)
 
 
 def test_main_reports_failure_through_the_exit_code(monkeypatch, capsys):
@@ -362,7 +462,13 @@ def test_workflow_never_interpolates_event_text_into_the_shell():
     assert not any("${{" in block for block in run_blocks)
     assert "github.event.issue.title" not in text
     assert "github.event.issue.body" not in text
-    assert "github.event.comment" not in text
+    # The reply job may judge the comment's author type and login in its
+    # condition, but nothing of the comment reaches an environment or a command.
+    for job in workflow_jobs().values():
+        for step in job["steps"]:
+            assert "github.event.comment" not in str(step.get("env", {}))
+            assert "github.event.comment" not in str(step.get("run", ""))
+    assert "github.event.comment.body" not in text
 
 
 def workflow_jobs() -> dict[str, dict]:
@@ -401,6 +507,9 @@ def test_reply_runs_for_issue_comments_only_and_never_on_a_pull_request():
     assert "github.event_name == 'issue_comment'" in condition
     assert "!github.event.issue.pull_request" in condition
     assert "github.repository == 'shuette42/ecoflow-energy-ha'" in condition
+    # As the old reply workflow: no bot, and never the owner's own comment.
+    assert "github.event.comment.user.type != 'Bot'" in condition
+    assert "github.event.comment.user.login != github.repository_owner" in condition
 
 
 def test_sync_has_no_pull_request_condition_because_the_date_is_written_there():
@@ -531,7 +640,7 @@ def test_ship_ready_on_a_board_without_the_status_option_fails_loudly(monkeypatc
     ]
     fake = FakeGraphQL(nodes, labels=["ship-ready"])
     monkeypatch.setattr(project_sync, "run_graphql", fake)
-    with pytest.raises(RuntimeError, match="no option 'Auslieferung'"):
+    with pytest.raises(RuntimeError, match="'Status' has no option"):
         project_sync.sync("issues", "labeled", "ISSUE_NODE", "2026-10-08", "ship-ready")
 
 
@@ -883,7 +992,7 @@ def board(monkeypatch, *threads, pages=None, nodes=None) -> FakeGraphQL:
     return fake
 
 
-QUESTION = {"comments": [(D10_PM, "reporter")]}
+QUESTION: dict[str, Any] = {"comments": [(D10_PM, "reporter")]}
 
 
 def test_sweep_repairs_a_missed_question_and_stays_green_off_schedule(monkeypatch):
@@ -998,8 +1107,10 @@ def test_the_first_sweep_creates_field_then_view_and_stays_green(monkeypatch):
     assert project_sync.sweep(True, True, NOW) == 0
     kinds = fake.kinds()
     assert kinds.count("field_create") == 1
-    assert kinds[-1] == "view_create"
-    assert "F_ANS" in {w["field"] for w in fake.writes()}
+    assert kinds[-2:] == ["view_create", "view_update"]
+    # The id of the create answer is used, and the board is read only once.
+    assert "F_NEW" in {w["field"] for w in fake.writes()}
+    assert kinds.count("read") == 1
 
 
 def test_an_existing_view_with_the_filter_is_not_created_again(monkeypatch):
@@ -1018,6 +1129,311 @@ def test_closed_issues_are_listed_from_the_cutoff_day_on(monkeypatch):
     assert since == ["2026-12-10T00:00:00Z"]
 
 
+# --- reviews, closed pull requests, repairs ----------------------------------
+
+
+def test_reviews_are_asked_for_by_their_submit_time_parsed_and_sorted():
+    assert "createdAt: submittedAt" in project_sync.thread_query(False)
+    pr = make_thread(
+        "PR1",
+        9,
+        kind="PullRequest",
+        opened=(D8, "contrib"),
+        comments=[(D10_AM, "contrib")],
+        reviews=[(D9, ME), (None, "draft-writer")],
+    )
+    posts = project_sync.parse_posts(pr)
+    # The draft has no day and is dropped; the rest is in time order.
+    assert [(p.at, p.login) for p in posts] == [
+        (D8, "contrib"),
+        (D9, ME),
+        (D10_AM, "contrib"),
+    ]
+    # Our review answers the opening post, so the day is that of the next post.
+    assert project_sync.answer_open_since(posts, None, set()) == "2026-12-10"
+
+
+def test_a_closed_pull_request_counts_a_later_outside_comment_like_an_issue(
+    monkeypatch,
+):
+    pr = make_thread(
+        "PR1",
+        9,
+        kind="PullRequest",
+        state="MERGED",
+        closed_at=D10_AM,
+        card={"since": "2026-12-05"},
+        comments=[(D10_PM, "contrib")],
+    )
+    fake = board(monkeypatch, pr)
+    assert project_sync.sweep(True, False, NOW) == 0
+    assert [(w["field"], w["value"]) for w in fake.writes()] == [
+        ("F_ANS", {"date": "2026-12-10"})
+    ]
+
+
+def test_the_sweep_repairs_status_and_wait_from_the_labels(monkeypatch):
+    thread = make_thread(
+        "T1",
+        5,
+        labels=["action:respond"],
+        opened=(OPENED, ME),
+        card={"status": "Wartet", "wait": "Reporter"},
+    )
+    fake = board(monkeypatch, thread)
+    assert project_sync.sweep(True, False, NOW) == 0
+    values = {w["field"]: w["value"] for w in fake.writes()}
+    assert values == {
+        "F_STATUS": {"singleSelectOptionId": "S_Bereit"},
+        "F_WAIT": {"singleSelectOptionId": "W_Keine"},
+    }
+
+
+def test_the_event_sync_on_a_board_without_the_date_field_goes_on(monkeypatch, capsys):
+    nodes = [n for n in FIELD_NODES if n.get("name") != ANSWER]
+    fake = FakeGraphQL(nodes, opened_by="reporter")
+    monkeypatch.setattr(project_sync, "run_graphql", fake)
+    written = project_sync.sync("issue_comment", "created", "ISSUE_NODE", "2026-12-09")
+    assert written == 2
+    assert {w["field"] for w in fake.writes()} == {"F_EVENT", "F_DATE"}
+    assert "::warning::" in capsys.readouterr().out
+
+
+def test_the_event_sync_clears_the_date_on_a_pull_request_after_our_answer(
+    monkeypatch,
+):
+    fake = FakeGraphQL()
+    fake.issue = make_thread(
+        "ISSUE_NODE",
+        kind="PullRequest",
+        opened=(OPENED, "contrib"),
+        comments=[(D9, ME)],
+        card={"since": "2026-12-08"},
+    )
+    monkeypatch.setattr(project_sync, "run_graphql", fake)
+    project_sync.sync("issue_comment", "created", "ISSUE_NODE", "2026-12-09")
+    assert fake.kinds().count("clear") == 1
+    assert fake.writes() == []
+
+
+def test_a_scheduled_sweep_that_only_corrects_a_wrong_date_stays_green(monkeypatch):
+    thread = make_thread(
+        "T1", 5, opened=(OPENED, ME), card={"since": "2026-12-01"}, **QUESTION
+    )
+    fake = board(monkeypatch, thread)
+    fake.views = [{"id": "V", "name": "x", "filter": project_sync.VIEW_FILTER}]
+    assert project_sync.sweep(True, True, NOW) == 0
+    assert [w["value"] for w in fake.writes()] == [{"date": "2026-12-10"}]
+
+
+def test_two_open_posts_give_the_day_of_the_first_through_the_event_sync(monkeypatch):
+    fake = FakeGraphQL(opened_by="reporter")
+    fake.issue["comments"]["nodes"].append(
+        {"id": "C2", "createdAt": D9, "author": author("other")}
+    )
+    monkeypatch.setattr(project_sync, "run_graphql", fake)
+    project_sync.sync("issue_comment", "created", "ISSUE_NODE", "2026-12-09")
+    values = {w["field"]: w["value"] for w in fake.writes()}
+    assert values["F_ANS"] == {"date": "2026-12-08"}
+
+
+def test_cards_of_other_repositories_are_skipped_before_anything_is_read(monkeypatch):
+    ours = make_thread("T1", 5, opened=(OPENED, ME), card={"since": "2026-12-01"})
+    fake = board(monkeypatch, ours)
+    fake.foreign_items = ["FOREIGN"]
+    fake.views = [{"id": "V", "name": "x", "filter": project_sync.VIEW_FILTER}]
+    project_sync.sweep(True, False, NOW)
+    assert "FOREIGN" not in fake.loaded
+    assert "T1" in fake.loaded
+
+
+# --- the field and the view ----------------------------------------------------
+
+
+def test_an_existing_answer_field_that_is_not_a_date_is_an_error(monkeypatch):
+    nodes = [
+        {**n, "dataType": "TEXT"} if n.get("name") == ANSWER else n for n in FIELD_NODES
+    ]
+    board(monkeypatch, nodes=nodes)
+    for apply in (True, False):
+        with pytest.raises(RuntimeError, match="not a date"):
+            project_sync.sweep(apply, False, NOW)
+
+
+def test_writing_to_a_field_the_board_does_not_have_is_an_error():
+    thread = project_sync.Thread("Issue", "T1", 1, "OPEN", None, [], [], "ITEM")
+    with pytest.raises(RuntimeError, match="no field 'Antwort offen seit'"):
+        project_sync.apply_changes("PROJECT", {}, thread, [(ANSWER, "2026-12-10")])
+
+
+def test_a_view_with_our_filter_is_done(monkeypatch):
+    fake = board(monkeypatch)
+    fake.views = [{"id": "V", "name": "other", "filter": project_sync.VIEW_FILTER}]
+    project_sync.ensure_view("PROJECT")
+    assert fake.kinds() == ["views"]
+
+
+def test_a_view_with_our_name_and_another_filter_stays_as_it_is(monkeypatch):
+    fake = board(monkeypatch)
+    fake.views = [{"id": "V", "name": project_sync.VIEW_NAME, "filter": "is:open"}]
+    project_sync.ensure_view("PROJECT")
+    assert fake.kinds() == ["views"]
+
+
+def test_a_view_with_our_name_and_no_filter_gets_the_filter(monkeypatch):
+    fake = board(monkeypatch)
+    fake.views = [{"id": "V_OLD", "name": project_sync.VIEW_NAME, "filter": ""}]
+    project_sync.ensure_view("PROJECT")
+    assert fake.kinds() == ["views", "view_update"]
+    assert fake.calls[1][1] == {"view": "V_OLD", "filter": project_sync.VIEW_FILTER}
+
+
+def test_a_missing_view_is_created_and_then_filtered(monkeypatch):
+    fake = board(monkeypatch)
+    project_sync.ensure_view("PROJECT")
+    assert fake.kinds() == ["views", "view_create", "view_update"]
+    assert fake.calls[1][1] == {"project": "PROJECT", "name": project_sync.VIEW_NAME}
+    assert fake.calls[2][1] == {"view": "V_NEW", "filter": project_sync.VIEW_FILTER}
+
+
+def test_a_failing_view_is_reported_after_the_missed_posts_and_counts_as_failed(
+    monkeypatch, capsys
+):
+    thread = make_thread("T1", 5, opened=(OPENED, ME), **QUESTION)
+    fake = board(monkeypatch, thread)
+    fake.view_error = "no view\nfor you " + "x" * 400
+    assert project_sync.sweep(True, True, NOW) == 1
+    out = capsys.readouterr().out
+    assert out.index("::error::issue #5") < out.index("::error::view")
+    assert "1 failed" in out
+    view_line = next(line for line in out.splitlines() if "::error::view" in line)
+    assert "no view for you" in view_line
+    assert len(view_line.split("failed: ", 1)[1]) <= 200
+    # The date was still written: the failed view stops nothing else.
+    assert fake.writes()
+
+
+def test_every_mutation_sends_only_keys_the_live_schema_has():
+    names = [n for n in dir(project_sync) if n.endswith("_MUTATION")]
+    assert len(names) == 7
+    for name in names:
+        check_input_keys(getattr(project_sync, name))
+
+
+def test_the_input_key_check_catches_the_filter_on_create():
+    old = (
+        "mutation($project: ID!, $name: String!, $filter: String!) {"
+        " createProjectV2View(input: {projectId: $project, name: $name,"
+        " layout: TABLE_LAYOUT, filter: $filter}) { projectV2View { id } } }"
+    )
+    with pytest.raises(AssertionError, match="filter"):
+        check_input_keys(old)
+
+
+# --- archived cards ------------------------------------------------------------
+
+
+def test_an_archived_card_is_taken_out_of_the_archive_when_a_date_is_due(monkeypatch):
+    thread = make_thread(
+        "T1", 5, opened=(OPENED, ME), card={"archived": True}, **QUESTION
+    )
+    fake = board(monkeypatch, thread)
+    project_sync.sweep(True, False, NOW)
+    kinds = fake.kinds()
+    assert kinds.index("unarchive") < kinds.index("set")
+    assert fake.calls[kinds.index("unarchive")][1] == {
+        "project": "PROJECT",
+        "item": "ITEM",
+    }
+
+
+def test_an_archived_card_stays_archived_when_no_date_is_due(monkeypatch):
+    thread = make_thread(
+        "T1", 5, opened=(OPENED, ME), card={"archived": True, "since": "2026-12-01"}
+    )
+    fake = board(monkeypatch, thread)
+    project_sync.sweep(True, False, NOW)
+    assert "unarchive" not in fake.kinds()
+    assert "clear" in fake.kinds()
+
+
+def test_the_event_sync_unarchives_a_card_when_a_date_is_due(monkeypatch):
+    fake = FakeGraphQL(opened_by="reporter")
+    fake.issue = make_thread(
+        "ISSUE_NODE", opened=(OPENED, "reporter"), card={"archived": True}
+    )
+    monkeypatch.setattr(project_sync, "run_graphql", fake)
+    project_sync.sync("issue_comment", "created", "ISSUE_NODE", "2026-12-09")
+    assert fake.kinds().index("unarchive") < fake.kinds().index("set")
+
+
+# --- what the public log says --------------------------------------------------
+
+
+def test_the_log_names_number_and_field_and_only_the_days_of_the_date(
+    monkeypatch, capsys
+):
+    thread = make_thread(
+        "T1",
+        5,
+        labels=["action:respond"],
+        opened=(OPENED, ME),
+        card={"status": "Wartet", "wait": "Reporter"},
+        comments=[(D10_PM, "reporter")],
+    )
+    board(monkeypatch, thread)
+    project_sync.sweep(True, False, NOW)
+    lines = capsys.readouterr().out.splitlines()
+    assert "#5 Status: corrected" in lines
+    assert "#5 Wartet auf: corrected" in lines
+    assert "#5 Antwort offen seit: empty -> 2026-12-10" in lines
+    assert not any("Bereit" in line or "Reporter" in line for line in lines)
+
+
+def test_error_text_is_one_line_and_cut_to_200_characters():
+    text = project_sync.one_line("first\nsecond\r\n" + "x" * 500)
+    assert "\n" not in text and "\r" not in text
+    assert text.startswith("first second x") and len(text) == 200
+
+
+def test_main_prints_a_multiline_error_on_one_line(monkeypatch, capsys):
+    monkeypatch.setenv("EVENT_NAME", "issues")
+    monkeypatch.setenv("EVENT_ACTION", "edited")
+    monkeypatch.setenv("ISSUE_NODE_ID", "ISSUE_NODE")
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("line one\nline two")
+
+    monkeypatch.setattr(project_sync, "run_graphql", boom)
+    assert project_sync.main() == 1
+    assert capsys.readouterr().out.splitlines() == ["::error::line one line two"]
+
+
+@pytest.mark.parametrize("error", [KeyError, TypeError, ValueError])
+def test_a_thread_failing_in_any_of_these_ways_does_not_stop_the_sweep(
+    monkeypatch, error
+):
+    good = make_thread("T1", 5, opened=(OPENED, ME), **QUESTION)
+    fake = board(monkeypatch, good, pages={("issues", "OPEN"): [["BAD", "T1"]]})
+    fake.broken, fake.broken_error = {"BAD"}, error
+    assert project_sync.sweep(True, False, NOW) == 1
+    assert "F_ANS" in {w["field"] for w in fake.writes()}
+
+
+@pytest.mark.parametrize("error", [KeyError, TypeError, ValueError])
+def test_main_ends_with_an_error_line_for_these_errors_too(monkeypatch, capsys, error):
+    monkeypatch.setenv("EVENT_NAME", "issues")
+    monkeypatch.setenv("EVENT_ACTION", "edited")
+    monkeypatch.setenv("ISSUE_NODE_ID", "ISSUE_NODE")
+
+    def boom(*_args, **_kwargs):
+        raise error("bad")
+
+    monkeypatch.setattr(project_sync, "run_graphql", boom)
+    assert project_sync.main() == 1
+    assert "::error::" in capsys.readouterr().out
+
+
 # --- entry point ------------------------------------------------------------
 
 
@@ -1032,12 +1448,17 @@ def test_closed_issues_are_listed_from_the_cutoff_day_on(monkeypatch):
 )
 def test_main_routes_by_argument_and_event(monkeypatch, argv, event, expected):
     seen: list = []
-    monkeypatch.setattr(
-        project_sync, "hand_back", lambda *a: seen.append(("hand_back", a)) or 0
-    )
-    monkeypatch.setattr(
-        project_sync, "sweep", lambda *a, **k: seen.append(("sweep", a)) or 0
-    )
+
+    def fake_hand_back(*a: Any) -> int:
+        seen.append(("hand_back", a))
+        return 0
+
+    def fake_sweep(*a: Any, **_k: Any) -> int:
+        seen.append(("sweep", a))
+        return 0
+
+    monkeypatch.setattr(project_sync, "hand_back", fake_hand_back)
+    monkeypatch.setattr(project_sync, "sweep", fake_sweep)
     monkeypatch.setenv("EVENT_NAME", event)
     monkeypatch.setenv("ISSUE_NODE_ID", "NODE")
     assert project_sync.main(argv) == 0

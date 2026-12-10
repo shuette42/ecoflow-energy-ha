@@ -34,6 +34,9 @@ from typing import NamedTuple
 PROJECT_OWNER = "shuette42"
 PROJECT_NUMBER = 2
 REPO_NAME = "ecoflow-energy-ha"
+REPO_FULL = f"{PROJECT_OWNER}/{REPO_NAME}"
+# Errors a single thread may raise without stopping the run.
+THREAD_ERRORS = (RuntimeError, KeyError, TypeError, ValueError)
 
 # Logins whose posts count as our word, and whose thumbs-up counts as "seen".
 MAINTAINERS = frozenset({"shuette42", "shuette42-bot"})
@@ -47,7 +50,8 @@ CLOSED_WINDOW_DAYS = 60
 MISSED_AFTER_MINUTES = 60
 SWEEP_EVENTS = frozenset({"schedule", "workflow_dispatch", "push"})
 VIEW_NAME = "Antwort offen"
-VIEW_FILTER = f'has:"{ANSWER_FIELD}"'
+# ANSWER_FIELD the way a board filter spells it: lower case, hyphens.
+VIEW_FILTER = "has:antwort-offen-seit"
 
 # Board field names. The board itself is German, so the values stay German.
 EVENT_FIELD = "Letztes Ereignis"
@@ -176,12 +180,14 @@ THREAD_PARTS = f"""
   labels(first: 50) {{ nodes {{ name }} }}
   comments(last: 100) {{ nodes {{ id createdAt {AUTHOR} }} }}
 """
-REVIEW_PARTS = f"reviews(last: 50) {{ nodes {{ id createdAt {AUTHOR} }} }}"
+# A review counts from the day it was submitted; a draft has no such day.
+REVIEW_PARTS = f"reviews(last: 50) {{ nodes {{ id createdAt: submittedAt {AUTHOR} }} }}"
 # Only our own card on the board is read, and only three of its values.
 BOARD_PARTS = """
   projectItems(first: 20) {
     nodes {
       id
+      isArchived
       project { id }
       status: fieldValueByName(name: "Status") {
         ... on ProjectV2ItemFieldSingleSelectValue { name }
@@ -233,7 +239,10 @@ query($owner: String!, $number: Int!, $cursor: String) {{
     projectV2(number: $number) {{
       items(first: 100, after: $cursor) {{
         nodes {{
-          content {{ ... on Issue {{ id }} ... on PullRequest {{ id }} }}
+          content {{
+            ... on Issue {{ id repository {{ nameWithOwner }} }}
+            ... on PullRequest {{ id repository {{ nameWithOwner }} }}
+          }}
           since: fieldValueByName(name: "{ANSWER_FIELD}") {{
             ... on ProjectV2ItemFieldDateValue {{ date }}
           }}
@@ -264,16 +273,31 @@ mutation($project: ID!, $name: String!) {
 VIEWS_QUERY = """
 query($project: ID!) {
   node(id: $project) {
-    ... on ProjectV2 { views(first: 50) { nodes { id filter } } }
+    ... on ProjectV2 { views(first: 50) { nodes { id name filter } } }
   }
 }
 """
+# createProjectV2View takes no filter: the filter goes through the update.
 CREATE_VIEW_MUTATION = """
-mutation($project: ID!, $name: String!, $filter: String!) {
+mutation($project: ID!, $name: String!) {
   createProjectV2View(
-    input: {projectId: $project, name: $name, layout: TABLE_LAYOUT, filter: $filter}
+    input: {projectId: $project, name: $name, layout: TABLE_LAYOUT}
   ) {
     projectV2View { id }
+  }
+}
+"""
+UPDATE_VIEW_MUTATION = """
+mutation($view: ID!, $filter: String!) {
+  updateProjectV2View(input: {viewId: $view, filter: $filter}) {
+    projectV2View { id }
+  }
+}
+"""
+UNARCHIVE_MUTATION = """
+mutation($project: ID!, $item: ID!) {
+  unarchiveProjectV2Item(input: {projectId: $project, itemId: $item}) {
+    item { id }
   }
 }
 """
@@ -354,10 +378,8 @@ def to_field_value(field_name: str, field: dict, value: str) -> dict:
         return {"text": value}
     option_id = field["options"].get(value)
     if option_id is None:
-        raise RuntimeError(
-            f"Field '{field_name}' has no option '{value}' "
-            f"(has: {sorted(field['options'])})"
-        )
+        # The log is public: the field is named, no value and no option list.
+        raise RuntimeError(f"Field '{field_name}' has no option for the value to write")
     return {"singleSelectOptionId": option_id}
 
 
@@ -413,7 +435,9 @@ def parse_posts(node: dict) -> list[Post]:
     for n in nodes:
         who = (n or {}).get("author") or {}
         login = who.get("login", "")
-        if n and (who.get("__typename") != "Bot" or login in MAINTAINERS):
+        if not n or not n.get("createdAt"):
+            continue  # a review that was never submitted has no day
+        if who.get("__typename") != "Bot" or login in MAINTAINERS:
             posts.append(Post(n["id"], n["createdAt"], login))
     return sorted(posts, key=lambda p: p.at)
 
@@ -464,6 +488,12 @@ class Thread(NamedTuple):
     status: str | None = None
     waiting_on: str | None = None
     since: str | None = None
+    archived: bool = False
+
+
+def one_line(text: object, limit: int = 200) -> str:
+    """Error text for a public log: one line, cut."""
+    return " ".join(str(text).split())[:limit]
 
 
 def thread_query(with_board: bool) -> str:
@@ -497,13 +527,12 @@ def load_thread(node_id: str, project_id: str | None = None) -> Thread:
         status=(card.get("status") or {}).get("name"),
         waiting_on=(card.get("wait") or {}).get("name"),
         since=(card.get("since") or {}).get("date"),
+        archived=bool(card.get("isArchived")),
     )
 
 
 def open_post(thread: Thread) -> Post | None:
-    """The first outside post nobody answered. A finished pull request has none."""
-    if thread.kind == "PullRequest" and thread.state != "OPEN":
-        return None
+    """The first outside post nobody answered (closed threads: see `unanswered`)."""
     pending = unanswered(thread.posts, thread.closed_at)
     if not pending:
         return None
@@ -590,6 +619,8 @@ def sync(
 
     added = run_graphql(ADD_ITEM_MUTATION, project=project_id, content=issue_node_id)
     item_id = added["addProjectV2ItemById"]["item"]["id"]
+    if thread.archived and day:
+        run_graphql(UNARCHIVE_MUTATION, project=project_id, item=item_id)
 
     written = 0
     for name, value in updates:
@@ -659,10 +690,14 @@ def thread_ids(project_id: str, fields: dict, now: datetime.datetime) -> list[st
             owner=PROJECT_OWNER,
             number=PROJECT_NUMBER,
         ):
-            if (n.get("content") or {}).get("id") and (n.get("since") or {}).get(
-                "date"
+            content = n.get("content") or {}
+            # The token reaches every repository on the board: only ours counts.
+            if (
+                content.get("id")
+                and (content.get("repository") or {}).get("nameWithOwner") == REPO_FULL
+                and (n.get("since") or {}).get("date")
             ):
-                ids.append(n["content"]["id"])
+                ids.append(content["id"])
     return list(dict.fromkeys(ids))
 
 
@@ -696,26 +731,55 @@ def apply_changes(
         item_id = added["addProjectV2ItemById"]["item"]["id"]
         if thread.kind == "Issue":
             changes = [*NEW_ISSUE_DEFAULTS.items(), *changes]
+    elif thread.archived and any(n == ANSWER_FIELD and v for n, v in changes):
+        # A date on an archived card would be written and never seen.
+        run_graphql(UNARCHIVE_MUTATION, project=project_id, item=item_id)
     for name, value in changes:
-        if name in fields:
-            write_value(project_id, item_id, name, fields[name], value)
+        if name not in fields:
+            raise RuntimeError(f"The board has no field '{name}'")
+        write_value(project_id, item_id, name, fields[name], value)
+
+
+def check_answer_field(fields: dict) -> None:
+    """An existing field of that name has to be a date field."""
+    field = fields.get(ANSWER_FIELD)
+    if field is not None and field["type"] != "DATE":
+        raise RuntimeError(f"Project field '{ANSWER_FIELD}' exists but is not a date")
 
 
 def ensure_field(project_id: str, fields: dict) -> bool:
-    """Create the date field when it is missing (only the sweep calls this)."""
+    """Create the date field when it is missing (only the sweep calls this).
+
+    The id comes from the create answer and the field is entered into `fields`.
+    """
+    check_answer_field(fields)
     if ANSWER_FIELD in fields:
         return False
-    run_graphql(CREATE_FIELD_MUTATION, project=project_id, name=ANSWER_FIELD)
+    created = run_graphql(CREATE_FIELD_MUTATION, project=project_id, name=ANSWER_FIELD)
+    new_id = created["createProjectV2Field"]["projectV2Field"]["id"]
+    fields[ANSWER_FIELD] = {"id": new_id, "type": "DATE", "options": {}}
     return True
 
 
 def ensure_view(project_id: str) -> None:
-    """Add a table view filtered on the date, unless one with that filter exists."""
+    """Make sure a table view shows the cards with a date.
+
+    The filter cannot be set on create. A view with our filter is done, a view
+    with our name and another filter was changed by hand and stays, a view with
+    our name and no filter gets the filter, else a view is created and filtered.
+    """
     views = run_graphql(VIEWS_QUERY, project=project_id)["node"]["views"]["nodes"]
-    if not any(v.get("filter") == VIEW_FILTER for v in views):
-        run_graphql(
-            CREATE_VIEW_MUTATION, project=project_id, name=VIEW_NAME, filter=VIEW_FILTER
-        )
+    if any(v.get("filter") == VIEW_FILTER for v in views):
+        return
+    named = [v for v in views if v.get("name") == VIEW_NAME]
+    if any(v.get("filter") for v in named):
+        return
+    if named:
+        view_id = named[0]["id"]
+    else:
+        made = run_graphql(CREATE_VIEW_MUTATION, project=project_id, name=VIEW_NAME)
+        view_id = made["createProjectV2View"]["projectV2View"]["id"]
+    run_graphql(UPDATE_VIEW_MUTATION, view=view_id, filter=VIEW_FILTER)
 
 
 def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
@@ -727,12 +791,10 @@ def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
     """
     now = now or datetime.datetime.now(datetime.UTC)
     project_id, fields = load_project()
-    created = False
     if apply:
         created = ensure_field(project_id, fields)
-        if created:
-            _, fields = load_project()
     else:
+        check_answer_field(fields)
         created = ANSWER_FIELD not in fields
     stale = _stamp(now - datetime.timedelta(minutes=MISSED_AFTER_MINUTES))
     failed, missed, changed = 0, [], 0
@@ -745,14 +807,13 @@ def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
                 thread, post, changes = plan_thread(node_id, project_id)
             if not changes:
                 continue
-            current = {
-                STATUS_FIELD: thread.status,
-                WAITING_FIELD: thread.waiting_on,
-                ANSWER_FIELD: thread.since,
-            }
+            # The log is public: number and field name, and the days of the date.
             for name, value in changes:
-                old = current[name] or "empty"
-                print(f"#{thread.number} {name}: {old} -> {value or 'empty'}")
+                if name == ANSWER_FIELD:
+                    old = thread.since or "empty"
+                    print(f"#{thread.number} {name}: {old} -> {value or 'empty'}")
+                else:
+                    print(f"#{thread.number} {name}: corrected")
             changed += len(changes)
             if apply:
                 apply_changes(project_id, fields, thread, changes)
@@ -763,18 +824,22 @@ def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
                 and post.at < stale
             ):
                 missed.append((thread.number, post.at[:10]))
-        except (RuntimeError, KeyError) as err:
+        except THREAD_ERRORS as err:
             failed += 1
-            print(f"::error::thread {node_id} failed: {err}")
-    if apply:
-        ensure_view(project_id)
-    print(f"Checked {len(ids)} thread(s): {changed} change(s), {failed} failed")
+            print(f"::error::thread {node_id} failed: {one_line(err)}")
     if loud and not created:
         for number, day in missed:
             print(
                 f"::error::issue #{number}: unanswered since {day} had no date "
                 "(an event was missed, or the date was cleared by hand); repaired"
             )
+    if apply:
+        try:
+            ensure_view(project_id)
+        except THREAD_ERRORS as err:
+            failed += 1
+            print(f"::error::view '{VIEW_NAME}' failed: {one_line(err)}")
+    print(f"Checked {len(ids)} thread(s): {changed} change(s), {failed} failed")
     return 1 if failed or (loud and not created and missed) else 0
 
 
@@ -795,8 +860,8 @@ def main(argv: list[str] | None = None) -> int:
             today,
             os.environ.get("LABEL_NAME", ""),
         )
-    except (RuntimeError, KeyError) as err:
-        print(f"::error::{err}")
+    except THREAD_ERRORS as err:
+        print(f"::error::{one_line(err)}")
         return 1
     return 0
 

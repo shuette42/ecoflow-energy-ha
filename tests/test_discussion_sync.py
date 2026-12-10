@@ -585,8 +585,8 @@ def test_dry_run_lists_one_line_per_change_and_exits_1(board, capsys):
     )
     assert bd.cmd_sync(False, TODAY) == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith("update #1 [Status: 'Eingang' -> 'Abgeschlossen'")
-    assert out[1].startswith("create Discussion #2: T [Typ='Discussion', Quelle=")
+    assert out[0].startswith("update #1 [Status: corrected")
+    assert out[1].startswith("create #2 [Typ; Quelle; Status")
     assert out[-1] == "1 create, 1 update pending (dry run)"
     assert not any(
         "Mutation" in q or "mutation" in q for q, _ in fake.calls
@@ -743,7 +743,9 @@ def test_the_same_board_creates_the_card_on_a_creating_trigger(board, event, act
     # Positive control for the gate: only the trigger differs from the tests above.
     fake = board([disc_node(2, comments=OWED)], [])
     number = 2 if event == "discussion" else None
-    assert bd.cmd_sync(True, TODAY, event, action, number) == 0
+    # A scheduled run ends red for the old question that had no card (see below).
+    expected = 1 if event == "schedule" else 0
+    assert bd.cmd_sync(True, TODAY, event, action, number) == expected
     (call,) = created(fake)
     assert call["title"] == "Discussion #2: T"
 
@@ -841,7 +843,8 @@ def test_a_draft_without_typ_is_found_by_its_title_and_completed(board):
     half = card(2, typ=None, source=None, title="Discussion #2: T")
     half = half._replace(source=None)
     fake = board([disc_node(2, comments=OWED)], [half])
-    assert bd.cmd_sync(True, TODAY, "schedule", "") == 0
+    # Red, because the card had no date for an old question; repaired all the same.
+    assert bd.cmd_sync(True, TODAY, "schedule", "") == 1
     assert created(fake) == []
     assert {"F-Typ", "F-Quelle", "F-Status"} <= set(fake.written)
 
@@ -957,7 +960,7 @@ def test_workflow_triggers():
         "deleted",
     ]
     assert triggers["discussion_comment"]["types"] == ["created", "edited", "deleted"]
-    assert triggers["schedule"] == [{"cron": "30 5 * * *"}]
+    assert triggers["schedule"] == [{"cron": "30 5,17 * * *"}]
 
 
 def test_workflow_gives_the_trigger_gate_what_it_reads():
@@ -1128,3 +1131,88 @@ def test_a_board_without_the_date_field_warns_and_goes_on(board, monkeypatch, ca
     assert "::warning::" in capsys.readouterr().out
     assert f"F-{ASK}" not in fake.written
     assert fake.written  # the other fields still landed
+
+
+# ------------------------------------- a missed event ends the scheduled run red
+
+NOON = datetime.datetime(2026, 10, 21, 12, 0, tzinfo=UTC)
+
+
+def test_a_scheduled_run_repairs_a_missing_card_and_ends_red(board, capsys):
+    fake = board([disc_node(2, comments=OWED)], [])
+    assert bd.cmd_sync(True, TODAY, "schedule", "", None, NOON) == 1
+    out = capsys.readouterr().out
+    assert "::error::discussion #2: unanswered since 2026-10-01" in out
+    assert len(created(fake)) == 1 and f"F-{ASK}" in fake.written  # repaired first
+
+
+def test_a_scheduled_run_repairs_a_card_without_a_date_and_ends_red(board, capsys):
+    d = disc(author="alice", comments=OWED)
+    fake = board([disc_node(1, comments=OWED)], [settled(d)._replace(since=None)])
+    assert bd.cmd_sync(True, TODAY, "schedule", "", None, NOON) == 1
+    assert "::error::discussion #1: unanswered since 2026-10-01" in (
+        capsys.readouterr().out
+    )
+    assert f"F-{ASK}" in fake.written
+
+
+def test_the_same_gap_is_repaired_without_a_red_run_on_a_manual_dispatch(board):
+    # Negative control: only the trigger differs from the test above.
+    fake = board([disc_node(1, comments=OWED)], [])
+    assert bd.cmd_sync(True, TODAY, "workflow_dispatch", "", None, NOON) == 0
+    assert f"F-{ASK}" in fake.written
+
+
+def test_a_dated_card_keeps_a_scheduled_run_green(board):
+    d = disc(author="alice", comments=OWED)
+    board([disc_node(1, comments=OWED)], [settled(d)])
+    assert bd.cmd_sync(True, TODAY, "schedule", "", None, NOON) == 0
+
+
+def test_a_wrong_date_is_corrected_and_the_scheduled_run_stays_green(board):
+    d = disc(author="alice", comments=OWED)
+    fake = board(
+        [disc_node(1, comments=OWED)], [settled(d)._replace(since="2026-09-01")]
+    )
+    assert bd.cmd_sync(True, TODAY, "schedule", "", None, NOON) == 0
+    assert f"F-{ASK}" in fake.written
+
+
+def test_a_question_younger_than_an_hour_is_not_a_missed_event(board):
+    posted = "2026-10-21T11:15:00Z"
+    board([disc_node(2, created=posted, comments=[("alice", posted)])], [])
+    assert bd.cmd_sync(True, TODAY, "schedule", "", None, NOON) == 0
+
+
+def test_a_board_without_the_date_field_does_not_turn_the_scheduled_run_red(
+    board, monkeypatch
+):
+    board([disc_node(1, comments=OWED)], [])
+    fields = {
+        n: {"id": f"F-{n}", "type": "TEXT", "options": {}}
+        for n in bd.OWN_FIELDS + bd.CREATE_ONLY_FIELDS
+        if n != ASK
+    }
+    monkeypatch.setattr(bd.ps, "load_project", lambda: ("P1", fields))
+    assert bd.cmd_sync(True, TODAY, "schedule", "", None, NOON) == 0
+
+
+def test_the_log_names_the_number_and_the_field_but_no_board_values(board, capsys):
+    d = disc(author="alice", comments=OWED)
+    board([disc_node(1, comments=OWED)], [settled(d)._replace(status="Wartet")])
+    bd.cmd_sync(True, TODAY, "workflow_dispatch", "", None, NOON)
+    lines = capsys.readouterr().out.splitlines()
+    update = next(line for line in lines if line.startswith("update #1"))
+    assert "Status: corrected" in update
+    assert "Bereit" not in update and "Wartet" not in update and "alice" not in update
+
+
+def test_main_prints_an_error_on_one_line(board, monkeypatch, capsys):
+    board([disc_node(1, comments=OWED)], [])
+
+    def boom(*_args, **_kwargs):
+        raise KeyError("a\nb")
+
+    monkeypatch.setattr(bd.ps, "run_graphql", boom)
+    assert bd.main(["--apply"]) == 1
+    assert capsys.readouterr().err.count("\n") == 1

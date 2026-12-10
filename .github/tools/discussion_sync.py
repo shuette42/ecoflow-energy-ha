@@ -691,27 +691,19 @@ def apply_change(
 
 
 def describe(change: Change) -> str:
-    assignee = f", assignee={list(change.assignees)}" if change.assignees else ""
-    if change.card is None:
-        shown = ", ".join(f"{k}={v!r}" for k, v in change.values.items())
-        return f"create {change.title} [{shown}{assignee}]"
+    """One public log line: number, field names, and the days of the answer date."""
     card = change.card
-    old = {
-        STATUS_FIELD: card.status,
-        WAITING_FIELD: card.waiting,
-        EVENT_FIELD: card.event,
-        DATE_FIELD: card.changed,
-        ANSWER_FIELD: card.since,
-        NEXT_FIELD: card.next_step,
-        SYNCED_FIELD: None,
-        TYPE_FIELD: card.typ,
-        SOURCE_FIELD: card.source,
-    }
     parts = ["title"] if change.retitle else []
-    parts += [f"{k}: {old[k] or '-'!r} -> {v!r}" for k, v in change.values.items()]
+    for name, value in change.values.items():
+        if name == ANSWER_FIELD:
+            old = (card.since if card else None) or "empty"
+            parts.append(f"{name}: {old} -> {value or 'empty'}")
+        else:
+            parts.append(name if card is None else f"{name}: corrected")
     if change.assignees is not None:
-        parts.append(f"assignees: {list(card.assignees)} -> {list(change.assignees)}")
-    return f"update #{change.number} [{'; '.join(parts)}]"
+        parts.append("assignees: corrected")
+    verb = "create" if card is None else "update"
+    return f"{verb} #{change.number} [{'; '.join(parts)}]"
 
 
 def count(n: int, noun: str) -> str:
@@ -721,9 +713,9 @@ def count(n: int, noun: str) -> str:
 # --------------------------------------------------------------- commands
 
 
-def fresh_cutoff(now: datetime.datetime) -> str:
+def fresh_cutoff(now: datetime.datetime, minutes: int = FRESH_MINUTES) -> str:
     """Posts made after this timestamp are too young for a full run to create."""
-    cutoff = now - datetime.timedelta(minutes=FRESH_MINUTES)
+    cutoff = now - datetime.timedelta(minutes=minutes)
     return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -753,7 +745,8 @@ def cmd_sync(
         discussions, cards_by_number(listed), today, orphans=not event_run, acked=acked
     )
     notes += plan_notes
-    cutoff = fresh_cutoff(now or datetime.datetime.now(datetime.UTC))
+    moment = now or datetime.datetime.now(datetime.UTC)
+    cutoff = fresh_cutoff(moment)
     created_at = {d.number: d.created_at for d in discussions}
     allowed = may_create(event_name, event_action)
     kept: list[Change] = []
@@ -779,8 +772,23 @@ def cmd_sync(
         print(f"note: {note}")
     for change in changes:
         print(describe(change))
+    # A scheduled run is red for a question that waited longer than an hour
+    # without a date on its card: an event was missed (repaired below).
+    loaded: tuple[str, dict[str, dict]] | None = None
+    missed: list[tuple[int, str]] = []
+    if event_name == "schedule":
+        loaded = ps.load_project()
+        if ANSWER_FIELD in loaded[1]:
+            stale = fresh_cutoff(moment, ps.MISSED_AFTER_MINUTES)
+            index = cards_by_number(listed)
+            for d in discussions:
+                pending = ps.unanswered(posts_of(d), closed_time(d), acked)
+                card = index.get(d.number)
+                undated = card is None or not card.since
+                if pending and pending[0].at < stale and undated:
+                    missed.append((d.number, pending[0].at[:10]))
     if apply and changes:
-        project_id, fields = ps.load_project()
+        project_id, fields = loaded or ps.load_project()
         logins = {a for c in changes for a in (c.assignees or ())}
         user_ids = {
             a: ps.run_graphql(USER_QUERY, login=a)["user"]["id"] for a in logins
@@ -798,7 +806,13 @@ def cmd_sync(
             "remove all but one (only the first is synced)",
             file=sys.stderr,
         )
-    return 1 if doubled or (changes and not apply) else 0
+    for missed_number, day in missed:
+        print(
+            f"::error::discussion #{missed_number}: unanswered since {day} had no "
+            "date (an event was missed, or the date was cleared by hand)"
+            + ("; repaired" if apply else ""),
+        )
+    return 1 if doubled or missed or (changes and not apply) else 0
 
 
 def cmd_view(apply: bool) -> int:
@@ -853,8 +867,8 @@ def main(argv: list[str]) -> int:
             os.environ.get("EVENT_ACTION", ""),
             int(number) if number else None,
         )
-    except (RuntimeError, OSError, ValueError) as err:
-        print(f"error: {err}", file=sys.stderr)
+    except (RuntimeError, OSError, KeyError, TypeError, ValueError) as err:
+        print(f"error: {ps.one_line(err)}", file=sys.stderr)
         return 1
 
 

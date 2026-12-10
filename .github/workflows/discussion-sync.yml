@@ -19,7 +19,7 @@ on:
   discussion_comment:
     types: [created, edited, deleted]
   schedule:
-    - cron: "30 5 * * *"
+    - cron: "30 5,17 * * *"
   workflow_dispatch:
 
 permissions:
