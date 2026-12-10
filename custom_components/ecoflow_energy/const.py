@@ -150,6 +150,10 @@ MODE_LOCAL = "local"
 LOCAL_MODBUS_POLL_INTERVAL_S = 2
 LOCAL_MODBUS_TIMEOUT_S = 3.0
 LOCAL_MODBUS_FAILURES_UNAVAILABLE = 5
+# A short device reset (about a minute on a PowerOcean) clears on its own while
+# entities are already unavailable; log the "not answering" WARNING only once
+# the silence lasts this long after the device turned unavailable.
+LOCAL_MODBUS_WARNING_DELAY_S = 120
 # A device unavailable this long gets a repairs notice. A short outage (a
 # firmware update, a restart) clears by itself and needs none; the HJ31 Modbus
 # service hung for an hour on 2026-10-29 and only a restart of the inverter

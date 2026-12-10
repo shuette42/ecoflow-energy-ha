@@ -1812,6 +1812,11 @@ ADR-031 amends item 2 (read-only) and item 4 (one short connection per poll). It
 Item 3 says two entries can never carry the same serial. Until v1.30.0 the setup steps for the cloud modes checked this against Local entries only, so a Standard and an Enhanced entry could list one device. Home Assistant then ignored the second set of entities. Setup now refuses a serial that any other entry holds. Configure still checks Local entries only. An entry that already shares a device with another cloud entry keeps saving, so existing installations are not blocked. It also means that a device another cloud entry holds can still be added in Configure.
 
 
+### Addendum 2026-12-10: the "not answering" warning waits two minutes past unavailability
+
+Item 6 turns entities unavailable after five failed polls in a row and logged a warning on that transition. On a three-phase PowerOcean observed over the shared Modbus connection (where timed-out polls take longer than the ~10 s of item 6), brief device resets recover on their own after about a minute (16 to 17 seconds past poll 5), leaving a warning for a hiccup the owner cannot act on. Availability stays unchanged at five failed polls so stale power values do not linger and active Modbus control still stops. The "not answering" warning now waits 120 seconds of continuous silence past the unavailability transition, and recovery logs at info level only when a poll warning fired during that outage (debug otherwise). Serial mismatches still warn once on their first occurrence, rejected Modbus reads warn once from poll 5 onwards (including when they arrive after earlier timeouts), and either answer pauses the silence clock until the device goes silent again.
+
+
 ---
 
 ## ADR-031: A Local (Modbus/TCP) PowerOcean entry may write Backup Reserve and Indicator Brightness and run the Modbus control heartbeat behind one switch that always starts off; on Home Assistant 2026.9 or newer it uses Home Assistant's shared Modbus connection, older versions keep the integration's own client; the connection type is detected once and never switched
