@@ -134,8 +134,8 @@ class TestCredentialCaching:
     @pytest.mark.asyncio
     async def test_refresh_clears_cache(self):
         client, session = _make_client()
-        creds1 = {"certificateAccount": "user1"}
-        creds2 = {"certificateAccount": "user2"}
+        creds1 = {"certificateAccount": "user1", "certificatePassword": "test_pw1"}
+        creds2 = {"certificateAccount": "user2", "certificatePassword": "test_pw2"}
 
         call_count = 0
 
@@ -161,8 +161,8 @@ class TestCredentialCaching:
     async def test_forced_refresh_bypasses_rate_limit(self):
         """refresh_credentials must fetch even inside the 60 s rate-limit window."""
         client, session = _make_client()
-        creds1 = {"certificateAccount": "user1"}
-        creds2 = {"certificateAccount": "user2"}
+        creds1 = {"certificateAccount": "user1", "certificatePassword": "test_pw1"}
+        creds2 = {"certificateAccount": "user2", "certificatePassword": "test_pw2"}
 
         responses = [_mock_response({"data": creds1}), _mock_response({"data": creds2})]
         session.get = MagicMock(side_effect=lambda *a, **kw: responses.pop(0))
@@ -182,7 +182,7 @@ class TestCredentialCaching:
         import aiohttp
 
         client, session = _make_client()
-        creds = {"certificateAccount": "user1"}
+        creds = {"certificateAccount": "user1", "certificatePassword": "test_pw1"}
 
         calls = [_mock_response({"data": creds}), aiohttp.ClientError("boom")]
 
@@ -228,7 +228,7 @@ class TestRateLimit:
     @pytest.mark.asyncio
     async def test_rate_limit_allows_after_interval(self):
         client, session = _make_client()
-        creds = {"certificateAccount": "user"}
+        creds = {"certificateAccount": "user", "certificatePassword": "test_pw"}
         session.get = MagicMock(return_value=_mock_response({"data": creds}))
 
         await client.get_mqtt_credentials()
@@ -283,6 +283,157 @@ class TestErrorHandling:
         session.get = MagicMock(side_effect=aiohttp.ClientError("connection lost"))
         result = await client.get_mqtt_credentials()
         assert result is None
+
+    @pytest.mark.asyncio
+    async def test_unreadable_answer_returns_none(self):
+        """A body that is not JSON must not escape into the poll."""
+        client, session = _make_client()
+        ctx = _mock_response({})
+        ctx.__aenter__.return_value.json = AsyncMock(side_effect=ValueError("bad"))
+        session.get = MagicMock(return_value=ctx)
+        assert await client.refresh_credentials() is None
+
+    @pytest.mark.asyncio
+    async def test_credential_fetch_warns_once_per_outage(self, caplog):
+        """A retry about once a minute must not repeat the same warning."""
+        import aiohttp
+
+        def warnings():
+            return [r for r in caplog.records if r.levelname == "WARNING"]
+
+        client, session = _make_client()
+        creds = {"certificateAccount": "user", "certificatePassword": "pass"}
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+
+        session.get = MagicMock(side_effect=aiohttp.ClientError("connection lost"))
+        assert await client.refresh_credentials() is None
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 1
+
+        # An empty answer is the same outage: still silent.
+        session.get = MagicMock(
+            return_value=_mock_response({"code": "1234", "data": None})
+        )
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 1
+
+        session.get = MagicMock(return_value=_mock_response({"data": creds}))
+        assert await client.refresh_credentials() == creds
+
+        session.get = MagicMock(side_effect=aiohttp.ClientError("connection lost"))
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("case", "expected"),
+        [
+            ("timeout", True),
+            ("connection_lost", True),
+            ("status_429", True),
+            ("status_503", True),
+            ("status_503_json", True),
+            ("unreadable_body", True),
+            ("html_403", True),
+            ("null_body", True),
+            ("list_body", True),
+            ("code_8521", True),
+            ("code_0_without_data", True),
+            ("answer_without_password", True),
+            ("status_401", False),
+            ("status_401_html", False),
+            ("json_403_with_code", False),
+            ("status_400_with_code", False),
+            ("code_8513", False),
+            ("error_code_without_data", False),
+            ("success", False),
+        ],
+    )
+    async def test_unreachable_tells_no_answer_from_a_refusal(self, case, expected):
+        """No answer means the key was not judged. Only a 401 or an error code
+        other than 8521 is a judgement. Every case starts from an earlier
+        outage, so a fetch that got an answer must also clear the flag."""
+        import aiohttp
+
+        def answer(status, body=None, html=False):
+            ctx = _mock_response(body, status=status)
+            if html:
+                ctx.__aenter__.return_value.json = AsyncMock(
+                    side_effect=aiohttp.ContentTypeError(MagicMock(), ())
+                )
+            return ctx
+
+        client, session = _make_client()
+        session.get = MagicMock(side_effect=TimeoutError())
+        assert await client.refresh_credentials() is None
+        assert client.unreachable is True
+
+        garbled = answer(200)
+        garbled.__aenter__.return_value.json = AsyncMock(side_effect=ValueError("x"))
+        creds = {"certificateAccount": "user", "certificatePassword": "test_pw"}
+        session.get = {
+            "timeout": MagicMock(side_effect=TimeoutError()),
+            "connection_lost": MagicMock(
+                side_effect=aiohttp.ClientConnectionError("lost")
+            ),
+            "status_429": MagicMock(return_value=answer(429, {"code": "429"})),
+            "status_503": MagicMock(return_value=answer(503, {})),
+            "status_503_json": MagicMock(
+                return_value=answer(503, {"code": "1234", "message": "busy"})
+            ),
+            "unreadable_body": MagicMock(return_value=garbled),
+            "html_403": MagicMock(return_value=answer(403, html=True)),
+            "null_body": MagicMock(return_value=answer(200, None)),
+            "list_body": MagicMock(return_value=answer(200, [])),
+            "code_8521": MagicMock(
+                return_value=answer(200, {"code": "8521", "data": None})
+            ),
+            "code_0_without_data": MagicMock(
+                return_value=answer(200, {"code": "0", "data": None})
+            ),
+            "answer_without_password": MagicMock(
+                return_value=answer(
+                    200, {"code": "0", "data": {"certificateAccount": "user"}}
+                )
+            ),
+            "status_401": MagicMock(return_value=answer(401, {"code": "401"})),
+            "status_401_html": MagicMock(return_value=answer(401, html=True)),
+            "json_403_with_code": MagicMock(
+                return_value=answer(403, {"code": "8513", "message": "invalid"})
+            ),
+            "status_400_with_code": MagicMock(
+                return_value=answer(400, {"code": "2026", "message": "bad"})
+            ),
+            "code_8513": MagicMock(
+                return_value=answer(200, {"code": "8513", "data": None})
+            ),
+            "error_code_without_data": MagicMock(
+                return_value=answer(200, {"code": "1234", "data": None})
+            ),
+            "success": MagicMock(
+                return_value=answer(200, {"code": "0", "data": creds})
+            ),
+        }[case]
+        await client.refresh_credentials()
+        assert client.unreachable is expected
+
+    @pytest.mark.asyncio
+    async def test_an_answer_without_a_password_is_not_stored(self):
+        """Credentials missing their password are no answer: not cached, so the
+        next fetch asks again, and a later good answer replaces them."""
+        client, session = _make_client()
+        partial = {"certificateAccount": "user"}
+        good = {"certificateAccount": "user", "certificatePassword": "test_pw"}
+
+        session.get = MagicMock(return_value=_mock_response({"data": partial}))
+        assert await client.refresh_credentials() is None
+        assert client._cached is None
+        assert client.unreachable is True
+
+        session.get = MagicMock(return_value=_mock_response({"data": good}))
+        assert await client.refresh_credentials() == good
+        assert client._cached == good
+        assert client.unreachable is False
 
 
 # ===========================================================================

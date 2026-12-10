@@ -1522,7 +1522,7 @@ class TestHTTPPolling:
 class TestReauthSuppression:
     """Error 1006 and Enhanced Mode MQTT guard must not trigger false reauth (#2)."""
 
-    async def test_1006_does_not_increment_failure_counter(
+    async def test_1006_does_not_count_as_a_refusal(
         self,
         hass: HomeAssistant,
         standard_config_entry: MockConfigEntry,
@@ -1530,7 +1530,7 @@ class TestReauthSuppression:
         mock_mqtt_client,
         mock_http_client,
     ) -> None:
-        """HTTP error 1006 must not increment the failure counter."""
+        """Error 1006 counts toward availability but never as a refusal (#2)."""
         standard_config_entry.add_to_hass(hass)
         coordinator = EcoFlowDeviceCoordinator(
             hass, standard_config_entry, MOCK_DELTA_DEVICE
@@ -1543,7 +1543,7 @@ class TestReauthSuppression:
         for _ in range(10):
             await coordinator._async_update_data()
 
-        assert coordinator._consecutive_http_failures == 0
+        assert coordinator._consecutive_http_refusals == 0
 
     async def test_1006_does_not_trigger_reauth(
         self,
@@ -1563,14 +1563,45 @@ class TestReauthSuppression:
         mock_http_client.get_quota_all = AsyncMock(return_value=None)
         mock_http_client.last_error_code = "1006"
 
-        for _ in range(10):
-            await coordinator._async_update_data()
+        with patch.object(standard_config_entry, "async_start_reauth") as reauth:
+            for _ in range(10):
+                await coordinator._async_update_data()
 
-        # No reauth should have been triggered
-        assert (
-            not hasattr(standard_config_entry, "_async_start_reauth_called")
-            or not standard_config_entry._async_start_reauth_called
+        reauth.assert_not_called()
+
+    async def test_1006_after_five_refusals_does_not_ask_again(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        mock_iot_api,
+        mock_mqtt_client,
+        mock_http_client,
+    ) -> None:
+        """The refusal count stays at five while 1006 polls follow: no second prompt.
+
+        Five real refusals ask once. Every 1006 poll afterwards would meet
+        `== 5` again if 1006 reached the refusal block, so each would ask.
+        """
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_DELTA_DEVICE
         )
+        await coordinator.async_setup()
+        coordinator._last_mqtt_ts = 0.0
+
+        mock_http_client.get_quota_all = AsyncMock(return_value=None)
+        mock_http_client.last_error_code = "8519"
+        with patch.object(standard_config_entry, "async_start_reauth") as reauth:
+            for _ in range(5):
+                await coordinator._async_update_data()
+            assert coordinator._consecutive_http_refusals == 5
+            reauth.assert_called_once()
+
+            mock_http_client.last_error_code = "1006"
+            for _ in range(4):
+                await coordinator._async_update_data()
+
+        reauth.assert_called_once()
 
     async def test_an_api_error_still_triggers_reauth_standard_mode(
         self,
@@ -1936,14 +1967,15 @@ class TestReauthSuppression:
         mock_mqtt_client,
         mock_http_client,
     ) -> None:
-        """Only non-1006 errors increment the failure counter."""
+        """1006 counts as a failed poll, never as a refusal."""
         standard_config_entry.add_to_hass(hass)
         coordinator = EcoFlowDeviceCoordinator(
             hass, standard_config_entry, MOCK_DELTA_DEVICE
         )
         await coordinator.async_setup()
 
-        # 3x 1006 (should NOT count) + 2x network error (should count)
+        # 3x 1006 and 2x network error all count as failed polls; neither
+        # adds a refusal (1006 is configuration, a network error no answer).
         mock_http_client.get_quota_all = AsyncMock(return_value=None)
 
         mock_http_client.last_error_code = "1006"
@@ -1954,7 +1986,8 @@ class TestReauthSuppression:
         for _ in range(2):
             await coordinator._async_update_data()
 
-        assert coordinator._consecutive_http_failures == 2
+        assert coordinator._consecutive_http_failures == 5
+        assert coordinator._consecutive_http_refusals == 0
 
 
 # ===========================================================================
@@ -6931,6 +6964,78 @@ class TestAppAuthMode:
 
         mock_reauth.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("status", "body", "html", "asks"),
+        [
+            (503, {"code": "1234", "message": "busy"}, False, False),
+            (429, {"code": "429"}, False, False),
+            (200, {"code": "8521", "message": "sign"}, False, False),
+            (403, None, True, False),
+            (200, None, False, False),
+            (401, None, True, True),
+            (200, {"code": "2026", "message": "wrong password"}, False, True),
+            (200, {"code": "8513", "message": "invalid"}, False, True),
+        ],
+        ids=[
+            "overloaded_json",
+            "too_many_requests",
+            "code_8521",
+            "html_403",
+            "null_body",
+            "html_401",
+            "wrong_password",
+            "code_8513",
+        ],
+    )
+    async def test_start_asks_for_sign_in_only_after_a_refusal(
+        self,
+        hass: HomeAssistant,
+        status: int,
+        body: Any,
+        html: bool,
+        asks: bool,
+    ) -> None:
+        """Enhanced start through the real app client (#531).
+
+        An overloaded or unusable sign-in answer is retried by Home Assistant,
+        a wrong password or a revoked key still asks for a new sign-in.
+        """
+        import aiohttp
+        from homeassistant.exceptions import ConfigEntryNotReady
+
+        resp = MagicMock()
+        resp.status = status
+        if html:
+            resp.json = AsyncMock(side_effect=aiohttp.ContentTypeError(MagicMock(), ()))
+        else:
+            resp.json = AsyncMock(return_value=body)
+        ctx = MagicMock()
+        ctx.__aenter__ = AsyncMock(return_value=resp)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+        session = MagicMock()
+        session.post = MagicMock(return_value=ctx)
+
+        entry = self._create_app_auth_entry(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, MOCK_POWEROCEAN_DEVICE)
+
+        with (
+            patch(
+                "custom_components.ecoflow_energy.coordinator.setup."
+                "async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(entry, "async_start_reauth") as mock_reauth,
+        ):
+            if asks:
+                await coordinator.async_setup()
+                mock_reauth.assert_called_once()
+            else:
+                with pytest.raises(ConfigEntryNotReady):
+                    await coordinator.async_setup()
+                mock_reauth.assert_not_called()
+
+        assert session.post.call_count == 2  # both regions were asked
+
     async def test_app_auth_no_http_fallback_on_stale(
         self,
         hass: HomeAssistant,
@@ -7275,6 +7380,7 @@ class TestAppAuthMode:
 
         mock_app_api = MagicMock()
         mock_app_api.login = AsyncMock(return_value=False)
+        mock_app_api.unreachable = False  # a refusal, not a missing answer
         with (
             patch(
                 "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient",
@@ -7299,6 +7405,7 @@ class TestAppAuthMode:
         mock_app_api = MagicMock()
         mock_app_api.login = AsyncMock(return_value=True)
         mock_app_api.get_mqtt_credentials = AsyncMock(return_value=None)
+        mock_app_api.unreachable = False  # a refusal, not a missing answer
         with (
             patch(
                 "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient",
@@ -7882,6 +7989,7 @@ class TestDeveloperCredentialRefresh:
         coordinator = self._coordinator(hass, standard_config_entry)
         coordinator._iot_api = MagicMock()
         coordinator._iot_api.refresh_credentials = AsyncMock(return_value=None)
+        coordinator._iot_api.unreachable = False  # a refusal, not a missing answer
 
         with patch.object(standard_config_entry, "async_start_reauth") as mock_reauth:
             await coordinator._refresh_mqtt_credentials()
@@ -8055,6 +8163,206 @@ class TestDeveloperCredentialRefresh:
         assert coordinator.event_log[-1]["type"] == "credential_proactive_fail"
         assert coordinator.event_log[-1]["detail"] == "api failed"
         mock_reauth.assert_not_called()
+
+
+# ===========================================================================
+# A refresh with no answer asks for nothing, and stops at unload
+# ===========================================================================
+
+_REFRESHED_CREDS = {
+    "certificateAccount": "new-account",
+    "certificatePassword": "test_password",
+}
+_APP_PATH = "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient"
+
+
+class TestCredentialRefreshNoAnswerAndUnload:
+    """Only a refusal asks for a sign-in; a refresh never outlives its entry."""
+
+    def _coordinator(
+        self,
+        hass: HomeAssistant,
+        mode: str,
+        standard_entry: MockConfigEntry,
+    ) -> tuple[EcoFlowDeviceCoordinator, MockConfigEntry, MagicMock]:
+        """A coordinator for one auth mode and the mock its refresh awaits."""
+        if mode == "app":
+            entry = MockConfigEntry(
+                domain=DOMAIN,
+                title="EcoFlow Energy",
+                data={
+                    CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                    CONF_MODE: MODE_ENHANCED,
+                    CONF_EMAIL: "test@example.com",
+                    CONF_PASSWORD: "test_password",
+                    CONF_USER_ID: "user123",
+                    CONF_DEVICES: [MOCK_POWEROCEAN_DEVICE],
+                },
+                unique_id="test@example.com",
+            )
+            device = MOCK_POWEROCEAN_DEVICE
+        else:
+            entry = standard_entry
+            device = MOCK_DELTA_DEVICE
+        entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, device)
+        if mode == "app":
+            coordinator._auth_method = AUTH_METHOD_APP
+        coordinator._mqtt_client = MagicMock()
+        coordinator._mqtt_client.cert_account = "old-account"
+        coordinator._mqtt_client.wss_mode = False
+        coordinator._mqtt_client.update_broker.return_value = False
+        api = MagicMock()
+        api.unreachable = False
+        if mode == "app":
+            api.login = AsyncMock(return_value=True)
+            api.get_mqtt_credentials = AsyncMock(return_value=_REFRESHED_CREDS)
+        else:
+            coordinator._iot_api = api
+            api.refresh_credentials = AsyncMock(return_value=_REFRESHED_CREDS)
+        return coordinator, entry, api
+
+    @pytest.mark.parametrize(
+        ("mode", "stage", "detail"),
+        [
+            ("app", "login", "app-auth, no answer"),
+            ("app", "certificate", "app-auth, no answer"),
+            ("developer", "refresh", "developer-auth, no answer"),
+        ],
+    )
+    async def test_reactive_refresh_without_an_answer_does_not_ask_for_sign_in(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+        mode: str,
+        stage: str,
+        detail: str,
+    ) -> None:
+        """No answer from the login or key service is not a refusal."""
+        coordinator, entry, api = self._coordinator(hass, mode, standard_config_entry)
+        api.unreachable = True
+        if stage == "login":
+            api.login = AsyncMock(return_value=False)
+        elif stage == "certificate":
+            api.get_mqtt_credentials = AsyncMock(return_value=None)
+        else:
+            api.refresh_credentials = AsyncMock(return_value=None)
+
+        with (
+            patch(_APP_PATH, return_value=api),
+            patch.object(entry, "async_start_reauth") as mock_reauth,
+            caplog.at_level(logging.WARNING),
+        ):
+            await coordinator._refresh_mqtt_credentials()
+
+        mock_reauth.assert_not_called()
+        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+        assert isinstance(coordinator._mqtt_client, MagicMock)
+        coordinator._mqtt_client.update_credentials.assert_not_called()
+        assert coordinator.event_log[-1]["type"] == "credential_refresh_retry"
+        assert coordinator.event_log[-1]["detail"] == detail
+
+    async def test_the_next_refusal_after_an_outage_refreshes_the_credentials(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        """An outage leaves nothing behind: the next call refreshes, and a
+        refusal after it still asks for a sign-in."""
+        coordinator, entry, api = self._coordinator(
+            hass, "developer", standard_config_entry
+        )
+        answers = iter([(None, True), (_REFRESHED_CREDS, False), (None, False)])
+
+        async def refresh() -> dict[str, str] | None:
+            creds, unreachable = next(answers)
+            api.unreachable = unreachable
+            return creds
+
+        api.refresh_credentials = refresh
+
+        with patch.object(entry, "async_start_reauth") as mock_reauth:
+            await coordinator._refresh_mqtt_credentials()
+            mock_reauth.assert_not_called()
+            assert isinstance(coordinator._mqtt_client, MagicMock)
+            coordinator._mqtt_client.update_credentials.assert_not_called()
+
+            await coordinator._refresh_mqtt_credentials()
+            coordinator._mqtt_client.update_credentials.assert_called_once_with(
+                "new-account", "test_password"
+            )
+            assert coordinator.event_log[-1]["type"] == "credential_refresh_ok"
+            mock_reauth.assert_not_called()
+
+            await coordinator._refresh_mqtt_credentials()
+            mock_reauth.assert_called_once()
+
+    @pytest.mark.parametrize("how", ["client_gone", "shutdown_flag"])
+    @pytest.mark.parametrize(
+        "method", ["_refresh_mqtt_credentials", "_proactive_credential_refresh"]
+    )
+    @pytest.mark.parametrize(
+        ("mode", "stage", "succeeds"),
+        [
+            ("app", "login", True),
+            ("app", "login", False),
+            ("app", "certificate", True),
+            ("app", "certificate", False),
+            ("developer", "refresh", True),
+            ("developer", "refresh", False),
+        ],
+    )
+    async def test_refresh_stops_when_the_entry_was_unloaded(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        mode: str,
+        stage: str,
+        succeeds: bool,
+        method: str,
+        how: str,
+    ) -> None:
+        """Unload during an await: no exception, no update, no prompt."""
+        coordinator, entry, api = self._coordinator(hass, mode, standard_config_entry)
+        client = coordinator._mqtt_client
+        assert isinstance(client, MagicMock)
+
+        def unload() -> None:
+            if how == "client_gone":
+                coordinator._mqtt_client = None
+            else:
+                coordinator._shutdown = True
+
+        async def login() -> bool:
+            if stage == "login":
+                unload()
+            return succeeds if stage == "login" else True
+
+        async def certificate() -> dict[str, str] | None:
+            if stage == "certificate":
+                unload()
+            return _REFRESHED_CREDS if succeeds else None
+
+        async def refresh() -> dict[str, str] | None:
+            unload()
+            return _REFRESHED_CREDS if succeeds else None
+
+        if mode == "app":
+            api.login = login
+            api.get_mqtt_credentials = certificate
+        else:
+            api.refresh_credentials = refresh
+
+        with (
+            patch(_APP_PATH, return_value=api),
+            patch.object(entry, "async_start_reauth") as mock_reauth,
+        ):
+            await getattr(coordinator, method)()
+
+        mock_reauth.assert_not_called()
+        client.update_credentials.assert_not_called()
+        assert coordinator.event_log == []
 
 
 # ===========================================================================

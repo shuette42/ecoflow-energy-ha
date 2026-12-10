@@ -603,7 +603,7 @@ If the devices are not linked to the API key, HTTP polling fails with error 1006
 3. Make sure the Developer Portal account uses the **same email** as your EcoFlow App account - devices are linked automatically when the accounts match
 4. If the accounts differ, bind the devices manually via their serial numbers
 
-Since v1.8.3, the integration handles this gracefully: error 1006 is logged once with a clear message and does not trigger re-authentication.
+Since v1.8.3, the integration handles this gracefully: error 1006 is logged once with a clear message and does not trigger re-authentication. Since v1.30.0, a Standard Mode device that is refused this way and sends no push data shows unavailable after three polls instead of keeping its last readings.
 
 **PowerOcean variants with serial prefix `J327`, `J32D` or `J32E`:** the Developer Portal currently offers no way to link these devices to an API key, so Standard Mode entities stay unavailable (error 1006). This is an EcoFlow API limitation, not a configuration problem. Use Enhanced Mode for these devices - it delivers full real-time data.
 
