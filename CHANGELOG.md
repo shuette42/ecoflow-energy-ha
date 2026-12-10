@@ -25,6 +25,7 @@ All notable changes to this project will be documented in this file.
 - PowerOcean, Local mode: after a change of Battery Power Setpoint that failed, Charge and Discharge no longer start with that value, which could be up to 5,000 W. They use the last setpoint the unit confirmed, or 500 W if there is none. One limit remains: if the unit received the failed value without applying it, the first Charge or Discharge with the old value can fail with an error and end in Automatic, and the next one works.
 - Delta 3: a port's non-essential switch and its cutoff level, changed at the same moment (a scene or an automation with parallel actions), now both reach the unit. Before, the second write was sent with the other half's old value and undid the first, while both calls reported success. A cutoff with decimals or outside the allowed range now shows the value that was sent.
 - PowerOcean schedule power: when a change of a task's power fails, Home Assistant keeps what the unit reports. Before, a power set in the app at that moment was overwritten with the value from before the change.
+- Numbers of all devices: if a unit became unavailable within five seconds after a change, the number could stay shown as available for several minutes. It now follows at once. (Ref #753)
 - WAVE 3: a constant temperature band of exactly 4 degrees is accepted. A service call with 15.9 and 19.9 was refused as too narrow because of a rounding error. The card, which moves in steps of 0.5, was never affected.
 
 ## [1.29.0] - 2026-11-29

@@ -386,7 +386,12 @@ class EcoFlowNumber(
             self._seen_rollback_generation = rollback
             self._optimistic_lock_until = 0.0
         elif time.monotonic() < self._optimistic_lock_until:
-            return  # ignore incoming data during optimistic lock
+            # The hold keeps the value, never the availability: a lost
+            # connection or role is announced once and must not wait for the
+            # next report.
+            if self.available != self._last_written_available:
+                self._write_state_always(self.native_value)
+            return
         self._local_optimistic_value = None
         if self._bounds_moved():
             # Home Assistant snapshots min/max into the state machine only on

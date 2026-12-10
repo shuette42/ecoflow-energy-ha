@@ -9,8 +9,10 @@ role and its own range.
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -307,3 +309,80 @@ async def test_a_report_in_flight_at_a_disconnect_does_not_leave_a_role_behind(
     assert (coordinator.data or {}).get(ROLE) is None
     for key in LIMIT_KEYS:
         assert _limit(created, sn, key).available is False
+
+
+@pytest.fixture
+def _custom(enable_custom_integrations: Any) -> None:
+    return
+
+
+async def _platform(
+    hass: HomeAssistant, units: list[tuple[str, str | None]]
+) -> dict[str, EcoFlowDeviceCoordinator]:
+    """The number platform in the real state machine, `units` = (prefix, role)."""
+    devices = [_device(prefix, i + 1) for i, (prefix, _) in enumerate(units)]
+    entry = _entry(devices)
+    entry.add_to_hass(hass)
+    coordinators = {
+        device["sn"]: _unit(hass, entry, device, role)
+        for device, (_, role) in zip(devices, units, strict=True)
+    }
+    for coordinator in coordinators.values():
+        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+        coordinator._device_available = True
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinators
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    await hass.config_entries.async_forward_entry_setups(entry, ["number"])
+    await hass.async_block_till_done()
+    return coordinators
+
+
+def _entity_id(hass: HomeAssistant, sn: str, key: str) -> str:
+    found = er.async_get(hass).async_get_entity_id("number", DOMAIN, f"{sn}_{key}")
+    assert found
+    return found
+
+
+async def _set_value(hass: HomeAssistant, entity_id: str, value: float) -> None:
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True
+    )
+
+
+async def _apply(hass: HomeAssistant, coordinator: Any, **values: Any) -> None:
+    coordinator._apply_data(values)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("_custom")
+@pytest.mark.parametrize("cause", ["disconnect", "role"])
+async def test_the_hold_lets_an_availability_change_through(
+    hass: HomeAssistant, cause: str
+) -> None:
+    """Within the 5 s after a write the number still follows a lost connection
+    or a lost role at once, not after the next report."""
+    (unit,) = (await _platform(hass, [("BK11", "main")])).values()
+    entity_id = _entity_id(hass, unit.device_sn, CHARGE)
+    await _set_value(hass, entity_id, 90)
+    assert hass.states.get(entity_id).state == "90"
+
+    if cause == "disconnect":
+        unit._on_mqtt_status("disconnected", 7, "Disconnected (rc=7)")
+        await hass.async_block_till_done()
+    else:
+        await _apply(hass, unit, **{ROLE: "secondary"})
+
+    assert hass.states.get(entity_id).state == "unavailable"
+
+
+@pytest.mark.usefixtures("_custom")
+async def test_the_hold_still_keeps_the_value(hass: HomeAssistant) -> None:
+    """A report during the hold that changes nothing about availability leaves
+    the value just written on screen."""
+    (unit,) = (await _platform(hass, [("BK11", "main")])).values()
+    entity_id = _entity_id(hass, unit.device_sn, CHARGE)
+    await _set_value(hass, entity_id, 90)
+
+    await _apply(hass, unit, max_charge_soc_pct=95, **{ROLE: "main"})
+
+    assert hass.states.get(entity_id).state == "90"
