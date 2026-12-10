@@ -3621,6 +3621,56 @@ class SetCommandsMixin(_Base):
             kind="wallbox",
         )
 
+    async def async_set_delta3_port_priority(
+        self,
+        stem: str,
+        *,
+        limited: bool | None = None,
+        cutoff_soc: int | None = None,
+    ) -> bool:
+        """Write one Delta 3 port's non-essential flag and cutoff together.
+
+        The wire item holds both halves, so the half not being changed is read
+        here and travels at its current value. Pass the one being set. The
+        read, the send and the seeding of both halves are one operation under
+        `_device_config_lock`: a switch call and a number call on the same
+        port (a scene, a `parallel:` automation) queue behind each other, and
+        the second one reads the first one's value instead of the stale
+        report (#195 seeds both halves, this keeps that seed in front of the
+        next reader).
+
+        Raises `DeviceValueNotReported` while the unit has not reported the
+        half to carry. Refused rather than defaulted: a default would move a
+        port between essential and non-essential, or reset a threshold the
+        owner set in the app.
+        """
+        from ..ecoflow.delta3_commands import build_port_priority_command
+        from ..ecoflow.parsers.delta3_proto import port_priority_keys
+
+        limited_key, cutoff_key = port_priority_keys(stem)
+        async with self._device_config_lock:
+            data = self.data or {}
+            if limited is None:
+                reported_flag = data.get(limited_key)
+                if not isinstance(reported_flag, bool):
+                    raise DeviceValueNotReported(f"{stem} port priority flag")
+                limited = reported_flag
+            if cutoff_soc is None:
+                reported_cutoff = data.get(cutoff_key)
+                if not isinstance(reported_cutoff, (int, float)) or isinstance(
+                    reported_cutoff, bool
+                ):
+                    raise DeviceValueNotReported(f"{stem} port priority cutoff")
+                cutoff_soc = int(reported_cutoff)
+            command = build_port_priority_command(stem, limited, cutoff_soc)
+            if command is None:
+                # Only a stem no entity defines gets here.
+                raise ValueError(f"{stem} is not a Delta 3 port")
+            if not await self.async_send_delta3_set(command):
+                return False
+            self._seed_device_values(**{limited_key: limited, cutoff_key: cutoff_soc})
+            return True
+
     async def async_send_delta3_set(self, command: dict[str, Any]) -> bool:
         """Apply a Delta 3 setting on whichever channel this entry is using.
 

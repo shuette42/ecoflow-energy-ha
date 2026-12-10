@@ -72,12 +72,8 @@ from .const import (
 from .coordinator import DeviceValueNotReported, EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .ecoflow.delta3_commands import (
-    build_port_priority_command,
-)
-from .ecoflow.delta3_commands import (
     build_switch_command as build_delta3_switch_command,
 )
-from .ecoflow.parsers.delta3_proto import port_priority_keys
 from .ecoflow.parsers.smartplug import build_plug_switch_payload
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
@@ -587,6 +583,29 @@ class EcoFlowSwitch(
             self._apply_optimistic(turn_on)
             return
 
+        if (
+            self.coordinator.device_type == DEVICE_TYPE_DELTA3
+            and (stem := self._port_priority_stem()) is not None
+        ):
+            # Flag and cutoff share one wire item, so the coordinator reads the
+            # cutoff and sends both under its config lock, then seeds both
+            # halves: a slider move before the device echoes the flag back must
+            # not read the stale one and revert this switch.
+            try:
+                ok = await self.coordinator.async_set_delta3_port_priority(
+                    stem, limited=turn_on
+                )
+            except DeviceValueNotReported:
+                _LOGGER.debug(
+                    "Port priority write for %s skipped - no cutoff reported yet",
+                    self.entity_id,
+                )
+                raise_set_not_ready(self.entity_id)
+            if not ok:
+                raise_set_failed(self.entity_id)
+            self._apply_optimistic(turn_on)
+            return
+
         command = self._build_command(turn_on)
         if command is None:
             raise_set_unsupported(self.entity_id)
@@ -597,18 +616,6 @@ class EcoFlowSwitch(
             ok = await self.coordinator.async_send_set_command(command)
         if not ok:
             raise_set_failed(self.entity_id)
-        if self._port_priority_stem() is not None:
-            # The cutoff number reads this flag from the shared store when it
-            # builds its own write, because the wire item carries both halves.
-            # Seed the store with the flag just sent - until the device echoes
-            # it back, a slider move would otherwise read the stale flag and
-            # silently revert this switch. The number path seeds its cutoff
-            # the same way (see `_apply_optimistic_number`); the next 968
-            # read-back overwrites the seed with device truth either way.
-            state_key = self._definition.state_key
-            self.coordinator.set_device_value(state_key, turn_on)
-            if self.coordinator.data is not None:
-                self.coordinator.data[state_key] = turn_on
         self._apply_optimistic(turn_on)
 
     # Same NoReturn gap as number.py's _async_set_stream_value:
@@ -672,35 +679,9 @@ class EcoFlowSwitch(
             return key[len("port_priority_") : -len("_switch")]
         return None
 
-    def _build_port_priority_command(
-        self, stem: str, turn_on: bool
-    ) -> dict[str, Any] | None:
-        """Build a port priority write, carrying the port's current cutoff.
-
-        The wire item holds the flag and the cutoff together, so the cutoff has
-        to travel even when only the flag changed. It comes from the last
-        read-back rather than from a default: inventing one here would silently
-        move a threshold the user set in the app. Until the device has reported
-        the cutoff the write is refused as not-ready rather than as
-        unsupported: it is a window of at most one status frame, not a device
-        limitation.
-        """
-        _, cutoff_key = port_priority_keys(stem)
-        cutoff = (self.coordinator.data or {}).get(cutoff_key)
-        if not isinstance(cutoff, (int, float)) or isinstance(cutoff, bool):
-            _LOGGER.debug(
-                "Port priority write for %s skipped - no cutoff reported yet",
-                self.entity_id,
-            )
-            raise_set_not_ready(self.entity_id)
-        return build_port_priority_command(stem, turn_on, int(cutoff))
-
     def _build_command(self, turn_on: bool) -> dict[str, Any] | None:
         """Build a SET command from legacy or declarative templates."""
         if self.coordinator.device_type == DEVICE_TYPE_DELTA3:
-            stem = self._port_priority_stem()
-            if stem is not None:
-                return self._build_port_priority_command(stem, turn_on)
             return build_delta3_switch_command(self._definition.key, turn_on)
 
         if self.coordinator.device_type == DEVICE_TYPE_DELTA:

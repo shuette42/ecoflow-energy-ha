@@ -67,7 +67,6 @@ from .ecoflow.const import (
 from .ecoflow.delta3_commands import (
     BACKUP_RESERVE_SOC_KEY,
     backup_reserve_soc_bounds,
-    build_port_priority_command,
     port_priority_soc_bounds,
 )
 from .ecoflow.delta3_commands import (
@@ -78,7 +77,6 @@ from .ecoflow.energy_stream import (
     powerpulse_controls,
     stream_backup_reserve_floor,
 )
-from .ecoflow.parsers.delta3_proto import port_priority_keys
 from .ecoflow.parsers.smartplug import (
     build_plug_brightness_payload,
     build_plug_max_watts_payload,
@@ -645,30 +643,6 @@ class EcoFlowNumber(
             return key[len("port_priority_") : -len("_soc")]
         return None
 
-    def _build_port_priority_command(
-        self, stem: str, value: float
-    ) -> dict[str, Any] | None:
-        """Build a cutoff write, carrying the port's current essential flag.
-
-        Both halves of the wire item travel together, so the flag has to come
-        along. It is read back rather than assumed - writing a default here
-        would move a port between essential and non-essential as a side effect
-        of changing a threshold. Until the device has reported the flag the
-        write is refused as not-ready rather than as unsupported: it is a
-        window of at most one status frame, not a device limitation.
-        """
-        limited_key, _ = port_priority_keys(stem)
-        limited = (self.coordinator.data or {}).get(limited_key)
-        if not isinstance(limited, bool):
-            _LOGGER.debug(
-                "Port priority write for %s skipped - port state not reported yet",
-                self.entity_id,
-            )
-            raise_set_not_ready(self.entity_id)
-        lower, upper = self._port_priority_bounds()
-        clamped = max(lower, min(upper, int(round(value))))
-        return build_port_priority_command(stem, limited, clamped)
-
     def _port_priority_bounds(self) -> tuple[int, int]:
         """Return the cutoff bounds derived from the device's battery limits."""
         data = self.coordinator.data or {}
@@ -787,12 +761,30 @@ class EcoFlowNumber(
         if self.coordinator.device_type == DEVICE_TYPE_DELTA3:
             stem = self._port_priority_stem()
             if stem is not None:
-                command = self._build_port_priority_command(stem, value)
-            else:
-                if self._is_delta3_backup_reserve():
-                    lower, upper = self._delta3_backup_reserve_bounds()
-                    value = max(lower, min(upper, value))
-                command = build_delta3_number_command(self._definition.key, value)
+                # Flag and cutoff share one wire item: the coordinator reads
+                # the flag and sends both under its config lock, then seeds
+                # both halves. The cutoff is clamped to the battery limits.
+                lower, upper = self._port_priority_bounds()
+                clamped = max(lower, min(upper, int(round(value))))
+                try:
+                    ok = await self.coordinator.async_set_delta3_port_priority(
+                        stem, cutoff_soc=clamped
+                    )
+                except DeviceValueNotReported:
+                    _LOGGER.debug(
+                        "Port priority write for %s skipped - port state not "
+                        "reported yet",
+                        self.entity_id,
+                    )
+                    raise_set_not_ready(self.entity_id)
+                if not ok:
+                    raise_set_failed(self.entity_id)
+                self._apply_optimistic_number(value)
+                return
+            if self._is_delta3_backup_reserve():
+                lower, upper = self._delta3_backup_reserve_bounds()
+                value = max(lower, min(upper, value))
+            command = build_delta3_number_command(self._definition.key, value)
             if command is None:
                 raise_set_unsupported(self.entity_id)
             ok = await self.coordinator.async_send_delta3_set(command)
