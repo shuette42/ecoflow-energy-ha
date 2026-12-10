@@ -2,12 +2,6 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
-
-### Added
-
-- Stream Ultra (`BK11`), Enhanced Mode: one switch per scheduled task, to turn it on or off, as on the STREAM AC 5000. The tasks belong to the whole linked system, so a unit gets the switches the first time it reports itself as main (Linked System Role sensor), and they work only while it is main. If another unit takes over, they stay and show as unavailable. Only a task that leaves the list removes its switch. The task goes back as the unit last reported it, with only the on/off state changed. Daily, weekly and once tasks can be switched; a task the unit reports without a repeat (repeat 0) is refused. Because the task goes back as last reported, an app change made a moment before is undone. Recordings of nine toggles in the app, each acknowledged by the unit, give the frame Home Assistant sends byte for byte. (Ref #738)
-
 ## [1.30.0] - 2026-12-09
 
 ### Added
@@ -17,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Categories for the Home Assistant Marketplace: solar and batteries, backup power, plugs and switches.
 - Ocean 2 (`RE11`), Enhanced Mode: the power saving setting can be changed from Home Assistant, with a Power Saving Mode select (Deep, Standard, Off) and two numbers for the Deep entry and exit thresholds. A change shows only once the unit reports it. Thresholds can be changed in whole watts while the mode is Deep, up to 10,000 W and at least 300 W apart. An owner's modified copy of the integration changed the entry threshold on one `RE11`; these new controls have not been tried on a unit yet. The three sensors stay, other Ocean 2 models remain read-only here. Thanks to @bigcheese17 for the recordings and the test. (Ref #771)
 - STREAM Ultra (`BK11`) and STREAM Ultra X (`BK61`), Enhanced Mode: Max Charge SoC (50 to 100 %) and Min Discharge SoC (0 to 30 %) numbers. A unit gets them the first time it reports itself as main (Linked System Role sensor). If another unit takes over, they stay and show as unavailable. If the main unit is another model, these two get no number. The Stream page shows an automation that follows the main unit. Only whole numbers are accepted. Recordings of both models show the app writing the two limits to the main unit and the units reporting the new values afterwards. The write from Home Assistant has not been tried on either model yet. Raising Min Discharge SoC can also raise Backup Reserve, which does not come back down. Thanks to @StudioCuda for the recordings. (Ref #753)
+- Stream Ultra (`BK11`), Enhanced Mode: one switch per scheduled task, to turn it on or off, as on the STREAM AC 5000. The tasks belong to the whole linked system, so a unit gets the switches the first time it reports itself as main (Linked System Role sensor), and they work only while it is main. If another unit takes over, they stay and show as unavailable. Only a task that leaves the list removes its switch. The task goes back as the unit last reported it, with only the on/off state changed. Daily, weekly and once tasks can be switched; a task the unit reports without a repeat (repeat 0) is refused. Because the task goes back as last reported, an app change made a moment before is undone. Recordings of nine toggles in the app, each acknowledged by the unit, give the frame Home Assistant sends byte for byte. Thanks to @aharder3 for the recordings and the hardware test. (Ref #738)
 
 ### Changed
 
