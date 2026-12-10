@@ -132,6 +132,27 @@ def _register(
     )
 
 
+@pytest.mark.parametrize("prefix", ["BK11", "BK61"])
+def test_cleanup_keeps_the_limit_numbers_and_removes_the_reserve(
+    hass: HomeAssistant, prefix: str
+) -> None:
+    """The two SoC limit numbers of an Ultra / Ultra X survive the clean-up
+    that retires the old reserve number (#753)."""
+    entry = _entry([])
+    entry.add_to_hass(hass)
+    reserve = _register(hass, entry, "number", f"{prefix}TEST00000001_backup_reserve")
+    limits = [
+        _register(hass, entry, "number", f"{prefix}TEST00000001_{key}")
+        for key in ("stream_charge_limit", "stream_discharge_limit")
+    ]
+
+    _async_remove_retired_platform_entities(hass, entry)
+
+    remaining = set(er.async_get(hass).entities)
+    assert reserve not in remaining
+    assert set(limits) <= remaining
+
+
 def test_cleanup_removes_the_old_reserve_number_outside_the_gate(
     hass: HomeAssistant,
 ) -> None:

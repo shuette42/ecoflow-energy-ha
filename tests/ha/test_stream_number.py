@@ -72,6 +72,13 @@ _AC_PRO_NUMBER_KEYS = {
 }
 
 
+_MAIN_ONLY_NUMBER_KEYS = {
+    "stream_charge_limit",
+    "stream_discharge_limit",
+    "led_brightness",
+}
+
+
 class TestStreamNumberDefs:
     def test_stream_has_backup_reserve(self):
         defs = _get_number_defs(DEVICE_TYPE_STREAM, "BK31TEST00000001")
@@ -83,10 +90,10 @@ class TestStreamNumberDefs:
         [
             ("BK31", True, _AC_PRO_NUMBER_KEYS | {"backup_reserve"}),
             ("BK31", False, _AC_PRO_NUMBER_KEYS | {"backup_reserve"}),
-            # The LED alone, Enhanced Mode only (#753).
-            ("BK11", True, {"led_brightness"}),
+            # The LED and the two limits, Enhanced Mode only, no reserve (#753).
+            ("BK11", True, _MAIN_ONLY_NUMBER_KEYS),
             ("BK11", False, set()),
-            ("BK61", True, {"led_brightness"}),
+            ("BK61", True, _MAIN_ONLY_NUMBER_KEYS),
             ("BK61", False, set()),
             ("BK12", True, set()),
             ("BK41", True, set()),

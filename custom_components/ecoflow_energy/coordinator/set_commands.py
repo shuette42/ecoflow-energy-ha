@@ -39,8 +39,10 @@ from ..const import (
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     POWERPULSE2_SETTINGS_WINDOW_S,
     REPORTED_VALUE_TOLERANCE,
+    STREAM_MAIN_SOC_BOUNDS,
     ocean2_controls,
     powerpulse_control_allowed,
+    stream_number_controls,
 )
 from ..ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
@@ -59,7 +61,7 @@ from ..ecoflow.const import (
 from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
 from ..ecoflow.parsers.ocean2_proto import OCEAN2_POWER_SAVING_MODES
-from ..entity import as_known_int
+from ..entity import as_known_int, stream_is_main
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -237,6 +239,16 @@ class DeviceValueNotReported(Exception):
     Raised where the value is read rather than where the user-facing error is
     built, because the read has to happen inside the write lock. Platforms
     translate it into `raise_set_not_ready`.
+    """
+
+
+class StreamNotMainUnit(Exception):
+    """A Stream system setting was written on a unit that is not the main.
+
+    A system setting of a linked Stream system belongs to the unit that
+    reports itself as main (#753). Any other role, an unreported role or a
+    connection that dropped it means nothing was sent. Platforms translate
+    it into `raise_set_not_main_unit`.
     """
 
 
@@ -999,7 +1011,16 @@ class SetCommandsMixin(_Base):
         touch are read from live telemetry and sent back unchanged; a default
         substituted for a missing one would rewrite a setting nobody asked to
         change, which is why an unreported value refuses the write instead.
+
+        A model whose row says `soc_main_only` takes the two-limit path
+        instead (`_async_set_stream_main_soc_limits`).
         """
+        row = stream_number_controls(self.device_sn)
+        if row is not None and row.soc_main_only:
+            return await self._async_set_stream_main_soc_limits(
+                charge=charge, discharge=discharge
+            )
+
         from ..ecoflow.energy_stream import build_stream_soc_limits_payload
 
         async with self._device_config_lock:
@@ -1027,6 +1048,65 @@ class SetCommandsMixin(_Base):
                 max_charge_soc_pct=requested_charge,
                 min_discharge_soc_pct=requested_discharge,
                 backup_reserve_pct=backup,
+            )
+            return True
+
+    async def _async_set_stream_main_soc_limits(
+        self,
+        *,
+        charge: int | None,
+        discharge: int | None,
+    ) -> bool:
+        """Write both limits of a linked system from its main unit, to itself.
+
+        The two-limit frame carries no Backup Reserve (#753). Under this
+        unit's own write lock: the role must be `main` right now, so a call
+        that queued behind another write is judged by the role of the moment
+        it runs; both limits must be reported; only the value the caller
+        changes is held to `STREAM_MAIN_SOC_BOUNDS`, the other goes back as
+        the unit reported it even outside them; after a successful send the
+        two limits (and nothing else) are seeded.
+
+        The limits are not dropped with the connection. They need not be:
+        every recorded report that carries the role carries both limits (#753).
+        """
+        from ..ecoflow.energy_stream import build_stream_system_soc_limits_payload
+
+        async with self._device_config_lock:
+            if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
+                _LOGGER.debug(
+                    "Stream SoC limits refused for %s: not the main unit",
+                    self.device_tag,
+                )
+                raise StreamNotMainUnit(self.device_tag)
+
+            data = self.data or {}
+            current_charge = as_known_int(data.get("max_charge_soc_pct"))
+            current_discharge = as_known_int(data.get("min_discharge_soc_pct"))
+            if current_charge is None or current_discharge is None:
+                raise DeviceValueNotReported("Stream SoC limits")
+
+            for key, requested in (
+                ("stream_charge_limit", charge),
+                ("stream_discharge_limit", discharge),
+            ):
+                low, high = STREAM_MAIN_SOC_BOUNDS[key]
+                if requested is not None and not low <= requested <= high:
+                    raise ValueError(f"{key} must be {low}..{high}, got {requested}")
+
+            requested_charge = current_charge if charge is None else charge
+            requested_discharge = current_discharge if discharge is None else discharge
+
+            payload = build_stream_system_soc_limits_payload(
+                requested_charge, requested_discharge, self.device_sn
+            )
+            if not await self.async_send_proto_set_command(
+                payload, label="stream_system_soc_limits"
+            ):
+                return False
+            self._seed_device_values(
+                max_charge_soc_pct=requested_charge,
+                min_discharge_soc_pct=requested_discharge,
             )
             return True
 
