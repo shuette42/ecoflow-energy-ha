@@ -3,7 +3,7 @@
 
 A Discussion cannot be project item content, so each one is a DraftIssue card of
 type "Discussion". The workflow discussion-sync.yml runs this on every discussion
-event and once a day, so closed discussions leave "Eingang" and new ones get a
+event and twice a day, so closed discussions leave "Eingang" and new ones get a
 card.
 
 Rules, in one place:
@@ -754,7 +754,7 @@ def cmd_sync(
         if change.action == "create" and not allowed:
             notes.append(
                 f"#{change.number}: no card yet, not created on {event_name}/"
-                f"{event_action} (the listing can lag; a daily run creates it)"
+                f"{event_action} (the listing can lag; a scheduled run creates it)"
             )
         elif (
             change.action == "create"

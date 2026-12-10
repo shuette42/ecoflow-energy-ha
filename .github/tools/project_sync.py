@@ -52,6 +52,7 @@ SWEEP_EVENTS = frozenset({"schedule", "workflow_dispatch", "push"})
 VIEW_NAME = "Antwort offen"
 # ANSWER_FIELD the way a board filter spells it: lower case, hyphens.
 VIEW_FILTER = "has:antwort-offen-seit"
+VIEW_COLUMNS = ("Title", "Antwort offen seit", "Status", "Wartet auf", "Typ")
 
 # Board field names. The board itself is German, so the values stay German.
 EVENT_FIELD = "Letztes Ereignis"
@@ -288,8 +289,10 @@ mutation($project: ID!, $name: String!) {
 }
 """
 UPDATE_VIEW_MUTATION = """
-mutation($view: ID!, $filter: String!) {
-  updateProjectV2View(input: {viewId: $view, filter: $filter}) {
+mutation($view: ID!, $filter: String!, $fields: [ID!]) {
+  updateProjectV2View(
+    input: {viewId: $view, filter: $filter, configuration: {visibleFieldIds: $fields}}
+  ) {
     projectV2View { id }
   }
 }
@@ -652,7 +655,11 @@ def _stamp(moment: datetime.datetime) -> str:
 
 
 def thread_ids(project_id: str, fields: dict, now: datetime.datetime) -> list[str]:
-    """Every thread the sweep looks at: open ones, recently closed ones, dated cards."""
+    """Every thread the sweep looks at: open ones, recently closed ones, dated cards.
+
+    Closed pull requests are found through their dated card only, so a comment on
+    one whose event was lost is not repaired here.
+    """
     since = max(
         _stamp(now - datetime.timedelta(days=CLOSED_WINDOW_DAYS)),
         f"{CLOSED_FROM}T00:00:00Z",
@@ -717,7 +724,9 @@ def plan_thread(
             if planned.get(name) not in (None, current):
                 changes.append((name, planned[name]))
     day = post.at[:10] if post else ""
-    if day != (thread.since or ""):
+    # An archived card with an open question counts as a change even when its day
+    # is right: writing the day again brings the card back into the views.
+    if day != (thread.since or "") or (day and thread.archived):
         changes.append((ANSWER_FIELD, day))
     return thread, post, changes
 
@@ -761,7 +770,7 @@ def ensure_field(project_id: str, fields: dict) -> bool:
     return True
 
 
-def ensure_view(project_id: str) -> None:
+def ensure_view(project_id: str, fields: dict) -> None:
     """Make sure a table view shows the cards with a date.
 
     The filter cannot be set on create. A view with our filter is done, a view
@@ -779,7 +788,8 @@ def ensure_view(project_id: str) -> None:
     else:
         made = run_graphql(CREATE_VIEW_MUTATION, project=project_id, name=VIEW_NAME)
         view_id = made["createProjectV2View"]["projectV2View"]["id"]
-    run_graphql(UPDATE_VIEW_MUTATION, view=view_id, filter=VIEW_FILTER)
+    columns = [fields[name]["id"] for name in VIEW_COLUMNS if name in fields]
+    run_graphql(UPDATE_VIEW_MUTATION, view=view_id, filter=VIEW_FILTER, fields=columns)
 
 
 def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
@@ -835,7 +845,7 @@ def sweep(apply: bool, loud: bool, now: datetime.datetime | None = None) -> int:
             )
     if apply:
         try:
-            ensure_view(project_id)
+            ensure_view(project_id, fields)
         except THREAD_ERRORS as err:
             failed += 1
             print(f"::error::view '{VIEW_NAME}' failed: {one_line(err)}")

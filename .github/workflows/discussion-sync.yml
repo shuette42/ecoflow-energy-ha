@@ -3,12 +3,12 @@ name: Discussion Sync
 # Mirrors GitHub Discussions onto the project board as draft cards: closed ones
 # move to Abgeschlossen, open ones show whether the next move is ours or the
 # reporter's, and a new discussion gets a card. Discussion events keep the board
-# current within moments, the daily run catches anything an event missed.
+# current within moments, the scheduled runs catch anything an event missed.
 #
 # The board's item listing lags a write by minutes and nothing is remembered
 # between runs. So a discussion or comment event touches only its own
 # discussion and creates a card only for a newly created discussion, while the
-# daily and manual runs reconcile everything but leave discussions younger than
+# scheduled and manual runs reconcile everything but leave discussions younger than
 # 30 minutes to their own event. Event runs queue per discussion, so a comment
 # cannot push out the run that creates the card. A discussion that ends up with
 # two cards fails the run.

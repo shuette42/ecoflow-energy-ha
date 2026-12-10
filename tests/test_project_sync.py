@@ -188,6 +188,10 @@ LIVE_INPUT_KEYS = {
 
 def check_input_keys(query: str) -> None:
     """Fail when a mutation sends an input key the live schema does not have."""
+    nested = r"configuration: \{([^}]*)\}"
+    for inner in re.findall(nested, query):
+        assert re.findall(r"(\w+):", inner) == ["visibleFieldIds"]
+    query = re.sub(nested, "configuration: 0", query)
     match = re.search(r"(\w+)\(\s*input:\s*\{([^}]*)\}", query)
     if match is None:
         return
@@ -1266,34 +1270,51 @@ def test_writing_to_a_field_the_board_does_not_have_is_an_error():
         project_sync.apply_changes("PROJECT", {}, thread, [(ANSWER, "2026-12-10")])
 
 
+VIEW_FIELDS = {"Title": {"id": "F_TITLE"}, project_sync.ANSWER_FIELD: {"id": "F_SINCE"}}
+
+
 def test_a_view_with_our_filter_is_done(monkeypatch):
     fake = board(monkeypatch)
     fake.views = [{"id": "V", "name": "other", "filter": project_sync.VIEW_FILTER}]
-    project_sync.ensure_view("PROJECT")
+    project_sync.ensure_view("PROJECT", VIEW_FIELDS)
     assert fake.kinds() == ["views"]
 
 
 def test_a_view_with_our_name_and_another_filter_stays_as_it_is(monkeypatch):
     fake = board(monkeypatch)
     fake.views = [{"id": "V", "name": project_sync.VIEW_NAME, "filter": "is:open"}]
-    project_sync.ensure_view("PROJECT")
+    project_sync.ensure_view("PROJECT", VIEW_FIELDS)
     assert fake.kinds() == ["views"]
 
 
 def test_a_view_with_our_name_and_no_filter_gets_the_filter(monkeypatch):
     fake = board(monkeypatch)
     fake.views = [{"id": "V_OLD", "name": project_sync.VIEW_NAME, "filter": ""}]
-    project_sync.ensure_view("PROJECT")
+    project_sync.ensure_view("PROJECT", VIEW_FIELDS)
     assert fake.kinds() == ["views", "view_update"]
-    assert fake.calls[1][1] == {"view": "V_OLD", "filter": project_sync.VIEW_FILTER}
+    assert fake.calls[1][1] == {
+        "view": "V_OLD",
+        "filter": project_sync.VIEW_FILTER,
+        "fields": ["F_TITLE", "F_SINCE"],
+    }
 
 
 def test_a_missing_view_is_created_and_then_filtered(monkeypatch):
     fake = board(monkeypatch)
-    project_sync.ensure_view("PROJECT")
+    project_sync.ensure_view("PROJECT", VIEW_FIELDS)
     assert fake.kinds() == ["views", "view_create", "view_update"]
     assert fake.calls[1][1] == {"project": "PROJECT", "name": project_sync.VIEW_NAME}
-    assert fake.calls[2][1] == {"view": "V_NEW", "filter": project_sync.VIEW_FILTER}
+    assert fake.calls[2][1] == {
+        "view": "V_NEW",
+        "filter": project_sync.VIEW_FILTER,
+        "fields": ["F_TITLE", "F_SINCE"],
+    }
+
+
+def test_the_view_filter_and_columns_name_the_date_field():
+    slug = project_sync.ANSWER_FIELD.lower().replace(" ", "-")
+    assert f"has:{slug}" == project_sync.VIEW_FILTER
+    assert project_sync.ANSWER_FIELD in project_sync.VIEW_COLUMNS
 
 
 def test_a_failing_view_is_reported_after_the_missed_posts_and_counts_as_failed(
@@ -1333,6 +1354,11 @@ def test_the_input_key_check_catches_the_filter_on_create():
 # --- archived cards ------------------------------------------------------------
 
 
+def _loaded(monkeypatch, thread):
+    board(monkeypatch, thread)
+    return project_sync.load_thread("T1", "PROJECT")
+
+
 def test_an_archived_card_is_taken_out_of_the_archive_when_a_date_is_due(monkeypatch):
     thread = make_thread(
         "T1", 5, opened=(OPENED, ME), card={"archived": True}, **QUESTION
@@ -1345,6 +1371,21 @@ def test_an_archived_card_is_taken_out_of_the_archive_when_a_date_is_due(monkeyp
         "project": "PROJECT",
         "item": "ITEM",
     }
+
+
+def test_an_archived_card_with_the_right_date_comes_back_too(monkeypatch):
+    thread = make_thread(
+        "T1", 5, opened=(OPENED, ME), card={"archived": True}, **QUESTION
+    )
+    day = project_sync.open_post(
+        _loaded(monkeypatch, thread)  # the day the rule gives for this thread
+    ).at[:10]
+    dated = make_thread(
+        "T1", 5, opened=(OPENED, ME), card={"archived": True, "since": day}, **QUESTION
+    )
+    fake = board(monkeypatch, dated)
+    project_sync.sweep(True, False, NOW)
+    assert "unarchive" in fake.kinds()
 
 
 def test_an_archived_card_stays_archived_when_no_date_is_due(monkeypatch):
