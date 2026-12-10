@@ -51,14 +51,21 @@ class HttpPollMixin(_Base):
 
         # All device types use GET /quota/all - returns the most complete data
         raw = await self._http_client.get_quota_all()
+        # Read once, right after the request: a control write sharing this
+        # client during a later wait would replace it.
+        error_code = self._http_client.last_error_code
+        # An unload during the request: nothing below may touch a coordinator
+        # that is being torn down, and no late connection may start.
+        if self._shutdown:
+            return dict(self._device_data)
         # EcoFlow answered (data, an empty answer or 1006): a Standard Mode
-        # MQTT connection that never started is made now. No answer, a rate
-        # limit or another API error says nothing about the credential service.
-        if raw is not None or self._http_client.last_error_code == "1006":
-            await self._recover_standard_mqtt()
+        # MQTT connection that never started is made now, beside this poll so
+        # that neither the data nor the next poll waits for the dial. No
+        # answer, a rate limit or another API error says nothing about the
+        # credential service.
+        if raw is not None or error_code == "1006":
+            self._start_standard_mqtt_recovery()
         if not raw:
-            error_code = self._http_client.last_error_code
-
             # The client's rate limit skipped this poll. No request went out,
             # so it says nothing about the device or the key (#437).
             if error_code == "rate_limited":

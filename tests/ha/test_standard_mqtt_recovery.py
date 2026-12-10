@@ -48,6 +48,7 @@ async def coordinator(
 
 
 async def test_mqtt_starts_after_the_network_was_down_at_start(
+    hass: HomeAssistant,
     coordinator: EcoFlowDeviceCoordinator,
     mock_iot_api: Any,
     mock_mqtt_client: Any,
@@ -58,6 +59,7 @@ async def test_mqtt_starts_after_the_network_was_down_at_start(
 
     mock_iot_api.get_mqtt_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
     await coordinator._async_update_data()
+    await hass.async_block_till_done()
 
     assert coordinator._mqtt_client is not None
     mock_mqtt_client.try_reconnect.assert_called_once()
@@ -86,11 +88,13 @@ async def test_a_failed_first_dial_is_dialled_again(
         mock_mqtt_client.start_loop.assert_not_called()
 
         await coord._async_update_data()
+        await hass.async_block_till_done()
 
         mock_mqtt_client.try_reconnect.assert_called_once()
         assert coord._mqtt_loop_started is True
         # Started: the next poll leaves the client to its own reconnect logic.
         await coord._async_update_data()
+        await hass.async_block_till_done()
         mock_mqtt_client.try_reconnect.assert_called_once()
     finally:
         await coord.async_shutdown()
@@ -109,6 +113,7 @@ async def test_a_failed_first_dial_is_dialled_again(
     ids=["data", "empty-answer", "error-1006", "network", "rate-limited", "api-8519"],
 )
 async def test_which_poll_answers_start_the_recovery(
+    hass: HomeAssistant,
     coordinator: EcoFlowDeviceCoordinator,
     mock_http_client: Any,
     raw: dict[str, Any] | None,
@@ -121,6 +126,7 @@ async def test_which_poll_answers_start_the_recovery(
 
     with patch.object(coordinator, "_recover_standard_mqtt", AsyncMock()) as recover:
         await coordinator._async_update_data()
+        await hass.async_block_till_done()
 
     assert recover.await_count == (1 if recovers else 0)
 
@@ -148,6 +154,7 @@ async def test_a_started_client_is_left_alone_and_the_poll_stays_at_30_s(
 
         for _ in range(4):
             await coord._async_update_data()
+        await hass.async_block_till_done()
 
         mock_mqtt_client.try_reconnect.assert_not_called()
         mock_mqtt_client.force_reconnect.assert_not_called()
@@ -180,3 +187,125 @@ async def test_shutdown_during_the_credential_request_builds_no_client(
 
     assert coordinator._mqtt_client is None
     mock_mqtt_client.try_reconnect.assert_not_called()
+
+
+async def test_the_poll_does_not_wait_for_the_late_connection(
+    hass: HomeAssistant,
+    coordinator: EcoFlowDeviceCoordinator,
+    mock_iot_api: Any,
+    mock_http_client: Any,
+) -> None:
+    """A good poll returns its data while the credential request still waits."""
+    gate = asyncio.Event()
+
+    async def slow_credentials() -> dict[str, Any]:
+        await gate.wait()
+        return MOCK_MQTT_CREDENTIALS
+
+    mock_iot_api.get_mqtt_credentials = slow_credentials
+    mock_http_client.get_quota_all = AsyncMock(return_value=_DATA)
+
+    async with asyncio.timeout(2):
+        data = await coordinator._async_update_data()
+
+    assert data
+    assert coordinator._mqtt_loop_started is False
+    # Let the recovery finish so no task outlives the test.
+    gate.set()
+    await hass.async_block_till_done()
+    assert coordinator._mqtt_loop_started is True
+
+
+async def test_only_one_late_connection_runs_at_a_time(
+    hass: HomeAssistant,
+    coordinator: EcoFlowDeviceCoordinator,
+    mock_iot_api: Any,
+    mock_http_client: Any,
+) -> None:
+    """A second poll during a running recovery does not start another one."""
+    gate = asyncio.Event()
+    calls: list[int] = []
+
+    async def slow_credentials() -> dict[str, Any]:
+        calls.append(1)
+        await gate.wait()
+        return MOCK_MQTT_CREDENTIALS
+
+    mock_iot_api.get_mqtt_credentials = slow_credentials
+    mock_http_client.get_quota_all = AsyncMock(return_value=_DATA)
+
+    async with asyncio.timeout(2):
+        await coordinator._async_update_data()
+        await asyncio.sleep(0)
+        await coordinator._async_update_data()
+        await asyncio.sleep(0)
+
+    assert calls == [1]
+    gate.set()
+    await hass.async_block_till_done()
+    assert coordinator._mqtt_loop_started is True
+
+
+async def test_unload_during_the_poll_request_applies_nothing(
+    coordinator: EcoFlowDeviceCoordinator,
+    mock_iot_api: Any,
+    mock_http_client: Any,
+) -> None:
+    """Poll data that arrives after the unload is dropped and no recovery starts."""
+    gate = asyncio.Event()
+
+    async def slow_quota() -> dict[str, Any]:
+        await gate.wait()
+        return {"pd.soc": 12}
+
+    mock_http_client.get_quota_all = slow_quota
+    mock_iot_api.get_mqtt_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
+    before = dict(coordinator._device_data)
+
+    task = asyncio.ensure_future(coordinator._async_update_data())
+    await asyncio.sleep(0)
+    await coordinator.async_shutdown()
+    gate.set()
+    await task
+
+    assert coordinator._device_data == before
+    mock_iot_api.get_mqtt_credentials.assert_not_awaited()
+
+
+async def test_unload_during_the_dial_stops_the_client(
+    hass: HomeAssistant,
+    coordinator: EcoFlowDeviceCoordinator,
+    mock_iot_api: Any,
+    mock_mqtt_client: Any,
+    mock_http_client: Any,
+) -> None:
+    """An unload while the dial runs: the client is stopped once the dial returns."""
+    mock_iot_api.get_mqtt_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
+    mock_http_client.get_quota_all = AsyncMock(return_value=_DATA)
+    release = asyncio.Event()
+    order: list[str] = []
+    real = hass.async_add_executor_job
+
+    # The dial waits on the event loop: a blocked executor thread would hold
+    # the energy flush and the shutdown behind it.
+    async def slow_dial() -> bool:
+        await release.wait()
+        order.append("dialled")
+        return True
+
+    def executor(func: Any, *args: Any) -> Any:
+        if func is mock_mqtt_client.try_reconnect:
+            return slow_dial()
+        return real(func, *args)
+
+    mock_mqtt_client.disconnect.side_effect = lambda: order.append("disconnect")
+    with patch.object(hass, "async_add_executor_job", executor):
+        async with asyncio.timeout(5):
+            await coordinator._async_update_data()
+            await asyncio.sleep(0)
+            await coordinator.async_shutdown()
+        release.set()
+        await hass.async_block_till_done()
+
+    assert order == ["disconnect", "dialled", "disconnect"]
+    assert coordinator._mqtt_loop_started is False

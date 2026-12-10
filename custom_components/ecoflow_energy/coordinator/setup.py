@@ -236,14 +236,34 @@ class SetupMixin(_Base):
             auth_error_handler=(self._on_mqtt_auth_error if subscribe_mqtt else None),
         )
 
+    def _start_standard_mqtt_recovery(self) -> None:
+        """Start the late MQTT connection beside the poll, one at a time.
+
+        The entry owns the task, not the background set of Home Assistant: a
+        background task is cancelled at unload, and then the stop after the
+        dial in `_recover_standard_mqtt` would never run.
+        """
+        task = self._mqtt_recovery_task
+        if self._mqtt_loop_started or (task is not None and not task.done()):
+            return
+        self._mqtt_recovery_task = self._entry.async_create_task(
+            self.hass,
+            self._recover_standard_mqtt(),
+            name=f"EcoFlow MQTT recovery {self.device_tag}",
+        )
+
     async def _recover_standard_mqtt(self) -> None:
-        """Connect MQTT later when the first attempt at setup did not start it."""
-        if self._shutdown or self._mqtt_loop_started or self._iot_api is None:
+        """Connect MQTT later when the first attempt at setup did not start it.
+
+        Runs in its own task. The poll has checked `_shutdown` before it
+        started this, so only the waits below can see an unload.
+        """
+        if self._iot_api is None:
             return
         client = self._mqtt_client
         if client is None:
             creds = await self._iot_api.get_mqtt_credentials()
-            if creds is None or self._shutdown or self._mqtt_client is not None:
+            if creds is None or self._shutdown:
                 return
             client = self._mqtt_client = self._build_standard_mqtt_client(creds)
             self._credential_obtained_ts = time.monotonic()
