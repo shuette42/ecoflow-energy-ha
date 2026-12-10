@@ -1191,7 +1191,7 @@ class EcoFlowLocalNumber(
 
         The cloud number "Backup Reserve" and the local one slug to the same
         object id, so a cloud entry reconfigured to Local would otherwise get
-        its new number as `..._backup_reserve_2`. Both Home Assistant 2025.1
+        its new number as `..._backup_reserve_2`. Both Home Assistant 2025.6
         (the minimum) and 2026.4 build the entity id from this property, with
         the device name in front, so a `Local` prefix gives a distinct id on
         either. It only decides the id a new entity registers with; an entity

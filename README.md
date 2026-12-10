@@ -203,6 +203,8 @@ Battery state and per-unit readings on a linked installation · grid import and 
 
 ### 1. Install
 
+Needs Home Assistant 2025.6 or newer.
+
 [![Add to Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=shuette42&repository=ecoflow-energy-ha&category=integration)
 
 Or, on Home Assistant 2026.11 or newer: open the **Marketplace**, search **EcoFlow Energy**, select **Install**. Older versions: **HACS** > **Integrations** > **Explore & Download** > search **EcoFlow Energy** > **Download** > restart HA.

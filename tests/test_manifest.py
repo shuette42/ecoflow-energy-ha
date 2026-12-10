@@ -25,6 +25,15 @@ class TestManifest:
             f"iot_class must be 'cloud_push', got '{m['iot_class']}'"
         )
 
+    def test_categories(self):
+        """The Marketplace categories are the three chosen ones."""
+        m = _load_manifest()
+        assert m["categories"] == [
+            "energy.solar_batteries",
+            "energy.backup_power",
+            "plugs_switches",
+        ]
+
     def test_config_flow_enabled(self):
         m = _load_manifest()
         assert m["config_flow"] is True
