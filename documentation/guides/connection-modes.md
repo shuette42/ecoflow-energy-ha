@@ -15,7 +15,7 @@ Standard, Enhanced and Local compared, with the serial prefixes that need the ac
 | **PowerOcean data freshness** | Refreshes reliably only while the EcoFlow app or portal is open | Continuous, the device pushes on its own | Continuous, read straight from the inverter |
 | **PowerOcean controls** | Read-only sensors only | Full energy strategy controls (Backup Reserve, Solar Surplus Threshold, Work Mode) | Backup Reserve and Indicator Brightness, plus a Modbus Control switch that locks the EcoFlow app while on. With it on: Battery Mode (Automatic, Hold, Charge, Discharge) and Battery Power Setpoint |
 | **Stream AC Pro controls** | Not available | Max Charge SoC, Min Discharge SoC, LED Brightness, Backup Reserve and AC outlet switches | Not applicable |
-| **Stream Ultra, Ultra X and Pro controls** | Ultra X: Feed-in Control | AC outlet switches, plus LED Brightness on the Ultra and Ultra X | Not applicable |
+| **Stream Ultra, Ultra X and Pro controls** | Ultra X: Feed-in Control | AC outlet switches, plus LED Brightness, Max Charge SoC and Min Discharge SoC on the Ultra and Ultra X (the two limits on the main unit only) | Not applicable |
 | **Stability** | Official EcoFlow API - supported and stable | Community-driven - unofficial, use at your own risk | Modbus on the inverter, enabled by EcoFlow support. Measured on one unit |
 | **Best for** | Reliable long-term operation | Real-time monitoring, fast automations, PowerOcean control | Owners who want no dependence on EcoFlow's servers |
 
