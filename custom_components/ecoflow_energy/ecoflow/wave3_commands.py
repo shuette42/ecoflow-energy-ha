@@ -413,15 +413,17 @@ def build_band_write_payload(
     )
 
 
-def band_write_refusal(state: Mapping[str, Any]) -> str | None:
+def band_write_refusal(state: Mapping[str, Any], mode: str | None = None) -> str | None:
     """Return why the app itself would refuse a band write, or None.
 
     Evaluated against accumulated device state, same reasoning as
     `write_refusal`: the band is only meaningful in `constant_temp`, and
     `operating_mode` can arrive on a different frame than the write under
-    consideration.
+    consideration. `mode` overrides the accumulated mode, as it does in
+    `write_refusal`, for a call that waited on a mode write.
     """
-    mode = state.get("operating_mode")
+    if mode is None:
+        mode = state.get("operating_mode")
     if mode != "constant_temp":
         return (
             "the constant temperature band is only writable in constant_temp, "

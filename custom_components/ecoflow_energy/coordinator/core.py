@@ -243,6 +243,12 @@ class EcoFlowDeviceCoordinator(
         # thread (`_check_config_write_ack`) to tell a rejection of our own
         # write from one of the vendor app's on the shared set_reply topic.
         self._config_writes_sent: dict[int, float] = {}
+        # The mode last written to a WAVE 3 since the unit last reported a
+        # mode, None when nothing is outstanding. A thermostat call waits on
+        # it, because the store may hold a mode earlier than the unit does (a
+        # select seeds it). Set on the event loop by `async_send_wave3_set`,
+        # cleared by any mode report in `_apply_data`.
+        self.wave3_pending_mode: str | None = None
         # When a value last actually moved, and how many updates in a row have
         # carried nothing new. `update_interval` alone says how often we ask,
         # which is what a diagnostics download reported until 2026-08-27 - so a

@@ -3836,23 +3836,40 @@ class SetCommandsMixin(_Base):
         # assignment and one `.get`, safe under CPython's GIL.
         self._config_writes_sent[field] = time.monotonic()
 
+        # A mode write is outstanding until the unit reports a mode, whoever
+        # wrote it (select, thermostat, scene). Writing the mode the store
+        # already holds, with nothing outstanding, brings no report for up to
+        # 120 s, so it leaves no wait behind: every script that selects the
+        # running mode again would otherwise wait 6 s.
+        if key == "operating_mode" and (
+            self.wave3_pending_mode is not None
+            or self._device_data.get("operating_mode") != value
+        ):
+            self.wave3_pending_mode = str(value)
+
         ok = await self.hass.async_add_executor_job(
             partial(self._mqtt_client.send_proto_set, payload, wait=True),
         )
         if not ok:
             _LOGGER.warning("SET failed for %s: not sent", self.device_tag)
             self._log_event("set_cmd_fail", f"key={key}")
+            if key == "operating_mode":
+                self.wave3_pending_mode = None
             return False
 
         _LOGGER.debug("SET sent for %s: key=%s", self.device_tag, key)
         self._log_event("set_cmd", f"key={key}")
         return True
 
-    async def async_send_wave3_band(self, lower: float, upper: float) -> bool:
+    async def async_send_wave3_band(
+        self, lower: float, upper: float, mode: str | None = None
+    ) -> bool:
         """Write the WAVE 3 constant-temperature band as one ConfigWrite frame.
 
         Mirrors `async_send_wave3_set`: `band_write_refusal` checks the mode
-        gate against accumulated state, `build_band_write_payload` checks the values
+        gate against accumulated state (or against `mode`, when the caller
+        names the mode the call was made for, as the single setpoint does),
+        `build_band_write_payload` checks the values
         against their own table while encoding them. Either can raise
         `Wave3WriteRefused`, which the platform layer turns into a
         user-facing error via `raise_set_rejected`. The ack only echoes the
@@ -3866,7 +3883,7 @@ class SetCommandsMixin(_Base):
             build_band_write_payload,
         )
 
-        reason = band_write_refusal(self._device_data)
+        reason = band_write_refusal(self._device_data, mode=mode)
         if reason is not None:
             _LOGGER.debug(
                 "WAVE 3 band write refused for %s: %s", self.device_tag, reason
