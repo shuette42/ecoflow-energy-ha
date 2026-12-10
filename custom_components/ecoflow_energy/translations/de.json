@@ -3951,7 +3951,8 @@
           "ai_schedule": "Intelligenter Modus",
           "self_powered": "Eigenverbrauch",
           "intelligent_plus": "Intelligenter Modus+",
-          "custom": "Benutzerdefiniert"
+          "custom": "Benutzerdefiniert",
+          "ai_mode": "KI-Modus"
         }
       },
       "heating_rod_operating_mode": {

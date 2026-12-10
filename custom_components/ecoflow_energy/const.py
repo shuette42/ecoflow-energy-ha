@@ -6305,6 +6305,20 @@ STREAMAC5000_SELECTS: list[EcoFlowSelectDef] = [
 ]
 
 
+# Work Mode of a Stream Ultra (#738): the options are the states the unit
+# reports in field 393, the read-only sensor stays. Main unit only, see
+# `supports_stream_work_mode_control` and select.py.
+STREAM_SELECTS: list[EcoFlowSelectDef] = [
+    EcoFlowSelectDef(
+        "work_mode",
+        "Work Mode",
+        "work_mode",
+        ("self_powered", "custom", "ai_mode"),
+        "mdi:cog-outline",
+        enhanced_only=True,
+    ),
+]
+
 # The Stream Micro (BK01, BK02) is a grid-tie PV inverter: two PV strings, one
 # single-phase grid connection, no battery, no AC outlets. It speaks the same
 # wire format as the rest of the BK series and therefore shares the parser and
@@ -6743,6 +6757,21 @@ def supports_stream_task_controls(device_sn: str) -> bool:
     if not device_sn:
         return False
     return device_sn[:4].upper() in STREAM_TASK_CONTROL_PREFIXES
+
+
+# Stream variants that get the Work Mode select (#738), on the unit that
+# reports itself as main (`stream_is_main`). The BK11 (Stream Ultra) has the
+# app's writes of all three modes on record, each acknowledged, and the frame
+# built for them is byte for byte the app's. Another model joins on its own
+# recordings.
+STREAM_WORK_MODE_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK11"})
+
+
+def supports_stream_work_mode_control(device_sn: str) -> bool:
+    """Return whether this Stream variant gets the Work Mode select."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in STREAM_WORK_MODE_CONTROL_PREFIXES
 
 
 # PowerOcean Plus variants whose PowerHeat heat pump reports (211/1, 96/41)

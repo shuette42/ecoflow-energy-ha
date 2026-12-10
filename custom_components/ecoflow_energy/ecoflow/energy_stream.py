@@ -1802,6 +1802,47 @@ def build_stream_system_soc_limits_payload(
     )
 
 
+# Work mode option -> subfield of field 106 (write) and 393 (report), #738.
+STREAM_WORK_MODE_SUBFIELDS: dict[str, int] = {
+    "self_powered": 1,
+    "custom": 2,
+    "ai_mode": 4,
+}
+_STREAM_WORK_MODE_FIELD = 106
+
+
+def build_stream_work_mode_payload(
+    mode: str,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Build the Stream Ultra work mode SET frame (254/17, #738).
+
+    The app's frame carries field 6, the Unix timestamp of the write, and
+    field 106 holding the one subfield of the mode set to 1, the same subfield
+    the unit reports in field 393: 1 self-powered, 2 custom, 4 AI Mode.
+    Nothing else. Six app writes on a BK11, covering all three modes, come out
+    byte for byte identical.
+    """
+    subfield = STREAM_WORK_MODE_SUBFIELDS.get(mode)
+    if subfield is None:
+        raise ValueError(f"unknown work mode {mode!r}")
+    if timestamp is None:
+        timestamp = int(time.time())
+    if not 0 <= timestamp <= 0xFFFFFFFF:
+        raise ValueError(f"timestamp must be a uint32, got {timestamp}")
+    return build_delta3_config_write_payload(
+        config_field=_STREAM_WORK_MODE_FIELD,
+        value=0,
+        device_sn=device_sn,
+        seq=seq,
+        companions=((6, timestamp),),
+        submessage=encode_field_varint(subfield, 1),
+        source="ios",
+    )
+
+
 # Fields of a reported Stream task (field 584 entry) that a switch write sends
 # back as reported: 5 running, 8 repeat, 9 weekdays or date, 10 window and
 # 11 the charge container with one entry per unit (#738).

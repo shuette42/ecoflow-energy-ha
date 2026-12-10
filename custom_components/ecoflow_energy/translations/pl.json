@@ -3951,7 +3951,8 @@
           "ai_schedule": "Harmonogram AI",
           "self_powered": "Zasilanie własne",
           "intelligent_plus": "Tryb inteligentny+",
-          "custom": "Niestandardowy"
+          "custom": "Niestandardowy",
+          "ai_mode": "Tryb AI"
         }
       },
       "heating_rod_operating_mode": {

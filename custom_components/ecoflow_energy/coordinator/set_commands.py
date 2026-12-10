@@ -1227,6 +1227,33 @@ class SetCommandsMixin(_Base):
                 payload, label="stream_ac5000_work_mode"
             )
 
+    async def async_set_stream_work_mode(self, option: str) -> bool:
+        """Write the work mode of a linked Stream system from its main unit (#738).
+
+        The same role check as the system limits, under this unit's own write
+        lock, so a write that queued behind another is judged by the role of
+        the moment it runs. The frame goes to the main unit, addressed to its
+        own serial; the read-back is field 393 of the next report.
+
+        Raises:
+            StreamNotMainUnit: Enhanced Mode off, unloading, or the unit does
+                not report `main`.
+            ValueError: an option that is not a known mode.
+        """
+        from ..ecoflow.energy_stream import build_stream_work_mode_payload
+
+        async with self._device_config_lock:
+            if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
+                _LOGGER.debug(
+                    "Stream work mode refused for %s: not the main unit",
+                    self.device_tag,
+                )
+                raise StreamNotMainUnit(self.device_tag)
+            payload = build_stream_work_mode_payload(option, self.device_sn)
+            return await self.async_send_proto_set_command(
+                payload, label="stream_work_mode"
+            )
+
     async def async_set_stream_ac5000_backup_socket(self, turn_on: bool) -> bool:
         """Write the STREAM AC 5000 backup socket under the config lock."""
         from ..ecoflow.stream_ac5000_commands import (
