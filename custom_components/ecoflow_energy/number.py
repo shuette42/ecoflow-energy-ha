@@ -53,6 +53,7 @@ from .coordinator import (
     DeviceValueNotReported,
     EcoFlowDeviceCoordinator,
     ScheduleTaskConflict,
+    StreamNotMainUnit,
 )
 from .coordinator.local_modbus import (
     BATTERY_SETPOINT_CAP_W,
@@ -89,6 +90,7 @@ from .entity import (
     as_known_int,
     raise_set_failed,
     raise_set_gone,
+    raise_set_not_main_unit,
     raise_set_not_ready,
     raise_set_partner_unreported,
     raise_set_rejected,
@@ -1080,6 +1082,8 @@ class EcoFlowNumber(
                 )
             except DeviceValueNotReported:
                 raise_set_not_ready(self.entity_id)
+            except StreamNotMainUnit:
+                raise_set_not_main_unit(self.entity_id)
             except ValueError as err:
                 raise_set_rejected(self.entity_id, str(err))
         if key == "led_brightness":

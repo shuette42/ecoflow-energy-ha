@@ -6537,13 +6537,16 @@ class StreamNumberControls:
     is the distance its lowest setting keeps above the discharge limit; None
     withholds the number. `led_enhanced_only` keeps the LED number out of
     Standard Mode on a model whose LED write and read-back are on record from
-    Enhanced Mode alone.
+    Enhanced Mode alone. `soc_main_only` makes the two limits a system
+    setting: offered on the unit that reports itself as main only, Enhanced
+    Mode only, written to that unit as the two-limit frame (#753).
     """
 
     soc_limits: bool
     led: bool
     reserve_floor_offset: int | None
     led_enhanced_only: bool
+    soc_main_only: bool = False
 
 
 # Stream (BK-series) number controls, admitted per model and per control (ADR-039).
@@ -6561,8 +6564,10 @@ class StreamNumberControls:
 # reported the new level in field 994, from 0 to 20 and back, each unit on
 # its own. The BK11 recording also holds the app's write itself. All of it is
 # Enhanced Mode, hence `led_enhanced_only`. The integration's own LED write
-# has not been tried on either model. Neither has the SoC limits or the
-# reserve floor on record.
+# has not been tried on either model. The reserve floor is not on record.
+# The two SoC limits are a system setting there (`soc_main_only`): the app
+# wrote them to the unit that reports itself as main, so that unit alone
+# takes the write (#753). `soc_limits` stays False until the numbers are on.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
@@ -6571,11 +6576,29 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         led_enhanced_only=False,
     ),
     "BK11": StreamNumberControls(
-        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+        soc_limits=False,
+        led=True,
+        reserve_floor_offset=None,
+        led_enhanced_only=True,
+        soc_main_only=True,
     ),
     "BK61": StreamNumberControls(
-        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+        soc_limits=False,
+        led=True,
+        reserve_floor_offset=None,
+        led_enhanced_only=True,
+        soc_main_only=True,
     ),
+}
+
+# Range a Max Charge or Min Discharge write may ask for on a `soc_main_only`
+# model, by number key. Below 50 a linked AC Pro applied the charge value but
+# kept reporting the old one (#337), so nothing there can be read back. 0 and
+# 30 are the lowest and highest discharge limits a BK11 or BK61 reports on
+# file. The BK31 keeps its own 3-100 and 0-95 (#337).
+STREAM_MAIN_SOC_BOUNDS: dict[str, tuple[int, int]] = {
+    "stream_charge_limit": (50, 100),
+    "stream_discharge_limit": (0, 30),
 }
 
 # Which row field admits each Stream number. A key not listed here and not
@@ -6630,6 +6653,9 @@ def stream_number_allowed(
     if row is None:
         return False
     if key in _STREAM_SOC_LIMIT_KEYS:
+        if row.soc_main_only:
+            # No Standard Mode evidence for a system setting (#753).
+            return row.soc_limits and enhanced_mode
         return row.soc_limits
     if key == "led_brightness":
         return row.led and (enhanced_mode or not row.led_enhanced_only)

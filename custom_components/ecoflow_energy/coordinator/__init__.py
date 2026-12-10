@@ -6,11 +6,16 @@
 import time  # noqa: F401
 
 from .core import DeviceSnapshot, EcoFlowDeviceCoordinator
-from .set_commands import DeviceValueNotReported, ScheduleTaskConflict
+from .set_commands import (
+    DeviceValueNotReported,
+    ScheduleTaskConflict,
+    StreamNotMainUnit,
+)
 
 __all__ = [
     "DeviceSnapshot",
     "DeviceValueNotReported",
     "EcoFlowDeviceCoordinator",
     "ScheduleTaskConflict",
+    "StreamNotMainUnit",
 ]

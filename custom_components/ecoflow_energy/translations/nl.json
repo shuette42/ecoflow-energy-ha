@@ -4150,6 +4150,9 @@
     "set_command_not_ready": {
       "message": "{entity} kan nog niet worden ingesteld - het apparaat heeft zijn huidige instelling nog niet gerapporteerd. Probeer het zo meteen opnieuw."
     },
+    "set_command_not_main_unit": {
+      "message": "{entity} is niet gewijzigd - deze instelling hoort bij de hoofdunit van het gekoppelde systeem en deze unit meldt zich nu niet als hoofdunit. Zie Rol in gekoppeld systeem."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} kan niet worden ingesteld: het apparaat heeft de drempel zonne-overschot niet gerapporteerd, die samen hiermee wordt verzonden. Wijzig de instelling tot die tijd in de EcoFlow-app."
     },

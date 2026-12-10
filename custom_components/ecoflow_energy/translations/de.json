@@ -4150,6 +4150,9 @@
     "set_command_not_ready": {
       "message": "{entity} kann noch nicht gesetzt werden - das Gerät hat seine aktuelle Einstellung noch nicht gemeldet. Bitte gleich noch einmal versuchen."
     },
+    "set_command_not_main_unit": {
+      "message": "{entity} wurde nicht geändert - diese Einstellung gehört zum Hauptgerät des verbundenen Systems, und dieses Gerät meldet sich gerade nicht als Hauptgerät. Siehe Rolle im verbundenen System."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} lässt sich nicht setzen: Das Gerät hat die Solarüberschuss-Schwelle nicht gemeldet, die zusammen damit gesendet wird. Bis dahin die Einstellung bitte in der EcoFlow-App ändern."
     },
