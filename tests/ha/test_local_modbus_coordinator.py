@@ -388,19 +388,23 @@ def _frame_of_another_device(sample: dict[str, Any]) -> dict[int, bytes]:
 
 
 async def test_failures_keep_data_until_the_threshold_then_one_success_restores(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """B1: no flicker before the threshold, one WARNING, one INFO, no reauth."""
+    """B1: no flicker before threshold, silent recovery on brief dropout, no reauth."""
     # Below two there is no "before the threshold" left to check.
     N = LOCAL_MODBUS_FAILURES_UNAVAILABLE
     assert N >= 2
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(local_modbus, "_monotonic", lambda: clock["now"])
     caplog.set_level(
         logging.DEBUG, logger="custom_components.ecoflow_energy.coordinator"
     )
     timeout = ModbusTimeoutError("no answer")
     entry = _local_entry()
     # One good poll, N failures to reach the threshold, one more past it, then
-    # the device answers again.
+    # the device answers again 17 s later (like a brief device reset).
     coordinator = _coordinator(
         hass,
         entry,
@@ -431,21 +435,117 @@ async def test_failures_keep_data_until_the_threshold_then_one_success_restores(
         assert coordinator.consecutive_failures == N
         assert coordinator.device_available is False
         assert coordinator.data["soc_pct"] == 100
-        assert len(_noisy()) == 1
-        assert "Modbus is enabled" in _noisy()[0]
-        assert "single connection" in _noisy()[0]
+        assert _noisy() == []
 
+        clock["now"] += 10.0
         await coordinator.async_refresh()
         assert coordinator.device_available is False
-        assert len(_noisy()) == 1
+        assert _noisy() == []
 
+        clock["now"] += 7.0
         await coordinator.async_refresh()
         assert coordinator.device_available is True
         assert coordinator.consecutive_failures == 0
-        assert len(_noisy()) == 2
-        assert "answering again" in _noisy()[1]
+        assert _noisy() == []
+        assert any(
+            record.levelno == logging.DEBUG and "answering again" in record.getMessage()
+            for record in caplog.records
+        )
 
     reauth.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ModbusTimeoutError("no answer"),
+        ModbusConnectError("shared Modbus connection failed: could not connect"),
+    ],
+    ids=["timeout", "shared-connect"],
+)
+async def test_not_answering_warns_once_after_two_minutes_and_resets_on_recovery(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """Silence warns once at 120 s past unavailability, logs INFO, and resets."""
+    N = LOCAL_MODBUS_FAILURES_UNAVAILABLE
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(local_modbus, "_monotonic", lambda: clock["now"])
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ecoflow_energy.coordinator"
+    )
+    coordinator = _coordinator(
+        hass,
+        _local_entry(),
+        [
+            _frame(DAY),
+            *[error] * (N + 3),
+            _frame(DAY),
+            *[error] * (N + 1),
+            _frame(DAY),
+        ],
+    )
+
+    def _warnings() -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "Local Modbus" in r.getMessage()
+        ]
+
+    def _infos() -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.INFO and "Local Modbus" in r.getMessage()
+        ]
+
+    await coordinator.async_refresh()
+    for _ in range(N):
+        await coordinator.async_refresh()
+    assert coordinator.device_available is False
+    assert _warnings() == []
+
+    # One second short of the two-minute threshold: still quiet.
+    clock["now"] = 1000.0 + 119.0
+    await coordinator.async_refresh()
+    assert _warnings() == []
+
+    # At two minutes: one WARNING, and no duplicate on further failures.
+    clock["now"] = 1000.0 + 120.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 1
+    assert "Modbus is enabled" in _warnings()[0]
+    assert "single connection" in _warnings()[0]
+
+    clock["now"] = 1000.0 + 130.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 1
+
+    # Recovery after a warned outage logs one INFO.
+    clock["now"] = 1000.0 + 140.0
+    await coordinator.async_refresh()
+    assert coordinator.device_available is True
+    assert len(_infos()) == 1
+    assert "answering again" in _infos()[0]
+
+    # A second long outage warns again once and logs INFO on its recovery.
+    clock["now"] = 2000.0
+    for _ in range(N):
+        await coordinator.async_refresh()
+    assert coordinator.device_available is False
+    assert len(_warnings()) == 1
+
+    clock["now"] = 2000.0 + 120.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 2
+
+    clock["now"] = 2000.0 + 125.0
+    await coordinator.async_refresh()
+    assert coordinator.device_available is True
+    assert len(_infos()) == 2
 
 
 async def test_local_entry_creates_the_local_entities_and_a_missing_value_is_unknown(
@@ -801,31 +901,227 @@ async def test_another_device_after_an_outage_is_one_warning_and_never_data(
 async def test_a_rejected_read_names_its_block_and_warns_without_the_enable_hint(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """An exception answer means the register map no longer fits, not Modbus off."""
+    """An exception answer warns at poll #5, not on a single blip, and logs INFO."""
     caplog.set_level(
         logging.DEBUG, logger="custom_components.ecoflow_energy.coordinator"
     )
     N = LOCAL_MODBUS_FAILURES_UNAVAILABLE
     rejected = ModbusExceptionResponse(2, 0x0870)
-    coordinator = _coordinator(hass, _local_entry(), [_frame(DAY), *[rejected] * N])
+    coordinator = _coordinator(
+        hass, _local_entry(), [_frame(DAY), *[rejected] * (N + 1), _frame(DAY)]
+    )
 
     # One good poll and the first rejected read: still below the threshold.
     await coordinator.async_refresh()
     await coordinator.async_refresh()
+    assert coordinator.device_available is True
     assert coordinator.last_error is not None
     assert "ModbusExceptionResponse" in coordinator.last_error
     assert "0x0870" in coordinator.last_error
-    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert warnings == []
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
-    # The remaining N - 1 rejected reads reach the threshold.
+    # The remaining N - 1 rejected reads reach the threshold and warn once.
     for _ in range(N - 1):
         await coordinator.async_refresh()
+    assert coordinator.device_available is False
     (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
     message = record.getMessage()
     assert "rejected a read" in message
     assert "0x0870" in message
     assert "Modbus is enabled" not in message
+
+    # Another rejected read past the threshold does not warn a second time.
+    await coordinator.async_refresh()
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+    # Recovery logs INFO because a poll warning fired.
+    await coordinator.async_refresh()
+    assert coordinator.device_available is True
+    infos = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and "answering again" in r.getMessage()
+    ]
+    assert len(infos) == 1
+
+
+async def test_transient_refusal_before_threshold_stays_silent(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Alternating single transient refusals (e.g. busy code 6) stay quiet."""
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ecoflow_energy.coordinator"
+    )
+    busy = ModbusExceptionResponse(6, 0x0870)
+    coordinator = _coordinator(
+        hass,
+        _local_entry(),
+        [_frame(DAY), busy, _frame(DAY), busy, _frame(DAY)],
+    )
+
+    for _ in range(5):
+        await coordinator.async_refresh()
+    assert coordinator.device_available is True
+    noisy = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.INFO and "Local Modbus" in r.getMessage()
+    ]
+    assert noisy == []
+
+
+async def test_silence_warning_not_repeated_after_refusal(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """After a silence warning, a refusal warns once but resumed silence does not."""
+    N = LOCAL_MODBUS_FAILURES_UNAVAILABLE
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(local_modbus, "_monotonic", lambda: clock["now"])
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ecoflow_energy.coordinator"
+    )
+    timeout = ModbusTimeoutError("no answer")
+    refusal = ModbusExceptionResponse(2, 0x0870)
+    coordinator = _coordinator(
+        hass,
+        _local_entry(),
+        [
+            _frame(DAY),
+            *[timeout] * N,
+            timeout,
+            refusal,
+            timeout,
+            timeout,
+            _frame(DAY),
+        ],
+    )
+
+    def _warnings() -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "Local Modbus" in r.getMessage()
+        ]
+
+    await coordinator.async_refresh()
+    for _ in range(N):
+        await coordinator.async_refresh()
+    assert _warnings() == []
+
+    # First silence warning at T0 + 120 s.
+    clock["now"] = 1000.0 + 120.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 1
+    assert "Modbus is enabled" in _warnings()[0]
+
+    # Refusal warns once and clears the silence clock.
+    clock["now"] = 1000.0 + 140.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 2
+    assert "rejected a read" in _warnings()[1]
+
+    # Silence resumes and lasts another 120 s: no duplicate silence warning.
+    clock["now"] = 1000.0 + 150.0
+    await coordinator.async_refresh()
+    clock["now"] = 1000.0 + 270.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 2
+
+    # Recovery logs a single INFO.
+    clock["now"] = 1000.0 + 275.0
+    await coordinator.async_refresh()
+    infos = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and "answering again" in r.getMessage()
+    ]
+    assert len(infos) == 1
+
+
+@pytest.mark.parametrize(
+    ("actionable_event", "expected_fragment"),
+    [
+        (ModbusExceptionResponse(2, 0x0870), "rejected a read"),
+        (_frame_of_another_device(DAY), "serial mismatch"),
+    ],
+    ids=["refusal", "serial-mismatch"],
+)
+async def test_actionable_error_after_timeout_warns_and_restarts_silence_clock(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    actionable_event: Any,
+    expected_fragment: str,
+) -> None:
+    """Timeout -> refusal/mismatch warns immediately and restarts the silence clock."""
+    N = LOCAL_MODBUS_FAILURES_UNAVAILABLE
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(local_modbus, "_monotonic", lambda: clock["now"])
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ecoflow_energy.coordinator"
+    )
+    timeout = ModbusTimeoutError("no answer")
+    coordinator = _coordinator(
+        hass,
+        _local_entry(),
+        [
+            _frame(DAY),
+            *[timeout] * N,
+            actionable_event,
+            timeout,
+            timeout,
+            timeout,
+            _frame(DAY),
+        ],
+    )
+
+    def _warnings() -> list[str]:
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "Local Modbus" in r.getMessage()
+        ]
+
+    # Good poll, then N timeouts turn the device unavailable at T0 without warning.
+    await coordinator.async_refresh()
+    for _ in range(N):
+        await coordinator.async_refresh()
+    assert coordinator.device_available is False
+    assert _warnings() == []
+
+    # Actionable answer at T0 + 100 s warns immediately and clears the silence clock.
+    clock["now"] = 1000.0 + 100.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 1
+    assert expected_fragment in _warnings()[0]
+
+    # Silence resumes at T0 + 130 s: starts a fresh 120 s clock (not from T0).
+    clock["now"] = 1000.0 + 130.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 1
+
+    clock["now"] = 1000.0 + 130.0 + 119.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 1
+
+    # At +120 s from the fresh silence start, the silence warning fires once.
+    clock["now"] = 1000.0 + 130.0 + 120.0
+    await coordinator.async_refresh()
+    assert len(_warnings()) == 2
+    assert "Modbus is enabled" in _warnings()[1]
+
+    # Recovery logs INFO once.
+    clock["now"] = 1000.0 + 130.0 + 125.0
+    await coordinator.async_refresh()
+    assert coordinator.device_available is True
+    infos = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.INFO and "answering again" in r.getMessage()
+    ]
+    assert len(infos) == 1
 
 
 def _solar(coordinator: EcoFlowLocalModbusCoordinator) -> float | None:
