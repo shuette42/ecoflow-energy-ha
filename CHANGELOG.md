@@ -26,9 +26,6 @@ All notable changes to this project will be documented in this file.
 - Delta 3: a port's non-essential switch and its cutoff level, changed at the same moment (a scene or an automation with parallel actions), now both reach the unit. Before, the second write was sent with the other half's old value and undid the first, while both calls reported success. A cutoff with decimals or outside the allowed range now shows the value that was sent.
 - PowerOcean schedule power: when a change of a task's power fails, Home Assistant keeps what the unit reports. Before, a power set in the app at that moment was overwritten with the value from before the change.
 - WAVE 3: a constant temperature band of exactly 4 degrees is accepted. A service call with 15.9 and 19.9 was refused as too narrow because of a rounding error. The card, which moves in steps of 0.5, was never affected.
-
-### Fixed
-
 - Ocean 2 (`RE11`, `RE41`, `RE43`), Enhanced Mode: a late refusal of an older Backup Reserve or Storm Guard write no longer takes back a newer one. The unit's answer is now matched to its request by the sequence number it echoes, so an answer that belongs to the app or to an earlier write is only logged at debug level. An answer without a sequence number is handled as before. A Backup Reserve change now uses only a report that arrived after it asked the unit for one, and it is no longer sent while the integration is being unloaded. In the rare case that the only report was already waiting to be processed when the request went out, the change now says the reserve cannot be set yet, where it was sent before.
 
 ## [1.29.0] - 2026-11-29
