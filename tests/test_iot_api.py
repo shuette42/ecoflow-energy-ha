@@ -324,6 +324,62 @@ class TestErrorHandling:
         assert await client.refresh_credentials() is None
         assert len(warnings()) == 2
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("case", "expected"),
+        [
+            ("timeout", True),
+            ("connection_lost", True),
+            ("status_503", True),
+            ("unreadable_body", True),
+            ("status_401", False),
+            ("status_403", False),
+            ("error_code_without_data", False),
+            ("success", False),
+        ],
+    )
+    async def test_unreachable_tells_no_answer_from_a_refusal(self, case, expected):
+        """No answer means the key was not judged; 401, 403 and an error code
+        are answers. Every case starts from an earlier outage, so a fetch that
+        got an answer must also clear the flag."""
+        import aiohttp
+
+        def status_error(status):
+            ctx = _mock_response({})
+            ctx.__aenter__.return_value.raise_for_status = MagicMock(
+                side_effect=aiohttp.ClientResponseError(
+                    request_info=MagicMock(), history=(), status=status
+                )
+            )
+            return ctx
+
+        client, session = _make_client()
+        session.get = MagicMock(side_effect=TimeoutError())
+        assert await client.refresh_credentials() is None
+        assert client.unreachable is True
+
+        unreadable = _mock_response({})
+        unreadable.__aenter__.return_value.json = AsyncMock(
+            side_effect=ValueError("bad")
+        )
+        creds = {"certificateAccount": "user", "certificatePassword": "pass"}
+        session.get = {
+            "timeout": MagicMock(side_effect=TimeoutError()),
+            "connection_lost": MagicMock(
+                side_effect=aiohttp.ClientConnectionError("lost")
+            ),
+            "status_503": MagicMock(return_value=status_error(503)),
+            "unreadable_body": MagicMock(return_value=unreadable),
+            "status_401": MagicMock(return_value=status_error(401)),
+            "status_403": MagicMock(return_value=status_error(403)),
+            "error_code_without_data": MagicMock(
+                return_value=_mock_response({"code": "8521", "data": None})
+            ),
+            "success": MagicMock(return_value=_mock_response({"data": creds})),
+        }[case]
+        await client.refresh_credentials()
+        assert client.unreachable is expected
+
 
 # ===========================================================================
 # Device List

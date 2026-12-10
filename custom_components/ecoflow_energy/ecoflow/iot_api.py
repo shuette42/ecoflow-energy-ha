@@ -50,6 +50,17 @@ class IoTApiClient:
         self._cached: _Credentials | None = None
         self._last_fetch_ts: float = 0.0
         self._fetch_failing: bool = False
+        self._unreachable: bool = False
+
+    @property
+    def unreachable(self) -> bool:
+        """True when the last fetch got no usable answer from EcoFlow.
+
+        A refusal (HTTP 401 or 403) is an answer and does not count, nor does
+        an error code without data. A timeout, a lost connection, a 5xx or an
+        unreadable body is no answer: the key was not judged.
+        """
+        return self._unreachable
 
     async def get_mqtt_credentials(self) -> _Credentials | None:
         """Return cached credentials or fetch on-demand.
@@ -148,6 +159,7 @@ class IoTApiClient:
         headers = self._make_signed_headers()
         url = f"{self._base_url}{IOT_CERT_PATH}"
 
+        self._unreachable = False
         try:
             async with self._session.get(
                 url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
@@ -169,6 +181,10 @@ class IoTApiClient:
                 )
                 return data
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            self._unreachable = not (
+                isinstance(exc, aiohttp.ClientResponseError)
+                and exc.status in (401, 403)
+            )
             self._warn_once("IoT API: fetch failed - %s", exc)
             return None
 

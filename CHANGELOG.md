@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Standard Mode: if Home Assistant starts before the internet connection is back, for example after a power cut, the live MQTT connection is now made as soon as EcoFlow answers again. Until now it stayed off until the integration was reloaded: readings came only from the 30-second poll, and controls that need MQTT did nothing. (Ref #531)
+- A new sign-in is requested only when EcoFlow refuses the credentials. If the MQTT server rejects a connection while EcoFlow's sign-in or key service does not answer, the integration now tries again instead of asking for a password or key that is still correct. This applies to Standard and Enhanced Mode. Reloading the integration during such a refresh no longer leaves an error in the log. (Ref #531)
 
 ## [1.29.0] - 2026-11-29
 
