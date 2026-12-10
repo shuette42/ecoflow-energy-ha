@@ -943,7 +943,6 @@ class SetCommandsMixin(_Base):
                 )
 
             state_key = f"{prefix}power_w"
-            previous = data.get(state_key, _UNSET)
             payload = config.build_payload(
                 "power",
                 task_index,
@@ -952,12 +951,16 @@ class SetCommandsMixin(_Base):
                 armed=armed,
                 **echoed,
             )
-            self._seed_device_values(**{state_key: power_w})
+            # Seeded after the publish, not before: a failed write then has
+            # nothing to undo, and a report that lands during the publish (the
+            # app changed the power, or the old value arrived late) is
+            # replaced only by a write that succeeded. The arming write above
+            # keeps its early seed because its latch depends on it.
             if not await self.async_send_proto_set_command(
                 payload, label=f"{config.log_label}_{task_index}_power"
             ):
-                self._restore_device_values(**{state_key: previous})
                 return False
+            self._seed_device_values(**{state_key: power_w})
             return True
 
     # ------------------------------------------------------------------
