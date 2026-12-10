@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import ExitStack
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -3714,3 +3715,224 @@ class TestOptionsKeepStoredDevicesSelectable:
             _PLUG_KEEP_772["sn"],
             _PLUG_DROP_772["sn"],
         ]
+
+
+# ===========================================================================
+# A new cloud entry refuses a device another entry already holds (ADR-030)
+# ===========================================================================
+
+_HELD_SN = MOCK_DELTA_DEVICE["sn"]
+_FREE_SN = "DAEBK5ZZ12340002"
+_SETUP_IOT = "custom_components.ecoflow_energy.config_flow_setup.IoTApiClient"
+_SETUP_LOGIN = "custom_components.ecoflow_energy.config_flow_setup.enhanced_login"
+_SETUP_APP_DEVICES = (
+    "custom_components.ecoflow_energy.config_flow_setup.get_app_device_list"
+)
+_FETCH_APP_DEVICES = (
+    "custom_components.ecoflow_energy.config_flow_options._async_fetch_app_devices"
+)
+
+
+def _standard_holder(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="EcoFlow Energy",
+        data={
+            CONF_ACCESS_KEY: "holder_ak",
+            CONF_SECRET_KEY: "holder_sk",
+            CONF_MODE: MODE_STANDARD,
+            CONF_DEVICES: [MOCK_DELTA_DEVICE],
+        },
+        unique_id="holder_ak",
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _enhanced_holder(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="EcoFlow Energy",
+        data={
+            CONF_AUTH_METHOD: AUTH_METHOD_APP,
+            CONF_MODE: MODE_ENHANCED,
+            CONF_EMAIL: "holder@example.com",
+            CONF_PASSWORD: "test_password",
+            CONF_USER_ID: "holder_uid",
+            CONF_DEVICES: [MOCK_DELTA_DEVICE],
+        },
+        unique_id="holder@example.com",
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _free_device() -> dict[str, Any]:
+    return {**MOCK_DELTA_DEVICE, "sn": _FREE_SN}
+
+
+async def _new_entry_devices_form(
+    hass: HomeAssistant, mode: str, stack: ExitStack, *, with_free: bool = True
+) -> ConfigFlowResult:
+    """Run a new setup flow of ``mode`` up to the device list.
+
+    The account list holds the held device and, unless ``with_free`` is off, a
+    free one. The patches live on ``stack`` and end with the caller's ``with``
+    block.
+    """
+    free_cloud = [{"sn": _FREE_SN, "productName": "Delta 2 Max", "online": 1}]
+    free_app = [_free_device()]
+    result = await _select_mode(hass, mode)
+    if mode == MODE_STANDARD:
+        client = stack.enter_context(patch(_SETUP_IOT))
+        client.return_value.get_mqtt_credentials = AsyncMock(
+            return_value={"certificateAccount": "a", "certificatePassword": "p"}
+        )
+        client.return_value.get_device_list = AsyncMock(
+            return_value=[
+                {"sn": _HELD_SN, "productName": "Delta 2 Max", "online": 1},
+                *(free_cloud if with_free else []),
+            ]
+        )
+        return await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_ACCESS_KEY: "new_ak", CONF_SECRET_KEY: "new_sk"},
+        )
+    stack.enter_context(
+        patch(
+            _SETUP_LOGIN,
+            AsyncMock(return_value={"token": "jwt_token", "user_id": "new_uid"}),
+        )
+    )
+    stack.enter_context(
+        patch(
+            _SETUP_APP_DEVICES,
+            AsyncMock(
+                return_value=[MOCK_DELTA_DEVICE, *(free_app if with_free else [])]
+            ),
+        )
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_EMAIL: "new@example.com", CONF_PASSWORD: "test_password"},
+    )
+
+
+class TestNewEntryRefusesHeldDevice:
+    @pytest.mark.parametrize(
+        ("new_mode", "holder"),
+        [
+            (MODE_ENHANCED, _standard_holder),
+            (MODE_STANDARD, _enhanced_holder),
+        ],
+        ids=["enhanced_beside_standard", "standard_beside_enhanced"],
+    )
+    async def test_setup_refuses_a_device_another_cloud_entry_holds(
+        self, hass: HomeAssistant, new_mode: str, holder: Any
+    ) -> None:
+        existing = holder(hass)
+        with ExitStack() as stack:
+            result = await _new_entry_devices_form(hass, new_mode, stack)
+            assert result["type"] is FlowResultType.FORM
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_DEVICES: [_HELD_SN]}
+            )
+            assert result["type"] is FlowResultType.FORM
+            assert result["errors"] == {"base": "device_in_other_entry"}
+            assert hass.config_entries.async_entries(DOMAIN) == [existing]
+
+            # Positive control: the same flow passes with a device nobody holds.
+            with patch(
+                "custom_components.ecoflow_energy.async_setup_entry",
+                return_value=True,
+            ):
+                result = await hass.config_entries.flow.async_configure(
+                    result["flow_id"], {CONF_DEVICES: [_FREE_SN]}
+                )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert [d["sn"] for d in result["data"][CONF_DEVICES]] == [_FREE_SN]
+
+    @pytest.mark.parametrize(
+        ("new_mode", "holder"),
+        [
+            (MODE_ENHANCED, _standard_holder),
+            (MODE_STANDARD, _enhanced_holder),
+        ],
+        ids=["enhanced_beside_standard", "standard_beside_enhanced"],
+    )
+    async def test_a_device_held_elsewhere_is_listed_but_not_preselected(
+        self, hass: HomeAssistant, new_mode: str, holder: Any
+    ) -> None:
+        holder(hass)
+        with ExitStack() as stack:
+            result = await _new_entry_devices_form(hass, new_mode, stack)
+
+        assert result["type"] is FlowResultType.FORM
+        schema = result["data_schema"]
+        assert schema is not None
+        marker = next(
+            key for key in schema.schema if getattr(key, "schema", None) == CONF_DEVICES
+        )
+        options = schema.schema[marker].config["options"]
+        assert {option["value"] for option in options} == {_HELD_SN, _FREE_SN}
+        assert marker.default() == [_FREE_SN]
+
+    @pytest.mark.parametrize(
+        ("new_mode", "holder"),
+        [
+            (MODE_ENHANCED, _standard_holder),
+            (MODE_STANDARD, _enhanced_holder),
+        ],
+        ids=["enhanced_beside_standard", "standard_beside_enhanced"],
+    )
+    async def test_setup_with_only_held_devices_ends_as_already_configured(
+        self, hass: HomeAssistant, new_mode: str, holder: Any
+    ) -> None:
+        """Nothing ticked and the only device held elsewhere: no choice can win."""
+        existing = holder(hass)
+        with ExitStack() as stack:
+            result = await _new_entry_devices_form(
+                hass, new_mode, stack, with_free=False
+            )
+            assert result["type"] is FlowResultType.FORM
+            assert result["step_id"].startswith("devices")
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_DEVICES: []}
+            )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
+        assert hass.config_entries.async_entries(DOMAIN) == [existing]
+
+    async def test_nothing_ticked_with_a_free_device_stays_a_form_error(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A free device is in the list: ticking nothing is still a form error."""
+        _standard_holder(hass)
+        with ExitStack() as stack:
+            result = await _new_entry_devices_form(hass, MODE_ENHANCED, stack)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_DEVICES: []}
+            )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "no_devices"}
+
+    async def test_an_existing_pair_of_cloud_entries_still_saves_in_configure(
+        self, hass: HomeAssistant
+    ) -> None:
+        """PR #452: two entries that already share a device keep saving."""
+        _standard_holder(hass)
+        pair = _enhanced_holder(hass)
+
+        with patch(
+            _FETCH_APP_DEVICES,
+            new_callable=AsyncMock,
+            return_value=[MOCK_DELTA_DEVICE],
+        ):
+            result = await hass.config_entries.options.async_init(pair.entry_id)
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {CONF_MODE: MODE_ENHANCED, CONF_DEVICES: [_HELD_SN]},
+            )
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert [d["sn"] for d in pair.data[CONF_DEVICES]] == [_HELD_SN]

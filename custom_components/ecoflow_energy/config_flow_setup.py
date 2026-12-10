@@ -239,10 +239,11 @@ def serial_in_other_entries(
 ) -> bool:
     """True when another entry of this domain already carries ``serial``.
 
-    ``local_only`` narrows the scan to Local entries. The cloud steps use it:
-    two cloud entries listing one device were possible before the Local mode
-    existed and must keep saving, while a cloud entry next to a Local one for
-    the same device is the new collision.
+    ``local_only`` narrows the scan to Local entries. Configure alone uses it:
+    two cloud entries that already share a device were possible before the
+    Local mode existed and must keep saving (PR #452), while a cloud entry next
+    to a Local one for the same device is a collision. The setup steps scan
+    every entry, so a new entry never joins a device another entry holds.
 
     Cloud and local entries both list their devices under ``CONF_DEVICES``,
     so one scan covers both. No cloud entry sets a ``unique_id`` from the
@@ -554,6 +555,12 @@ class SetupFlowMixin(_Base):
         if user_input is not None:
             selected_sns = user_input.get(CONF_DEVICES, [])
             if not selected_sns:
+                if self._devices and all(
+                    serial_in_other_entries(self.hass, d["sn"]) for d in self._devices
+                ):
+                    # Every device in the list is held by another entry, so no
+                    # choice here could succeed: say so and end the dialog.
+                    return self.async_abort(reason="already_configured")
                 errors["base"] = "no_devices"
             elif self._auth_type == AUTH_METHOD_APP and any(
                 d["sn"] in selected_sns
@@ -574,12 +581,10 @@ class SetupFlowMixin(_Base):
                 # The account guard first, so the same account added twice
                 # still ends in `already_configured` and not in a form error.
                 self._abort_if_account_known()
-                if any(
-                    serial_in_other_entries(self.hass, sn, local_only=True)
-                    for sn in selected_sns
-                ):
+                if any(serial_in_other_entries(self.hass, sn) for sn in selected_sns):
                     # Two entries listing one device would emit the same
                     # entity unique ids, and Home Assistant refuses the second.
+                    # Cloud entries count too (ADR-030 item 3).
                     errors["base"] = "device_in_other_entry"
                 else:
                     self._selected_devices = [
@@ -595,6 +600,11 @@ class SetupFlowMixin(_Base):
                     return self._create_entry(mode=MODE_STANDARD)
 
         device_options = {d["sn"]: _device_label(d) for d in self._devices}
+        # A device another entry holds stays in the list but is not ticked,
+        # so the default selection does not end in the refusal above.
+        held_elsewhere = {
+            sn for sn in device_options if serial_in_other_entries(self.hass, sn)
+        }
 
         # Two translation keys for one form - see the note in
         # `config_flow_options.py`. `_auth_type` is set before either path
@@ -610,7 +620,8 @@ class SetupFlowMixin(_Base):
                         default=[
                             sn
                             for sn in device_options
-                            if not (
+                            if sn not in held_elsewhere
+                            and not (
                                 next(d for d in self._devices if d["sn"] == sn).get(
                                     "device_type"
                                 )

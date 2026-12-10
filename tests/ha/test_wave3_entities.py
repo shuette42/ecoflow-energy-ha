@@ -1355,3 +1355,16 @@ class TestTheClimateHasNoOptimisticHold:
         # No optimistic write followed that call - the coordinator's own
         # state is unchanged, and the entity reports exactly that.
         assert entity.hvac_mode == HVACMode.COOL
+
+
+class TestWave3BandWidth:
+    async def test_a_band_of_exactly_four_degrees_on_the_tenth_grid_is_sent(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(
+            hass, {"running": True, "operating_mode": "constant_temp"}
+        )
+        await _climate(coordinator).async_set_temperature(
+            target_temp_low=15.9, target_temp_high=19.9
+        )
+        assert len(_all_pdata(mqtt)) == 1
