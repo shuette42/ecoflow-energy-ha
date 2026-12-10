@@ -233,6 +233,13 @@ class EcoFlowDeviceCoordinator(
 
         self._entry = entry
         self._mqtt_client: EcoFlowMQTTClient | None = None
+        # True once the paho network loop runs. From then on the library
+        # reconnects by itself, also after a refused login; before that a
+        # Standard Mode poll has to start it (`_recover_standard_mqtt`).
+        self._mqtt_loop_started: bool = False
+        # The late Standard Mode connection runs beside the poll, one at a
+        # time (`_start_standard_mqtt_recovery`).
+        self._mqtt_recovery_task: asyncio.Task[None] | None = None
         self._http_client: EcoFlowHTTPQuota | None = None
         self._iot_api: IoTApiClient | None = None
 

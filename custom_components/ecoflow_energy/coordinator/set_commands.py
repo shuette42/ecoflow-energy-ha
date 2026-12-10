@@ -962,7 +962,6 @@ class SetCommandsMixin(_Base):
                 )
 
             state_key = f"{prefix}power_w"
-            previous = data.get(state_key, _UNSET)
             payload = config.build_payload(
                 "power",
                 task_index,
@@ -971,12 +970,16 @@ class SetCommandsMixin(_Base):
                 armed=armed,
                 **echoed,
             )
-            self._seed_device_values(**{state_key: power_w})
+            # Seeded after the publish, not before: a failed write then has
+            # nothing to undo, and a report that lands during the publish (the
+            # app changed the power, or the old value arrived late) is
+            # replaced only by a write that succeeded. The arming write above
+            # keeps its early seed because its latch depends on it.
             if not await self.async_send_proto_set_command(
                 payload, label=f"{config.log_label}_{task_index}_power"
             ):
-                self._restore_device_values(**{state_key: previous})
                 return False
+            self._seed_device_values(**{state_key: power_w})
             return True
 
     # ------------------------------------------------------------------
@@ -3875,6 +3878,61 @@ class SetCommandsMixin(_Base):
             _validate,
             kind="wallbox",
         )
+
+    async def async_set_delta3_port_priority(
+        self,
+        stem: str,
+        *,
+        limited: bool | None = None,
+        cutoff_soc: int | None = None,
+    ) -> bool:
+        """Write one Delta 3 port's non-essential flag and cutoff together.
+
+        The wire item holds both halves, so the half not being changed is read
+        here and travels at its current value. Pass the one being set. The
+        read, the send and the seeding are one operation under
+        `_device_config_lock`: a switch call and a number call on the same
+        port (a scene, a `parallel:` automation) queue behind each other, and
+        the second one reads the first one's value instead of the stale
+        report. It seeds the half it changed; a report for the other half
+        during the publish stays.
+
+        Raises `DeviceValueNotReported` while the unit has not reported the
+        half to carry. Refused rather than defaulted: a default would move a
+        port between essential and non-essential, or reset a threshold the
+        owner set in the app.
+        """
+        from ..ecoflow.delta3_commands import build_port_priority_command
+        from ..ecoflow.parsers.delta3_proto import port_priority_keys
+
+        limited_key, cutoff_key = port_priority_keys(stem)
+        async with self._device_config_lock:
+            data = self.data or {}
+            edited: dict[str, Any] = {}
+            if limited is not None:
+                edited[limited_key] = limited
+            if cutoff_soc is not None:
+                edited[cutoff_key] = cutoff_soc
+            if limited is None:
+                reported_flag = data.get(limited_key)
+                if not isinstance(reported_flag, bool):
+                    raise DeviceValueNotReported(f"{stem} port priority flag")
+                limited = reported_flag
+            if cutoff_soc is None:
+                reported_cutoff = data.get(cutoff_key)
+                if not isinstance(reported_cutoff, (int, float)) or isinstance(
+                    reported_cutoff, bool
+                ):
+                    raise DeviceValueNotReported(f"{stem} port priority cutoff")
+                cutoff_soc = int(reported_cutoff)
+            command = build_port_priority_command(stem, limited, cutoff_soc)
+            if command is None:
+                # Only a stem no entity defines gets here.
+                raise ValueError(f"{stem} is not a Delta 3 port")
+            if not await self.async_send_delta3_set(command):
+                return False
+            self._seed_device_values(**edited)
+            return True
 
     async def async_send_delta3_set(self, command: dict[str, Any]) -> bool:
         """Apply a Delta 3 setting on whichever channel this entry is using.

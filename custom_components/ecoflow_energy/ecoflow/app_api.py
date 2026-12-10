@@ -83,7 +83,7 @@ class AppApiClient:
 
     @property
     def unreachable(self) -> bool:
-        """True when the last login or credential fetch got no answer at all."""
+        """True when the last login or credential fetch got no usable answer."""
         return self._unreachable
 
     @property
@@ -103,7 +103,7 @@ class AppApiClient:
         multi-region fallback (EU + global).
 
         Returns True on success, False on failure. After a failure,
-        ``unreachable`` tells a network problem from a refused login.
+        ``unreachable`` tells no usable answer from a refused login.
         """
         self._unreachable = False
         try:

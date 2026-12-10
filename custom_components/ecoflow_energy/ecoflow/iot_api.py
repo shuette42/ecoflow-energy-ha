@@ -28,6 +28,30 @@ _LOGGER = logging.getLogger(__name__)
 _Credentials = dict[str, Any]
 
 
+async def read_answer(resp: aiohttp.ClientResponse) -> dict[str, Any]:
+    """Return the body of an answer that judged the request, else ValueError.
+
+    One rule for the key service, the app sign-in and the app certificate:
+    only an answer that judged the credentials is a refusal. HTTP 401 is one
+    and comes back as ``{"code": "401"}``, whatever its body. A 429, a 5xx, a
+    body that is not a JSON object and the transient code 8521 ("signature is
+    wrong", sent now and then to a correct request) judged nothing: they raise
+    ValueError, which the callers treat like a timeout. A body that cannot be
+    read raises a ``ClientError`` or ``ValueError`` of its own (an HTML 403 from
+    a proxy is one), and counts the same.
+    """
+    if resp.status == 401:
+        return {"code": "401"}
+    if resp.status == 429 or resp.status >= 500:
+        raise ValueError(f"HTTP {resp.status}")
+    body = await resp.json()
+    if not isinstance(body, dict):
+        raise ValueError("answer is not a JSON object")
+    if str(body.get("code")) == "8521":
+        raise ValueError("code=8521")
+    return body
+
+
 class IoTApiClient:
     """IoT Developer API - HMAC-SHA256 signed async client.
 
@@ -49,6 +73,20 @@ class IoTApiClient:
 
         self._cached: _Credentials | None = None
         self._last_fetch_ts: float = 0.0
+        self._fetch_failing: bool = False
+        self._unreachable: bool = False
+
+    @property
+    def unreachable(self) -> bool:
+        """True when the last fetch got no usable answer from EcoFlow.
+
+        Only a refusal is an answer that judged the key: HTTP 401, or an error
+        code other than 0 and 8521. No usable answer means it was not judged:
+        a timeout, a lost connection, a 429 or 5xx, an unreadable or wrongly
+        shaped body (an HTML 403 from a proxy included), code 8521, or an
+        answer without account and password.
+        """
+        return self._unreachable
 
     async def get_mqtt_credentials(self) -> _Credentials | None:
         """Return cached credentials or fetch on-demand.
@@ -147,18 +185,26 @@ class IoTApiClient:
         headers = self._make_signed_headers()
         url = f"{self._base_url}{IOT_CERT_PATH}"
 
+        self._unreachable = False
         try:
             async with self._session.get(
                 url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
             ) as resp:
-                resp.raise_for_status()
-                body = await resp.json()
-                data = body.get("data")
-                if not data:
-                    _LOGGER.warning(
-                        "IoT API: empty response - code=%s", body.get("code")
-                    )
+                body = await read_answer(resp)
+                code = body.get("code")
+                if code is not None and str(code) != "0":
+                    self._warn_once("IoT API: credentials refused - code=%s", code)
                     return None
+                data = body.get("data")
+                if (
+                    not isinstance(data, dict)
+                    or not data.get("certificateAccount")
+                    or not data.get("certificatePassword")
+                ):
+                    # Nothing is cached from an answer the broker could not
+                    # use: the next fetch asks again.
+                    raise ValueError("answer without credentials")
+                self._fetch_failing = False
                 self._cached = data
                 _LOGGER.debug(
                     "IoT API: credentials obtained (account=%s..., keys=%s)",
@@ -166,6 +212,20 @@ class IoTApiClient:
                     sorted(data.keys()) if isinstance(data, dict) else "n/a",
                 )
                 return data
-        except (aiohttp.ClientError, TimeoutError) as exc:
-            _LOGGER.warning("IoT API: fetch failed - %s", exc)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+            self._unreachable = True
+            self._warn_once("IoT API: fetch failed - %s", exc)
             return None
+
+    def _warn_once(self, msg: str, *args: object) -> None:
+        """Warn on the first failure of an outage, debug on every repeat.
+
+        A Standard Mode poll retries the credential fetch about once a minute
+        while the first attempt at setup is missing; the same line every
+        minute would only be noise. A success clears the flag.
+        """
+        if self._fetch_failing:
+            _LOGGER.debug(msg, *args)
+            return
+        self._fetch_failing = True
+        _LOGGER.warning(msg, *args)

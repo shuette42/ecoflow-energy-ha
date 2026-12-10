@@ -48,6 +48,8 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _shutdown: bool
     _device_data: dict[str, Any]
     _mqtt_client: EcoFlowMQTTClient | None
+    _mqtt_loop_started: bool
+    _mqtt_recovery_task: asyncio.Task[None] | None
     _http_client: EcoFlowHTTPQuota | None
     _iot_api: IoTApiClient | None
     _config_writes_sent: dict[int, float]
@@ -161,6 +163,8 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     def _log_event(self, event_type: str, detail: str) -> None: ...
 
     def _mqtt_data_age(self) -> float: ...
+
+    def _start_standard_mqtt_recovery(self) -> None: ...
 
     def _drop_connection_bound_values(self) -> bool: ...
 

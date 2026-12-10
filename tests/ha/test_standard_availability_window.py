@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
+    DOMAIN,
     STANDARD_MQTT_AVAILABILITY_WINDOW_S,
 )
 from custom_components.ecoflow_energy.coordinator import (
@@ -192,3 +193,74 @@ class TestStandardAvailabilityWindow:
         await coordinator._async_update_data()
         assert _event_types(coordinator) == ["http_empty", "http_fail"]
         assert coordinator._consecutive_http_failures == 2
+
+    @pytest.mark.parametrize(
+        ("age", "available"),
+        [
+            (None, False),
+            (_BEYOND_S, False),
+            (_AT_WINDOW_S, True),
+            (_FRESH_S, True),
+        ],
+        ids=["no_frame", "beyond_window", "at_window", "fresh"],
+    )
+    async def test_1006_takes_a_silent_device_offline_and_keeps_a_pushing_one(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        mock_http_client,
+        age: float | None,
+        available: bool,
+    ) -> None:
+        """Error 1006 counts like any poll without data (#2, #674).
+
+        The API refusing the device with 1006 and no push frame inside the
+        window means the last readings are not current: unavailable after
+        three polls. A device whose push arrived inside the window stays
+        available, as for every other failed poll.
+        """
+        coordinator = await _coordinator(hass, standard_config_entry, MOCK_DELTA_DEVICE)
+        mock_http_client.get_quota_all = AsyncMock(return_value=None)
+        mock_http_client.last_error_code = "1006"
+        coordinator._last_mqtt_ts = 0.0 if age is None else _NOW - age
+
+        for _ in range(2):
+            await coordinator._async_update_data()
+        assert coordinator.device_available is True
+
+        await coordinator._async_update_data()
+
+        assert coordinator._consecutive_http_failures == 3
+        assert coordinator.device_available is available
+        assert "http_1006" in _event_types(coordinator)
+        assert "http_fail" not in _event_types(coordinator)
+
+    async def test_1006_makes_the_sensor_states_unavailable(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        mock_http_client,
+    ) -> None:
+        """Seen from Home Assistant: the frozen readings turn `unavailable`."""
+        standard_config_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(standard_config_entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = hass.data[DOMAIN][standard_config_entry.entry_id][
+            MOCK_DELTA_DEVICE["sn"]
+        ]
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        live = [s for s in hass.states.async_all("sensor") if s.state != "unavailable"]
+        assert live, "a good poll must leave at least one sensor with a value"
+
+        mock_http_client.get_quota_all = AsyncMock(return_value=None)
+        mock_http_client.last_error_code = "1006"
+        coordinator._last_mqtt_ts = 0.0
+        for _ in range(3):
+            await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+        for state in live:
+            now = hass.states.get(state.entity_id)
+            assert now is not None
+            assert now.state == "unavailable"
