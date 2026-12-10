@@ -55,11 +55,6 @@ _LOGGER = logging.getLogger(__name__)
 MODE_SETTLE_TIMEOUT_S = 6.0
 MODE_SETTLE_POLL_S = 0.25
 
-# The modes in which a single setpoint, or the band, has a place: the mode a
-# temperature call is gated against when a pending mode carries its value.
-_SETPOINT_MODES = ("cooling", "heating")
-_BAND_MODES = ("constant_temp",)
-
 _MODE_TO_HVAC = {
     "cooling": HVACMode.COOL,
     "heating": HVACMode.HEAT,
@@ -313,21 +308,17 @@ class EcoFlowWave3Climate(
         if not ok:
             raise_set_failed(self.entity_id)
 
-    async def _send_band(
-        self, lower: float, upper: float, mode: str | None = None
-    ) -> None:
+    async def _send_band(self, lower: float, upper: float) -> None:
         """Write the constant-temperature band as one ConfigWrite frame.
 
-        Same no-cache discipline as `_send`, and `mode` has the same meaning:
-        the mode the call was made for, checked instead of the stored one. The
-        read-back gate is met on
+        Same no-cache discipline as `_send`. The read-back gate is met on
         the push path rather than the write path (ADR-021): the ack only
         echoes the upper limit, but the coordinator's own per-mode upload
         carries both limits, confirming the lower one within 120 s at the
         latest.
         """
         try:
-            ok = await self.coordinator.async_send_wave3_band(lower, upper, mode=mode)
+            ok = await self.coordinator.async_send_wave3_band(lower, upper)
         except Wave3WriteRefused as err:
             raise_set_rejected(self.entity_id, str(err))
         if not ok:
@@ -374,33 +365,18 @@ class EcoFlowWave3Climate(
         not been reported yet the write waits for the next status frame
         rather than guessing (PLAN-047 capture analysis, PC-A).
         """
-        is_band = ATTR_TARGET_TEMP_LOW in kwargs or ATTR_TARGET_TEMP_HIGH in kwargs
-        # The mode written since the unit last reported one, whoever wrote it
-        # (a select, this entity, a scene). Read once, before anything below
-        # writes a mode of its own.
-        pending = self.coordinator.wave3_pending_mode
-        target_mode: str | None
+        target_mode: str | None = None
         if ATTR_HVAC_MODE in kwargs:
             new_mode = kwargs[ATTR_HVAC_MODE]
-            target_mode = _HVAC_TO_MODE.get(new_mode)
-            # The store may already show the mode (a select seeds it) while
-            # the unit is still on, or about to report, another one: a mode
-            # write the unit has not answered yet is not the mode it runs.
-            if new_mode != self.hvac_mode or pending not in (None, target_mode):
+            if new_mode != self.hvac_mode:
                 await self.async_set_hvac_mode(new_mode)
+            # The wait sits outside the mode check: a select may have put the
+            # mode into the store already, which the unit has not confirmed.
+            target_mode = _HVAC_TO_MODE.get(new_mode)
             if target_mode is not None:
                 await self._await_mode(target_mode)
-        else:
-            target_mode = self._read("operating_mode")
-            if pending is not None:
-                await self._await_mode(pending)
-                # The call keeps the mode it started in, so a call that was
-                # accepted before the wait stays accepted; only a pending mode
-                # that has the value being set takes over the gate.
-                if pending in (_BAND_MODES if is_band else _SETPOINT_MODES):
-                    target_mode = pending
 
-        if is_band:
+        if ATTR_TARGET_TEMP_LOW in kwargs or ATTR_TARGET_TEMP_HIGH in kwargs:
             lower = kwargs.get(ATTR_TARGET_TEMP_LOW)
             upper = kwargs.get(ATTR_TARGET_TEMP_HIGH)
             if lower is None:
@@ -409,7 +385,7 @@ class EcoFlowWave3Climate(
                 upper = self._read("constant_temp_upper_limit_c")
             if lower is None or upper is None:
                 raise_set_not_ready(self.entity_id)
-            await self._send_band(float(lower), float(upper), mode=target_mode)
+            await self._send_band(float(lower), float(upper))
         elif ATTR_TEMPERATURE in kwargs:
             await self._send(
                 "target_temp_c", float(kwargs[ATTR_TEMPERATURE]), mode=target_mode
@@ -427,29 +403,24 @@ class EcoFlowWave3Climate(
         settled, is applied, which is the control that separates a device
         race from a defect in the frame.
 
-        So a call waits for the device's own report of the new mode. Observed
-        latency is 1.0 to 2.6 s; the timeout is generous against a slow
-        answer and the write is attempted anyway when it expires, since a
-        refusal would be worse than a write the device may still take.
-
-        Done means no mode write is outstanding (`wave3_pending_mode` is
-        None: the unit has reported a mode since) and the store, which that
-        report updated, shows `mode`. The store alone is never enough, a
-        select seeds it before the unit has switched. On a timeout the pending
-        mode is cleared if it is still this one, so a silent unit costs the
-        wait once, not on every following call.
+        So a bundled call waits for the device's own report of the new
+        mode. Observed latency is 1.0 to 2.6 s; the timeout is generous
+        against a slow answer and the write is attempted anyway when it
+        expires, since a refusal would be worse than a write the device
+        may still take.
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + MODE_SETTLE_TIMEOUT_S
         while loop.time() < deadline:
-            if (
-                self.coordinator.wave3_pending_mode is None
-                and self._read("operating_mode") == mode
-            ):
+            # What the unit itself reported, not the store: a mode select seeds
+            # the store before the unit has switched. Before the first report
+            # there is nothing else to compare with.
+            current = self.coordinator.wave3_reported_mode
+            if current is None:
+                current = self._read("operating_mode")
+            if current == mode:
                 return
             await asyncio.sleep(MODE_SETTLE_POLL_S)
-        if self.coordinator.wave3_pending_mode == mode:
-            self.coordinator.wave3_pending_mode = None
         _LOGGER.debug(
             "%s did not report mode %s within %.0fs, sending the value anyway",
             self.entity_id,

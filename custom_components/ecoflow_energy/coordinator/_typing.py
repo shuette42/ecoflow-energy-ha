@@ -51,7 +51,6 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _http_client: EcoFlowHTTPQuota | None
     _iot_api: IoTApiClient | None
     _config_writes_sent: dict[int, float]
-    wave3_pending_mode: str | None
     _device_config_lock: asyncio.Lock
     _pending_write_lock: asyncio.Lock
     _pending_write: PendingDeviceWrite | None

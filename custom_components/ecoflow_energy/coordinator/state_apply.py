@@ -114,6 +114,9 @@ class StateApplyMixin(_Base):
     # The charge/discharge state the unit last reported on this connection,
     # None before the first one and after a disconnect (#791).
     _delta3_direction: str | None
+    # The operating mode the WAVE 3 itself last reported. The store may hold a
+    # mode earlier (a select seeds it), this is only what the unit said.
+    wave3_reported_mode: str | None = None
 
     def _resolve_delta3_bare_times(self, parsed: dict[str, Any]) -> bool:
         """Read a time that came without a state by the last reported direction (#791).
@@ -1015,7 +1018,7 @@ class StateApplyMixin(_Base):
         if self.device_type == DEVICE_TYPE_WAVE3:
             reported_mode = parsed.get("operating_mode")
             if isinstance(reported_mode, str):
-                self.wave3_pending_mode = None
+                self.wave3_reported_mode = reported_mode
             firmware = parsed.pop("firmware_version", None)
             if isinstance(firmware, str) and firmware:
                 self._sw_version = firmware
