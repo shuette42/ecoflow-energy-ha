@@ -1034,10 +1034,14 @@ class EcoFlowNumber(
                     self.entity_id, "set_command_surplus_unreported"
                 )
             backup = int_value
-            solar = max(int(current_solar), backup)  # enforce backup <= solar
+            # The partner is the surplus slider's own edit while the unit has
+            # not confirmed it, otherwise the report (the refusal above
+            # stays first, ADR-011). The clamp applies to this frame only.
+            partner = self.coordinator.powerocean_soc_partner(1, int(current_solar))
+            solar = max(partner, backup)  # enforce backup <= solar
             self.coordinator.mark_user_surplus_set()
             ok = await self.coordinator.async_set_powerocean_soc_debounced(
-                backup, solar
+                backup, solar, edited=0
             )
             if not ok:
                 raise_set_failed(self.entity_id)
@@ -1057,10 +1061,11 @@ class EcoFlowNumber(
                     self.entity_id, "set_command_backup_unreported"
                 )
             solar = int_value
-            backup = min(int(current_backup), solar)  # enforce backup <= solar
+            partner = self.coordinator.powerocean_soc_partner(0, int(current_backup))
+            backup = min(partner, solar)  # enforce backup <= solar
             self.coordinator.mark_user_surplus_set()
             ok = await self.coordinator.async_set_powerocean_soc_debounced(
-                backup, solar
+                backup, solar, edited=1
             )
             if not ok:
                 raise_set_failed(self.entity_id)

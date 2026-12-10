@@ -242,7 +242,9 @@ class TestPowerOceanNumberBasic:
         with pytest.raises(HomeAssistantError):
             await entity.async_set_native_value(50.0)
 
-        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(50, 90)
+        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(
+            50, 90, edited=0
+        )
         # No optimistic update - original value retained
         assert coordinator.data["ems_discharge_lower_limit_pct"] == 0
 
@@ -426,7 +428,9 @@ class TestPowerOceanNumberSet3Field:
 
         await entity.async_set_native_value(50.0)
 
-        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(50, 80)
+        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(
+            50, 80, edited=0
+        )
 
     async def test_set_backup_reserve_clamps_solar_when_higher(
         self,
@@ -449,7 +453,9 @@ class TestPowerOceanNumberSet3Field:
 
         await entity.async_set_native_value(60.0)
 
-        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(60, 60)
+        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(
+            60, 60, edited=0
+        )
 
     async def test_set_solar_surplus_holds_backup(
         self,
@@ -467,7 +473,9 @@ class TestPowerOceanNumberSet3Field:
 
         await entity.async_set_native_value(90.0)
 
-        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(30, 90)
+        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(
+            30, 90, edited=1
+        )
 
     async def test_set_solar_clamps_backup_when_lower(
         self,
@@ -486,7 +494,9 @@ class TestPowerOceanNumberSet3Field:
         # current backup = 30, set solar to 20 -> backup must clamp to 20
         await entity.async_set_native_value(20.0)
 
-        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(20, 20)
+        coordinator.async_set_powerocean_soc_debounced.assert_called_once_with(
+            20, 20, edited=1
+        )
 
     async def test_set_backup_reserve_rejects_missing_surplus(
         self,

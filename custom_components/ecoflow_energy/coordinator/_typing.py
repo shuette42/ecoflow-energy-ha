@@ -78,6 +78,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _powerocean_soc_confirmed_revision: int
     _powerocean_soc_active_revisions: set[int]
     _powerocean_soc_latest_outcome: bool | None
+    _powerocean_soc_edits: dict[int, tuple[int, float, int]]
     _powerocean_soc_cycle_open: bool
     _write_rollback_generation: int
     _last_mqtt_ts: float

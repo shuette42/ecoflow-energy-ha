@@ -426,6 +426,13 @@ class EcoFlowDeviceCoordinator(
         # timer and every claimed revision in the cycle have settled.
         self._powerocean_soc_active_revisions: set[int] = set()
         self._powerocean_soc_latest_outcome: bool | None = None
+        # What the owner set on each slider, and nothing else: value, monotonic
+        # time and request revision, keyed 0 for the reserve and 1 for the
+        # surplus. A half that was clamped or carried along by an edit of the
+        # other slider is never stored, so the next edit cannot send a value
+        # nobody chose (`powerocean_soc_partner`). A failed latest write drops
+        # every edit the unit never confirmed.
+        self._powerocean_soc_edits: dict[int, tuple[int, float, int]] = {}
         # True from the moment a write cycle starts until it is resolved by a
         # success or a rollback. Taking a fresh snapshot needs this rather
         # than "no pending value": the flush clears the pending value when it

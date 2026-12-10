@@ -22,6 +22,7 @@ from ..const import (
     POWERGLOW_WRITE_WINDOW_S,
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEAN_SOC_DEBOUNCE_S,
+    POWEROCEAN_SOC_PARTNER_HOLD_S,
     POWEROCEAN_SOC_STATE_KEYS,
     POWERPULSE1_SN_PREFIX,
     POWERPULSE1_SWITCH_KEYS,
@@ -443,6 +444,8 @@ class SetCommandsMixin(_Base):
         self,
         backup_reserve_pct: int,
         solar_surplus_pct: int,
+        *,
+        edited: int | None = None,
     ) -> bool:
         """Coalesce rapid-fire SoC SET requests (HA slider drag) into one frame.
 
@@ -461,6 +464,12 @@ class SetCommandsMixin(_Base):
         accepted user request and apply the optimistic UI value. The
         actual SET runs asynchronously and may still fail; failures are
         logged via the underlying async_set_powerocean_soc.
+
+        `edited` names the slider the owner moved (0 reserve, 1 surplus).
+        Only that half is remembered, with its time and request revision:
+        the other half of the pair is the unit's report, a clamp or the
+        other slider's own edit, never a value anybody set here
+        (`powerocean_soc_partner`).
         """
         if self._shutdown:
             return False
@@ -502,6 +511,12 @@ class SetCommandsMixin(_Base):
             }
 
         self._powerocean_soc_pending = (backup_reserve_pct, solar_surplus_pct)
+        if edited is not None:
+            self._powerocean_soc_edits[edited] = (
+                (backup_reserve_pct, solar_surplus_pct)[edited],
+                time.monotonic(),
+                revision,
+            )
         self._powerocean_soc_pending_revision = revision
         if self._powerocean_soc_debounce_unsub is not None:
             self._powerocean_soc_debounce_unsub.cancel()
@@ -516,6 +531,30 @@ class SetCommandsMixin(_Base):
         handle = self.hass.loop.call_later(POWEROCEAN_SOC_DEBOUNCE_S, _timer_fired)
         self._powerocean_soc_debounce_unsub = handle
         return True
+
+    def powerocean_soc_partner(self, index: int, reported: int) -> int:
+        """Return the value of the slider an edit of the other half must carry.
+
+        `index` is 0 for the backup reserve and 1 for the solar surplus, and
+        `reported` is what the unit last reported for it. The slider's own
+        edit wins while no write carrying it has been confirmed
+        (`revision > _powerocean_soc_confirmed_revision`, however long that
+        takes) and for `POWEROCEAN_SOC_PARTNER_HOLD_S` after the edit; an
+        older report that lands in between would erase it. In every other
+        case, and for a slider nobody edited, it is the report. The caller
+        refuses an unknown partner first: this only chooses between two
+        known values.
+        """
+        edit = self._powerocean_soc_edits.get(index)
+        if edit is None:
+            return reported
+        value, edited_at, revision = edit
+        if (
+            revision > self._powerocean_soc_confirmed_revision
+            or time.monotonic() - edited_at < POWEROCEAN_SOC_PARTNER_HOLD_S
+        ):
+            return value
+        return reported
 
     def _claim_powerocean_soc_pending(
         self,
@@ -706,6 +745,16 @@ class SetCommandsMixin(_Base):
             }
         if revision == self._powerocean_soc_request_revision:
             self._powerocean_soc_latest_outcome = delivered
+            if not delivered:
+                # The latest write failed: an edit the unit never confirmed
+                # is not what the unit holds, so the next edit takes that
+                # half from the report again. Confirmed edits stay.
+                confirmed = self._powerocean_soc_confirmed_revision
+                self._powerocean_soc_edits = {
+                    index: edit
+                    for index, edit in self._powerocean_soc_edits.items()
+                    if edit[2] <= confirmed
+                }
         self._powerocean_soc_active_revisions.discard(revision)
         self._resolve_powerocean_soc_cycle(generation)
         if cancelled is not None:
