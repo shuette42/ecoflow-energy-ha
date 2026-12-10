@@ -64,19 +64,20 @@ class HttpPollMixin(_Base):
             if error_code == "rate_limited":
                 return dict(self._device_data)
 
-            # Error 1006 = device not linked to API key - config issue, not auth (#2)
-            if error_code == "1006":
-                self._log_event("http_1006", "device not linked to API key")
-                return dict(self._device_data)
-
             self._consecutive_http_failures += 1
             # `{}` is the API's code 0 with no quota; None is no answer or an
             # error. Kept apart in the event log so a diagnostics download
-            # tells the two cases apart (#674).
-            self._log_event(
-                "http_empty" if raw is not None else "http_fail",
-                f"consecutive={self._consecutive_http_failures}",
-            )
+            # tells the two cases apart (#674). Error 1006 (device not linked
+            # to the API key) has its own event: it counts toward availability
+            # like any poll without data, so readings the API will not serve
+            # do not stay available for good.
+            if error_code == "1006":
+                self._log_event("http_1006", "device not linked to API key")
+            else:
+                self._log_event(
+                    "http_empty" if raw is not None else "http_fail",
+                    f"consecutive={self._consecutive_http_failures}",
+                )
             # A failed poll takes the device offline only once its own MQTT
             # frames have stopped too (#674). An own frame already marks it
             # available whatever the poll said (`_apply_data`), so this is the
@@ -96,6 +97,13 @@ class HttpPollMixin(_Base):
                     source=self._snapshot.source,
                     key_count=0,
                 )
+
+            # Error 1006 is a configuration problem (the device is not linked
+            # to the API key), never a sign-in problem (#2). It returns here,
+            # before the refusal block: after five real refusals the `== 5`
+            # check below would otherwise be true again on every 1006 poll.
+            if error_code == "1006":
+                return dict(self._device_data)
 
             # Two things that are not an expired key, and both used to be
             # read as one (#289).

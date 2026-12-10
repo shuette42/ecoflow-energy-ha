@@ -1522,7 +1522,7 @@ class TestHTTPPolling:
 class TestReauthSuppression:
     """Error 1006 and Enhanced Mode MQTT guard must not trigger false reauth (#2)."""
 
-    async def test_1006_does_not_increment_failure_counter(
+    async def test_1006_does_not_count_as_a_refusal(
         self,
         hass: HomeAssistant,
         standard_config_entry: MockConfigEntry,
@@ -1530,7 +1530,7 @@ class TestReauthSuppression:
         mock_mqtt_client,
         mock_http_client,
     ) -> None:
-        """HTTP error 1006 must not increment the failure counter."""
+        """Error 1006 counts toward availability but never as a refusal (#2)."""
         standard_config_entry.add_to_hass(hass)
         coordinator = EcoFlowDeviceCoordinator(
             hass, standard_config_entry, MOCK_DELTA_DEVICE
@@ -1543,7 +1543,7 @@ class TestReauthSuppression:
         for _ in range(10):
             await coordinator._async_update_data()
 
-        assert coordinator._consecutive_http_failures == 0
+        assert coordinator._consecutive_http_refusals == 0
 
     async def test_1006_does_not_trigger_reauth(
         self,
@@ -1563,14 +1563,45 @@ class TestReauthSuppression:
         mock_http_client.get_quota_all = AsyncMock(return_value=None)
         mock_http_client.last_error_code = "1006"
 
-        for _ in range(10):
-            await coordinator._async_update_data()
+        with patch.object(standard_config_entry, "async_start_reauth") as reauth:
+            for _ in range(10):
+                await coordinator._async_update_data()
 
-        # No reauth should have been triggered
-        assert (
-            not hasattr(standard_config_entry, "_async_start_reauth_called")
-            or not standard_config_entry._async_start_reauth_called
+        reauth.assert_not_called()
+
+    async def test_1006_after_five_refusals_does_not_ask_again(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        mock_iot_api,
+        mock_mqtt_client,
+        mock_http_client,
+    ) -> None:
+        """The refusal count stays at five while 1006 polls follow: no second prompt.
+
+        Five real refusals ask once. Every 1006 poll afterwards would meet
+        `== 5` again if 1006 reached the refusal block, so each would ask.
+        """
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_DELTA_DEVICE
         )
+        await coordinator.async_setup()
+        coordinator._last_mqtt_ts = 0.0
+
+        mock_http_client.get_quota_all = AsyncMock(return_value=None)
+        mock_http_client.last_error_code = "8519"
+        with patch.object(standard_config_entry, "async_start_reauth") as reauth:
+            for _ in range(5):
+                await coordinator._async_update_data()
+            assert coordinator._consecutive_http_refusals == 5
+            reauth.assert_called_once()
+
+            mock_http_client.last_error_code = "1006"
+            for _ in range(4):
+                await coordinator._async_update_data()
+
+        reauth.assert_called_once()
 
     async def test_an_api_error_still_triggers_reauth_standard_mode(
         self,
@@ -1936,14 +1967,15 @@ class TestReauthSuppression:
         mock_mqtt_client,
         mock_http_client,
     ) -> None:
-        """Only non-1006 errors increment the failure counter."""
+        """1006 counts as a failed poll, never as a refusal."""
         standard_config_entry.add_to_hass(hass)
         coordinator = EcoFlowDeviceCoordinator(
             hass, standard_config_entry, MOCK_DELTA_DEVICE
         )
         await coordinator.async_setup()
 
-        # 3x 1006 (should NOT count) + 2x network error (should count)
+        # 3x 1006 and 2x network error all count as failed polls; neither
+        # adds a refusal (1006 is configuration, a network error no answer).
         mock_http_client.get_quota_all = AsyncMock(return_value=None)
 
         mock_http_client.last_error_code = "1006"
@@ -1954,7 +1986,8 @@ class TestReauthSuppression:
         for _ in range(2):
             await coordinator._async_update_data()
 
-        assert coordinator._consecutive_http_failures == 2
+        assert coordinator._consecutive_http_failures == 5
+        assert coordinator._consecutive_http_refusals == 0
 
 
 # ===========================================================================
