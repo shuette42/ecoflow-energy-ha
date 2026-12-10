@@ -6728,6 +6728,23 @@ def supports_stream_feed_in_control(device_sn: str) -> bool:
     return device_sn[:4].upper() in STREAM_FEED_IN_CONTROL_PREFIXES
 
 
+# Stream variants that get one on/off switch per schedule task (#738), on the
+# unit that reports itself as main (`stream_is_main`). Its own set: the BK11
+# (Stream Ultra) has the app's toggles on record for daily, weekly and once
+# tasks, charge and discharge, each acknowledged under its sequence and most
+# followed by a report of the task with the new state; the frame built from
+# the reported task is byte for byte the app's. Another model joins on its own
+# recordings.
+STREAM_TASK_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK11"})
+
+
+def supports_stream_task_controls(device_sn: str) -> bool:
+    """Return whether this Stream variant gets the schedule task switches."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in STREAM_TASK_CONTROL_PREFIXES
+
+
 # PowerOcean Plus variants whose PowerHeat heat pump reports (211/1, 96/41)
 # are decoded (#707). The frames were matched to the app on a PowerOcean Plus
 # only; another PowerOcean model may reuse the command IDs with another layout.

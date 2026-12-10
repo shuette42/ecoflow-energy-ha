@@ -2202,6 +2202,63 @@ class SetCommandsMixin(_Base):
                             self._schedule_armed_identity[state_key] = previous_identity
             return False
 
+    async def async_set_stream_task_enabled(
+        self, slot: int, kind: str, enabled: bool
+    ) -> bool:
+        """Switch one Stream Ultra schedule task on or off from the main unit (#738).
+
+        The entry goes back as the unit last reported it
+        (`stream_task_echo`), with only the on/off flag changed; see
+        `build_stream_task_enabled_payload`. Under this unit's own write
+        lock the role must be `main` right now, the same check as the
+        system limits, so a toggle that queued behind another write is
+        judged by the role of the moment it runs.
+
+        Nothing is seeded: the task list in the shared data changes only by
+        the unit's own report. The switch holds the sent state for its
+        optimistic lock against the stale report right after the send.
+
+        Raises:
+            StreamNotMainUnit: Enhanced Mode off, unloading, or the unit does
+                not report `main`.
+            DeviceValueNotReported: no decoded task list, or no task with
+                this number and kind in it.
+            ValueError: the number is listed twice, or the task is one the
+                builder refuses (run-out or unknown repeat).
+        """
+        from ..ecoflow.energy_stream import build_stream_task_enabled_payload
+
+        async with self._device_config_lock:
+            if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
+                _LOGGER.debug(
+                    "Stream task switch refused for %s: not the main unit",
+                    self.device_tag,
+                )
+                raise StreamNotMainUnit(self.device_tag)
+            data = self.data or {}
+            tasks = data.get("scheduled_tasks")
+            echoes = data.get("stream_task_echo")
+            if not isinstance(tasks, list) or not isinstance(echoes, dict):
+                raise DeviceValueNotReported("scheduled_tasks")
+            listed = [
+                task
+                for task in tasks
+                if isinstance(task, dict) and task.get("slot") == slot
+            ]
+            if not any(task.get("kind") == kind for task in listed):
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            if len(listed) > 1:
+                raise ValueError(f"scheduled task {slot} is listed more than once")
+            reported = echoes.get(slot)
+            if not isinstance(reported, str):
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            payload = build_stream_task_enabled_payload(
+                bytes.fromhex(reported), slot, kind, enabled, self.device_sn
+            )
+            return await self.async_send_proto_set_command(
+                payload, label=f"stream_{kind}_task_enabled"
+            )
+
     def _seed_device_values(self, **values: Any) -> None:
         """Record values just sent, in both the store and the snapshot.
 

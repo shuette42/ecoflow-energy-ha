@@ -1801,6 +1801,141 @@ def build_stream_system_soc_limits_payload(
     )
 
 
+# Fields of a reported Stream task (field 584 entry) that a switch write sends
+# back as reported: 5 running, 8 repeat, 9 weekdays or date, 10 window and
+# 11 the charge container with one entry per unit (#738).
+_TASK_ECHO_FIELDS = (5, 8, 9, 10, 11)
+# Every field a reported task was seen with; anything else refuses the write.
+_TASK_KNOWN_FIELDS = frozenset({2, 3, 4, 5, 8, 9, 10, 11, 12})
+_TASK_ECHO_WIRE = {5: 0, 8: 0, 9: 0, 10: 2, 11: 2}
+# Field 8 codes a switch write may send: daily, weekly, once.
+STREAM_TASK_SWITCH_REPEATS = frozenset({1, 2, 4})
+_STREAM_TASK_WRITE_FIELD = 595
+_STREAM_TASK_UPDATE = 2
+
+
+def _read_raw_varint(data: bytes, pos: int) -> tuple[int, int]:
+    """Return the varint at ``pos`` and the offset after it."""
+    value = 0
+    shift = 0
+    while True:
+        if pos >= len(data) or shift > 63:
+            raise ValueError("truncated varint")
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+
+
+def _raw_task_fields(entry: bytes) -> list[tuple[int, int, int, bytes]]:
+    """Split one task entry into (field, wire type, value, raw bytes).
+
+    The raw bytes are the field exactly as the unit sent it, tag included, so
+    a write can return it without re-encoding. The value is the varint, or the
+    length for a length-delimited field. Other wire types do not occur in a
+    task and raise ValueError.
+    """
+    out: list[tuple[int, int, int, bytes]] = []
+    pos = 0
+    while pos < len(entry):
+        start = pos
+        tag, pos = _read_raw_varint(entry, pos)
+        number, wire = tag >> 3, tag & 7
+        value, pos = _read_raw_varint(entry, pos)
+        if wire == 2:
+            pos += value
+            if pos > len(entry):
+                raise ValueError("truncated task field")
+        elif wire != 0:
+            raise ValueError(f"task field {number} has wire type {wire}")
+        out.append((number, wire, value, entry[start:pos]))
+    return out
+
+
+def build_stream_task_enabled_payload(
+    reported_entry: bytes,
+    slot: int,
+    kind: str,
+    enabled: bool,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Build the Stream Ultra task on/off SET frame from the reported task.
+
+    The app switches a task with one 254/17 frame: field 6 is the Unix
+    timestamp, field 595 holds one entry. The entry is 2 = 2 (update, the only
+    operation this builder emits), 3 the slot, 4 = 1 when on and absent when
+    off, then fields 5, 8, 9, 10 and 11 as raw bytes exactly as the unit last
+    reported them, and 12 the reported power for a discharge task or 0 for a
+    charge task (the report leaves 12 out there, the app writes 0). Recorded
+    app toggles of daily, weekly and once tasks on a BK11 come out byte for
+    byte identical (#738).
+
+    `reported_entry` is the task's field 584 entry from the last report.
+    Refused with ValueError: a slot or kind the entry does not show, a repeat
+    other than daily, weekly or once (a run-out task reports 0), a field the
+    recorded tasks never carried, and a timestamp that is not a uint32.
+    """
+    if kind not in ("charge", "discharge"):
+        raise ValueError(f"unknown task kind {kind!r}")
+    fields = _raw_task_fields(reported_entry)
+    numbers = [number for number, _w, _v, _r in fields]
+    if len(numbers) != len(set(numbers)):
+        raise ValueError("task entry repeats a field")
+    unknown = set(numbers) - _TASK_KNOWN_FIELDS
+    if unknown:
+        raise ValueError(f"task entry carries unknown fields {sorted(unknown)}")
+    by_number = {number: (wire, value, raw) for number, wire, value, raw in fields}
+    for number, wire in (
+        (2, 0),
+        (3, 0),
+        (4, 0),
+        (12, 0),
+        *_TASK_ECHO_WIRE.items(),
+    ):
+        if number in by_number and by_number[number][0] != wire:
+            raise ValueError(f"task field {number} has an unexpected wire type")
+    if 3 not in by_number or by_number[3][1] != slot:
+        raise ValueError(f"reported entry is not task {slot}")
+    if 10 not in by_number:
+        raise ValueError("reported task has no window")
+    repeat = by_number[8][1] if 8 in by_number else 0
+    if repeat not in STREAM_TASK_SWITCH_REPEATS:
+        raise ValueError(f"repeat {repeat} not supported")
+    is_charge = 11 in by_number
+    if is_charge != (kind == "charge"):
+        raise ValueError(f"reported task {slot} is not a {kind} task")
+    if kind == "discharge" and 12 not in by_number:
+        raise ValueError("reported discharge task has no power")
+    if timestamp is None:
+        timestamp = int(time.time())
+    if not 0 <= timestamp <= 0xFFFFFFFF:
+        raise ValueError(f"timestamp must be a uint32, got {timestamp}")
+
+    entry = bytearray()
+    entry += encode_field_varint(2, _STREAM_TASK_UPDATE)
+    entry += encode_field_varint(3, slot)
+    if enabled:
+        entry += encode_field_varint(4, 1)
+    for number in _TASK_ECHO_FIELDS:
+        if number in by_number:
+            entry += by_number[number][2]
+    entry += encode_field_varint(12, 0) if is_charge else by_number[12][2]
+
+    return build_delta3_config_write_payload(
+        config_field=_STREAM_TASK_WRITE_FIELD,
+        value=0,
+        device_sn=device_sn,
+        seq=seq,
+        companions=((6, timestamp),),
+        submessage=encode_field_bytes(1, bytes(entry)),
+        source="ios",
+    )
+
+
 def build_stream_led_brightness_payload(
     brightness_pct: int,
     device_sn: str,
@@ -1856,11 +1991,13 @@ def build_delta3_config_write_payload(
         seq: Sequence number (0 = auto-generate from timestamp).
         nested: True for settings wrapped in a submessage (inner field 1).
         companions: further (field, value) pairs that belong in the same frame.
-            Not combinable with `nested`.
+            Not combinable with `nested`. Beside a `submessage` they are
+            varints, written in ascending field order around it, which is how
+            the Stream task write carries its timestamp (field 6).
         submessage: pre-encoded body for settings whose value is a message
             rather than a scalar, written as the length-delimited value of
             `config_field`. `value` is ignored when this is given. Not
-            combinable with `nested` or `companions`.
+            combinable with `nested`.
         source: optional app identifier for header field 23, for example
             ``ios``. The Stream AC Pro frames carry it because the captures
             they were reproduced from did; the Delta 3 frames omit it.
@@ -1887,7 +2024,14 @@ def build_delta3_config_write_payload(
         fields = sorted([(config_field, value), *companions])
         pdata = b"".join(encode_field_fixed32(f, v) for f, v in fields)
     elif submessage is not None:
-        pdata = encode_field_bytes(config_field, submessage)
+        parts: list[tuple[int, bytes]] = [
+            (config_field, encode_field_bytes(config_field, submessage))
+        ]
+        for f, v in companions:
+            if not isinstance(v, int):
+                raise TypeError("companions beside a submessage take int values")
+            parts.append((f, encode_field_varint(f, v)))
+        pdata = b"".join(chunk for _f, chunk in sorted(parts, key=lambda p: p[0]))
     elif nested:
         if not isinstance(value, int):
             # Every current caller with nested=True passes an already-int
