@@ -555,6 +555,12 @@ class SetupFlowMixin(_Base):
         if user_input is not None:
             selected_sns = user_input.get(CONF_DEVICES, [])
             if not selected_sns:
+                if self._devices and all(
+                    serial_in_other_entries(self.hass, d["sn"]) for d in self._devices
+                ):
+                    # Every device in the list is held by another entry, so no
+                    # choice here could succeed: say so and end the dialog.
+                    return self.async_abort(reason="already_configured")
                 errors["base"] = "no_devices"
             elif self._auth_type == AUTH_METHOD_APP and any(
                 d["sn"] in selected_sns
