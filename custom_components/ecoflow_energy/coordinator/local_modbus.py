@@ -295,8 +295,8 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # also when control was turned on again meanwhile.
         self._turn_offs: int = 0
         self._sequence_turn_offs: int = 0
-        # The setpoint Charge and Discharge use: the number's last value, or
-        # the confirmed value the device holds (at least 50 W).
+        # The setpoint Charge and Discharge use: the last setpoint a read
+        # confirmed (at least 50 W).
         self._battery_setpoint_w: int | None = None
         # A setpoint write that has not read back yet: the poll drops its
         # read until the sequence confirmed it or gave up.
@@ -708,8 +708,8 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_set_battery_mode(self, mode: str) -> None:
         """Put the battery into ``mode`` and confirm it from the status word.
 
-        Charge and Discharge use the setpoint number's last value (500 W when
-        it is below 50 W), Hold uses -1 W, Automatic only sends command 0.
+        Charge and Discharge use the last confirmed setpoint (500 W when there
+        is none), Hold uses -1 W, Automatic only sends command 0.
         """
         if mode not in BATTERY_MODES:
             raise ValueError(f"{mode} is not a battery mode")
@@ -725,7 +725,10 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._run_sequence(setpoint)
 
     async def async_set_battery_setpoint(self, watts: int) -> None:
-        """Store a setpoint (W, positive charges) and apply it.
+        """Write a setpoint (W, positive charges) and apply it.
+
+        The value Charge and Discharge reuse is the last one a read confirmed
+        (``_settle``, the poll): a value the unit did not take never becomes it.
 
         In Automatic only the setpoint register is written, which the unit
         ignores under control method 0. Otherwise the full sequence runs into
@@ -745,7 +748,6 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
             )
         self._check_control()
-        self._battery_setpoint_w = watts
         async with self._battery_lock:
             try:
                 status = await self._read_status()
@@ -895,6 +897,11 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if hits >= _SETPOINT_CONFIRM_READS:
                 if publish:
                     self._device_data["battery_setpoint_w"] = held
+                    # Same rule as the poll: a confirmed read of a real
+                    # setpoint is the one Charge and Discharge reuse. Hold's
+                    # -1 W is not a setpoint the user chose.
+                    if held is not None and abs(held) >= _SETPOINT_MIN_W:
+                        self._battery_setpoint_w = held
                 return
             if _monotonic() >= deadline:
                 _LOGGER.debug(

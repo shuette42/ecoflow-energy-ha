@@ -15,6 +15,13 @@ All notable changes to this project will be documented in this file.
 - Every DELTA 3 and RIVER 3 in Enhanced Mode: the remaining charge and discharge times now follow the unit's own updates sooner. A report that carries only a time, without the charge state, used to be ignored until the next complete report, up to about two minutes later. It is now read by the state the unit last reported on the same connection, so on a RIVER 3 the charge time moves from 10 to 1 minute as in the EcoFlow app. The discharge time also updates more often, so its graph shows more steps. After a restart or a lost connection such a report is ignored until the unit has reported its state again. (Ref #791)
 - The minimum Home Assistant release is now 2025.6.0 (was 2025.1.0). Home Assistant 2025.1 to 2025.5 ship a protobuf version that cannot load the message definitions, so Enhanced Mode could not decode device reports there, for example from PowerOcean and Delta 3. 2025.1 and 2025.2 also ship an older MQTT library, with which the integration cannot open its MQTT connection. The new minimum holds for every mode, so Standard Mode and Local mode on 2025.3 to 2025.5 are no longer supported either. The version you already have installed is not affected, and no entity, service or setting changes.
 
+### Fixed
+
+- PowerOcean, Local mode: after a change of Battery Power Setpoint that failed, Charge and Discharge no longer start with that value, which could be up to 5,000 W. They use the last setpoint the unit confirmed, or 500 W if there is none. One limit remains: if the unit received the failed value without applying it, the first Charge or Discharge with the old value can fail with an error and end in Automatic, and the next one works.
+- Delta 3: a port's non-essential switch and its cutoff level, changed at the same moment (a scene or an automation with parallel actions), now both reach the unit. Before, the second write was sent with the other half's old value and undid the first, while both calls reported success. A cutoff with decimals or outside the allowed range now shows the value that was sent.
+- PowerOcean schedule power: when a change of a task's power fails, Home Assistant keeps what the unit reports. Before, a power set in the app at that moment was overwritten with the value from before the change.
+- WAVE 3: a constant temperature band of exactly 4 degrees is accepted. A service call with 15.9 and 19.9 was refused as too narrow because of a rounding error. The card, which moves in steps of 0.5, was never affected.
+
 ## [1.29.0] - 2026-11-29
 
 ### Added
