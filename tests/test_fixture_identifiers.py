@@ -15,6 +15,7 @@ and a fixture added tomorrow is covered without anyone remembering to add it.
 from __future__ import annotations
 
 import ast
+import base64
 import json
 import re
 from pathlib import Path
@@ -170,18 +171,142 @@ def _fixture_files() -> list[Path]:
     return sorted(p for p in FIXTURE_ROOT.rglob("*") if p.is_file())
 
 
-def _frames(payload: object) -> list[dict]:
-    """Return the frame dicts of a fixture, whatever shape it stores them in."""
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, dict)]
+# The shortest string `_hex_frames` takes for a frame: 24 hex digits, twelve
+# bytes. `_RUN` needs twelve alphanumeric characters before anything counts as
+# an identifier, so a shorter value cannot hold one by the gate's own rule.
+# Measured on the tree: the shortest string under a `hex` or `frame_hex` key
+# is 60 digits, the hex-only strings below 24 are 118 two-digit values (a
+# counter or a flag written as hex), 8 of four, 2 of six, 7 of eight and 2 of
+# twelve, and none of them is a frame or a payload.
+_MIN_HEX_CHARS = 24
+_HEX_ONLY = re.compile(r"(?:[0-9a-fA-F]{2})+")
+
+
+def _hex_frames(payload: object, path: str = "$") -> list[tuple[str, str, dict]]:
+    """Every hex frame in a fixture, at any depth, as (JSON path, hex, parent).
+
+    A fixture used to give up its frames only at the top level, under
+    `frames`, `raw_frames` or `pushes`, or as a dict with a `hex` key. A
+    contributor fixture that nested them (`cases[3].readback[0].hex`) yielded
+    none, so the checks below never saw a frame it carried a Wi-Fi address in.
+    The shape is the only filter now: any string of even length that is only
+    hex digits and at least `_MIN_HEX_CHARS` long, under any key. `parent` is
+    the dict holding the string (an empty dict for a string in a list), which
+    is where a frame's `topic` sits.
+    """
+    found: list[tuple[str, str, dict]] = []
     if isinstance(payload, dict):
-        for key in ("frames", "raw_frames", "pushes"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                return [item for item in value if isinstance(item, dict)]
-        if "hex" in payload or "frame_hex" in payload:
-            return [payload]
-    return []
+        for key, value in payload.items():
+            if isinstance(value, str):
+                if len(value) >= _MIN_HEX_CHARS and _HEX_ONLY.fullmatch(value):
+                    found.append((f"{path}.{key}", value, payload))
+            else:
+                found.extend(_hex_frames(value, f"{path}.{key}"))
+    elif isinstance(payload, list):
+        for index, value in enumerate(payload):
+            if isinstance(value, str):
+                if len(value) >= _MIN_HEX_CHARS and _HEX_ONLY.fullmatch(value):
+                    found.append((f"{path}[{index}]", value, {}))
+            else:
+                found.extend(_hex_frames(value, f"{path}[{index}]"))
+    return found
+
+
+def _fixture_frame_bytes(payload: object) -> list[bytes]:
+    """The `hex` / `frame_hex` frames of a fixture, in document order."""
+    return [
+        bytes.fromhex(hex_payload)
+        for where, hex_payload, _ in _hex_frames(payload)
+        if where.rsplit(".", 1)[-1] in ("hex", "frame_hex")
+    ]
+
+
+def _frame_leaks(frames: list[tuple[str, str, dict]], name: str) -> list[str]:
+    """Every finding over a fixture's hex frames, each named by JSON path."""
+    messages: list[str] = []
+    for where, hex_payload, parent in frames:
+        label = f"{name}{where[1:]}"
+        messages.extend(
+            f"{label}: {finding}" for finding in _leaks(bytes.fromhex(hex_payload))
+        )
+        # Only where the field is an actual MQTT topic. Several fixtures reuse
+        # the same key for the message type ("property", "get_reply"), which
+        # carries no identifier and must not be asked to look templated.
+        topic = parent.get("topic")
+        if (
+            isinstance(topic, str)
+            and "/" in topic
+            and "{sn}" not in topic
+            and "XXXX" not in topic
+        ):
+            messages.append(f"{label}: raw topic {topic}")
+    return messages
+
+
+# Encodings a frame can be stored in that `_hex_frames` does not read. A frame
+# in one of them would pass every check above without being looked at, so the
+# walk below fails on each instead. What counts, with the hits measured on the
+# fixture tree (100 files, 4829 strings, 1130 of them accepted hex frames):
+#   0x-prefixed or separated hex (space, colon, dash, comma, twelve groups)  0
+#   hex-only of odd length, 25 digits or more                                0
+#   standard base64, 24 characters or more, with a digit or `+/=` and a
+#   letter                                                                   0
+#   a list of twelve or more ints, each 0..255                               6
+# The base64 floor was 16 first: it hit nine 16-character dummy serials
+# (`ES21TESTUNITAAAA`). 20, 24, 28 and 32 all measure 0; 24 keeps the margin
+# and sits far under the shortest frame in the tree (60 hex digits, 40
+# base64 characters). Masks (`XXXX...`), plain words and tags with `_` or `-`
+# fail the digit-and-letter rule or the alphabet. The six int lists are the
+# `pd.icoBytes` icon bitmaps in `usb_a_ports_frames.json` (14 ints each), a
+# named exception rather than a longer floor.
+_MIN_BASE64_CHARS = 24
+_MIN_INT_LIST = 12
+_INT_LISTS_NOT_FRAMES = frozenset({"icoBytes"})
+_ZERO_X_HEX = re.compile(r"0[xX](?:[0-9a-fA-F]{2}){12,}")
+_SEPARATED_HEX = re.compile(r"(?:[0-9a-fA-F]{2}[ :,\-]){11,}[0-9a-fA-F]{2}")
+_ODD_HEX = re.compile(r"[0-9a-fA-F]{25,}")
+_BASE64 = re.compile(rf"[A-Za-z0-9+/]{{{_MIN_BASE64_CHARS},}}={{0,2}}")
+
+
+def _foreign_encoding(value: str) -> str | None:
+    """Name the unread encoding a string looks like, or None."""
+    if len(value) >= _MIN_HEX_CHARS and _HEX_ONLY.fullmatch(value):
+        return None  # an accepted hex frame, read by `_hex_frames`
+    if len(value) % 2 and _ODD_HEX.fullmatch(value):
+        return "odd-length hex"
+    if _ZERO_X_HEX.search(value):
+        return "0x-prefixed hex"
+    if _SEPARATED_HEX.search(value):
+        return "separated hex"
+    if (
+        _BASE64.fullmatch(value)
+        and len(value) % 4 == 0
+        and any(ch.isdigit() or ch in "+/=" for ch in value)
+        and any(ch.isalpha() for ch in value)
+    ):
+        return "base64"
+    return None
+
+
+def _foreign_encodings(payload: object, path: str = "$") -> list[tuple[str, str]]:
+    """(JSON path, encoding) for every value stored in an encoding not read."""
+    found: list[tuple[str, str]] = []
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            found.extend(_foreign_encodings(value, f"{path}.{key}"))
+    elif isinstance(payload, list):
+        is_ints = len(payload) >= _MIN_INT_LIST and all(
+            type(item) is int and 0 <= item <= 255 for item in payload
+        )
+        if is_ints and path.rsplit(".", 1)[-1] not in _INT_LISTS_NOT_FRAMES:
+            found.append((path, "list of byte ints"))
+        for index, value in enumerate(payload):
+            found.extend(_foreign_encodings(value, f"{path}[{index}]"))
+    elif isinstance(payload, str):
+        encoding = _foreign_encoding(payload)
+        if encoding:
+            found.append((path, encoding))
+    return found
 
 
 def test_the_fixture_tree_is_not_empty() -> None:
@@ -400,16 +525,17 @@ def _leaks(raw: bytes) -> list[str]:
 def test_no_identifier_survived_masking(path: Path) -> None:
     """No serial, UUID, MAC, account id, or neighbour string may reach a public fixture.
 
-    Measured on this corpus: 164 hex blobs across the fixture tree, 67
-    `enc_type == 1` headers, 0 leaks from any of the checks `_leaks` runs.
+    Frames are found by `_hex_frames` at any depth. Measured on this corpus:
+    1132 hex frames across the fixture tree (the old top-level discovery saw
+    1009 in the JSON files), 0 leaks from any of the checks `_leaks` runs.
     """
     text_of_file = path.read_bytes().decode("latin1")
     try:
-        frames = _frames(json.loads(text_of_file))
+        frames = _hex_frames(json.loads(text_of_file))
     except ValueError:
         # A raw byte fixture. It gets the text scan below plus the run check on
         # its own bytes, which is what the frame loop would have done anyway.
-        frames = [{"hex": path.read_bytes().hex()}]
+        frames = [("$", path.read_bytes().hex(), {})]
 
     # Every fixture is scanned as text first, whatever shape it has. A fixture
     # this file cannot read as frames used to be skipped, and a skipped guard
@@ -419,21 +545,8 @@ def test_no_identifier_survived_masking(path: Path) -> None:
     assert not _UUID.search(text_of_file), f"{path.name}: unmasked UUID"
     assert not _MAC.search(text_of_file), f"{path.name}: unmasked MAC"
 
-    for index, frame in enumerate(frames):
-        hex_payload = frame.get("hex") or frame.get("frame_hex")
-        if not hex_payload:
-            continue
-        raw_frame = bytes.fromhex(hex_payload)
-        where = f"{path.name}[{index}]"
-        findings = _leaks(raw_frame)
-        assert findings == [], f"{where}: {findings}"
-
-        # Only where the field is an actual MQTT topic. Several fixtures reuse
-        # the same key for the message type ("property", "get_reply"), which
-        # carries no identifier and must not be asked to look templated.
-        topic = frame.get("topic") or ""
-        if "/" in topic:
-            assert "{sn}" in topic or "XXXX" in topic, f"{where}: raw topic {topic}"
+    findings = _frame_leaks(frames, path.name)
+    assert findings == [], findings
 
 
 @pytest.mark.parametrize(
@@ -448,6 +561,225 @@ def test_no_identifier_survived_masking(path: Path) -> None:
 def test_the_mac_pattern_needs_one_separator(text: str, is_mac: bool) -> None:
     """A MAC in either notation is caught; a time range in a note is not."""
     assert bool(_MAC.search(text)) is is_mac
+
+
+def _report_frame(mac: bytes) -> bytes:
+    """A report frame with a Wi-Fi address as a text field, as a unit sends it.
+
+    The address is ASCII inside the protobuf (`aa:bb:...`), so the file text
+    shows only hex digits and the text scan over the fixture misses it; the
+    frame check reads the decoded bytes. Field 1643 is the one the product
+    masks (`_MAC_RUN`).
+    """
+    return (
+        encode_field_varint(1, 5)
+        + encode_field_bytes(1643, mac)
+        + encode_field_bytes(2, b"a note with no identifier")
+    )
+
+
+def _nested_fixture(mac: bytes) -> dict:
+    """A contributor-shaped fixture: `cases`, each with a nested `readback`."""
+    clean = _report_frame(b"X" * 17).hex()
+    return {
+        "note": "0a0b",
+        "cases": [
+            {"write": clean, "ack": {"hex": clean}, "readback": [{"hex": clean}]},
+            {
+                "write": clean,
+                "ack": {"hex": clean},
+                "readback": [{"hex": _report_frame(mac).hex()}],
+                "reported_entry": {"count": 3},
+            },
+        ],
+    }
+
+
+def test_the_walk_finds_a_mac_in_a_nested_frame() -> None:
+    """Positive control: a frame under `cases[1].readback[0]` is found and fails.
+
+    The address is the made-up `02:00:00:00:00:01`, written the way the unit
+    reports it. The same fixture with the mask in its place is clean, so the
+    finding comes from the address and not from the shape of the fixture.
+    """
+    dirty = _nested_fixture(b"02:00:00:00:00:01")
+    frames = _hex_frames(dirty)
+    assert [where for where, _, _ in frames] == [
+        "$.cases[0].write",
+        "$.cases[0].ack.hex",
+        "$.cases[0].readback[0].hex",
+        "$.cases[1].write",
+        "$.cases[1].ack.hex",
+        "$.cases[1].readback[0].hex",
+    ]
+    assert _frame_leaks(frames, "nested.json") == [
+        "nested.json.cases[1].readback[0].hex: unmasked MAC"
+    ]
+
+    clean = _nested_fixture(b"X" * 17)
+    assert _frame_leaks(_hex_frames(clean), "nested.json") == []
+
+
+def test_the_walk_finds_frames_in_a_list_and_checks_their_topic() -> None:
+    """A bare hex string in a list is a frame; a frame dict keeps its topic check."""
+    frame = _report_frame(b"X" * 17).hex()
+    payload: dict[str, list] = {
+        "batch": [frame, {"hex": frame, "topic": "/app/device/XXXX/get"}]
+    }
+    assert [where for where, _, _ in _hex_frames(payload)] == [
+        "$.batch[0]",
+        "$.batch[1].hex",
+    ]
+    assert _frame_leaks(_hex_frames(payload), "f.json") == []
+
+    raw_topic = "/app/device/real-looking/get"
+    payload = {"batch": [frame, {"hex": frame, "topic": raw_topic}]}
+    assert _frame_leaks(_hex_frames(payload), "f.json") == [
+        "f.json.batch[1].hex: raw topic /app/device/real-looking/get"
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["0a0b", "a" * 23, "a" * 25, "zz" * 20, "recorded 18:41:43", 7, None],
+)
+def test_the_walk_ignores_what_is_no_frame(value: object) -> None:
+    """Short, odd-length, non-hex and non-string values are not frames."""
+    assert _hex_frames({"k": value, "list": [value]}) == []
+
+
+def test_the_walk_takes_the_shortest_frame_length() -> None:
+    """The boundary itself: 24 digits is a frame, 22 is not."""
+    assert len(_hex_frames({"k": "ab" * 12})) == 1
+    assert _hex_frames({"k": "ab" * 11}) == []
+
+
+def test_the_walk_reads_uppercase_hex() -> None:
+    """Upper-case digits are a frame too, and the leak inside is still found.
+
+    A fixture written by a tool that prints `0A1B...` would otherwise yield no
+    frame at all and pass every check below it unread.
+    """
+    dirty = _report_frame(b"02:00:00:00:00:01").hex().upper()
+    assert dirty != dirty.lower()
+    frames = _hex_frames({"hex": dirty})
+    assert [(where, text) for where, text, _ in frames] == [("$.hex", dirty)]
+    assert _frame_leaks(frames, "up.json") == ["up.json.hex: unmasked MAC"]
+
+
+def test_a_non_string_topic_is_ignored_not_a_crash() -> None:
+    """`topic` may hold a number or a list in a fixture; only a string is a topic."""
+    frame = _report_frame(b"X" * 17).hex()
+    for topic in (5, ["a/b"], {"a": "b/c"}, None):
+        frames = _hex_frames({"hex": frame, "topic": topic})
+        assert _frame_leaks(frames, "t.json") == []
+
+
+def _frame_in_every_encoding() -> dict[str, object]:
+    """One frame stored as each encoding the walk must refuse to pass silently."""
+    raw = _report_frame(b"X" * 17)
+    digits = raw.hex()
+    pairs = [digits[i : i + 2] for i in range(0, len(digits), 2)]
+    return {
+        "odd-length hex": digits + "a",
+        "0x-prefixed hex": "0x" + digits,
+        "separated hex": " ".join(pairs),
+        "separated hex (colon)": ":".join(pairs),
+        "base64": base64.b64encode(raw).decode("ascii"),
+        "list of byte ints": list(raw),
+    }
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        "odd-length hex",
+        "0x-prefixed hex",
+        "separated hex",
+        "separated hex (colon)",
+        "base64",
+        "list of byte ints",
+    ],
+)
+def test_a_frame_in_another_encoding_is_found_by_path(encoding: str) -> None:
+    """Positive control: each encoding is named, with the path it sits at."""
+    value = _frame_in_every_encoding()[encoding]
+    expected = encoding.split(" (")[0]
+    found = _foreign_encodings({"cases": [{"readback": value}]})
+    assert found == [("$.cases[0].readback", expected)]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ab" * 12,  # an accepted hex frame, read by `_hex_frames`
+        "AB" * 12,
+        "a" * 23,  # odd, but under the 25-digit floor
+        "0x1f",
+        "0x" + "ab" * 8,  # under twelve bytes, and under the base64 floor
+        "00:1a:2b:3c:4d:5e",  # a MAC-sized group run, not twelve groups
+        "2026-09-19",
+        "recorded 18:41:43",
+        "X" * 32,  # a mask
+        "ThisIsAPlainWordWithNoDigitsAtAll",
+        "storm-on_get_reply_f21_080010001800_0",  # a tag: `_` and `-` are no base64
+        "ES21TESTUNITAAAA",  # a 16-character dummy serial, under the floor
+        "Zm9v" * 5,  # 20 characters: under the 24-character floor
+        "",
+    ],
+)
+def test_what_is_no_other_encoding_is_left_alone(value: str) -> None:
+    """Negative control: masks, words, tags, dates and short values do not trip it."""
+    assert _foreign_encodings({"k": value, "list": [value]}) == []
+
+
+@pytest.mark.parametrize(
+    "ints",
+    [
+        [1] * 11,  # one under the floor
+        [300] * 12,  # not bytes
+        [True] * 12,  # booleans are not bytes
+        [-1] * 12,
+        [1.0] * 12,
+    ],
+)
+def test_a_list_that_is_no_byte_frame_is_left_alone(ints: list) -> None:
+    """Negative control for the int list: short, out-of-range and non-int lists."""
+    assert _foreign_encodings({"k": ints}) == []
+
+
+def test_the_known_icon_byte_lists_are_the_only_int_list_exception() -> None:
+    """`pd.icoBytes` is excused by name; the same ints under another key are not."""
+    ints = list(range(14))
+    assert _foreign_encodings({"pd": {"icoBytes": ints}}) == []
+    assert _foreign_encodings({"pd": {"payload": ints}}) == [
+        ("$.pd.payload", "list of byte ints")
+    ]
+
+
+def test_no_fixture_hides_a_frame_in_an_unread_encoding() -> None:
+    """Every string and list in every fixture is held against `_foreign_encodings`.
+
+    A frame stored as `0x...`, spaced hex, odd-length hex, base64 or a list of
+    ints is read by nothing in this file, so it would pass unlooked-at. This
+    fails instead and names the file and the JSON path. Measured on the tree:
+    0 findings across 98 JSON fixtures (the two raw byte files are scanned as
+    bytes by `test_no_identifier_survived_masking`).
+    """
+    findings: list[str] = []
+    parsed = 0
+    for path in _fixture_files():
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except ValueError:
+            continue
+        parsed += 1
+        findings.extend(
+            f"{path.name}{where[1:]}: frame stored as {encoding}"
+            for where, encoding in _foreign_encodings(payload)
+        )
+    assert parsed > 50, f"only {parsed} JSON fixtures were read"
+    assert findings == [], findings
 
 
 def test_the_guard_reports_a_plain_serial_beside_a_long_run_of_mask_bytes() -> None:
@@ -550,27 +882,25 @@ def test_the_encrypted_region_walk_still_finds_its_headers() -> None:
     counts the loop instead of the comparison, which this repo has been
     burned by before.
 
-    Measured on this corpus: 164 hex blobs across the fixture tree, 67 of
-    which carry at least one `enc_type == 1` header. Both are floors rather
+    Measured on this corpus: 1132 hex frames across the fixture tree (nested
+    ones included, the old top-level discovery saw 1009 in the JSON files),
+    and between them 408 `enc_type == 1` regions. Both are floors rather
     than exact counts, so a new fixture may raise them without breaking this
     test.
     """
     blobs = regions = 0
     for path in _fixture_files():
         try:
-            frames = _frames(
+            frames = _hex_frames(
                 json.loads(path.read_text(encoding="utf-8", errors="replace"))
             )
         except ValueError:
-            frames = [{"hex": path.read_bytes().hex()}]
-        for frame in frames:
-            hex_payload = frame.get("hex") or frame.get("frame_hex")
-            if not hex_payload:
-                continue
+            frames = [("$", path.read_bytes().hex(), {})]
+        for _, hex_payload, _ in frames:
             blobs += 1
             regions += len(_encrypted_regions(bytes.fromhex(hex_payload)))
-    assert blobs >= 164, blobs
-    assert regions >= 67, regions
+    assert blobs >= 1132, blobs
+    assert regions >= 408, regions
 
 
 def test_the_region_check_has_a_positive_control() -> None:
@@ -754,11 +1084,7 @@ def test_the_mask_tolerates_a_tail_below_the_identifier_threshold() -> None:
 
 def _fixture_frames(*parts: str) -> list[bytes]:
     path = FIXTURE_ROOT.joinpath(*parts)
-    return [
-        bytes.fromhex(frame.get("hex") or frame["frame_hex"])
-        for frame in _frames(json.loads(path.read_text()))
-        if frame.get("hex") or frame.get("frame_hex")
-    ]
+    return _fixture_frame_bytes(json.loads(path.read_text()))
 
 
 def _with_ids_restored(

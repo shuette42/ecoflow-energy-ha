@@ -285,6 +285,13 @@ class TestRefusals:
         with pytest.raises(ValueError, match="not a discharge task"):
             _build(charge, kind="discharge")
 
+    def test_a_trailing_group_tag_is_refused(self) -> None:
+        reported = _discharge() + bytes([(15 << 3) | 3])
+        with pytest.raises(ValueError, match="wire type"):
+            build_stream_task_enabled_payload(
+                reported, 1, "discharge", True, MASKED_SN, timestamp=1
+            )
+
     def test_a_reported_task_without_repeat_is_refused(self) -> None:
         reported = _discharge().replace(encode_field_varint(8, 1), b"", 1)
         with pytest.raises(ValueError, match="repeat 0"):

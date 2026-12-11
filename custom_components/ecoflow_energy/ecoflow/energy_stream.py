@@ -1860,8 +1860,9 @@ def _raw_task_fields(entry: bytes) -> list[tuple[int, int, int, bytes]]:
     """Split one task entry into (field, wire type, value, raw bytes).
 
     Reads the entry with the parser's own `_iter_fields`. The raw bytes are
-    the field rebuilt as the unit sent it: tag plus the varint's own bytes, or
-    `encode_field_bytes` of the length-delimited value. The value is the
+    the field rebuilt in minimal encoding: tag plus the varint's own bytes, or
+    `encode_field_bytes` of the length-delimited value. For every recorded
+    entry that equals the bytes the unit sent. The value is the
     varint, or the length for a length-delimited field. A truncated entry or
     another wire type raises ValueError.
     """
