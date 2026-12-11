@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "{entity} n'a pas été modifié - ce réglage appartient à l'unité principale du système lié, et cette unité ne se signale pas comme principale pour le moment. Voir Rôle dans le système lié."
     },
+    "set_command_once_task_date_passed": {
+      "message": "{entity} n'a pas été activé - cette tâche unique est datée du {date}. Activer une tâche unique avec une date aussi ancienne a mis fin à la tâche sur l'appareil au lieu de l'exécuter. Créez à nouveau la tâche dans l'application EcoFlow."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} ne peut pas être réglé : l'appareil n'a pas signalé le seuil de surplus solaire, qui est envoyé en même temps. Tant qu'il ne l'a pas fait, modifiez le réglage dans l'application EcoFlow."
     },

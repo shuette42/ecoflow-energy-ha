@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "{entity} was not changed - this setting belongs to the main unit of the linked system, and this unit is not reporting itself as main right now. See Linked System Role."
     },
+    "set_command_once_task_date_passed": {
+      "message": "{entity} was not switched on - this one-time task is dated {date}. Switching on a one-time task with a date this far back has ended the task on the device instead of running it. Create the task again in the EcoFlow app."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} cannot be set: the device has not reported the Solar Surplus Threshold, which is sent together with it. Until it does, change the setting in the EcoFlow app."
     },

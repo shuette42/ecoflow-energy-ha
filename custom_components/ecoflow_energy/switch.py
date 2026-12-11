@@ -74,6 +74,7 @@ from .coordinator import (
     DeviceValueNotReported,
     EcoFlowDeviceCoordinator,
     StreamNotMainUnit,
+    StreamOnceTaskDatePassed,
 )
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .ecoflow.delta3_commands import (
@@ -88,6 +89,7 @@ from .entity import (
     raise_set_gone,
     raise_set_not_main_unit,
     raise_set_not_ready,
+    raise_set_once_task_date_passed,
     raise_set_rejected,
     raise_set_unsupported,
     reading_reported,
@@ -899,6 +901,8 @@ class EcoFlowStreamTaskSwitch(
                 )
         except StreamNotMainUnit:
             raise_set_not_main_unit(self.entity_id)
+        except StreamOnceTaskDatePassed as err:
+            raise_set_once_task_date_passed(self.entity_id, err.task_date)
         except DeviceValueNotReported:
             if not isinstance(
                 (self.coordinator.data or {}).get("scheduled_tasks"), list

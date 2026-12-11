@@ -414,3 +414,122 @@ class TestPrefixes:
     )
     def test_the_prefix_decides(self, sn: str, expected: bool) -> None:
         assert supports_stream_task_controls(sn) is expected
+
+
+def _once_cases() -> list[dict[str, Any]]:
+    return [c for c in _cases() if c["repeat"] == "once"]
+
+
+def _decoded_entry(entry: bytes) -> dict[str, Any]:
+    """Run one reported entry through the parser inside a task list frame."""
+    pdata = encode_field_bytes(584, encode_field_bytes(1, entry))
+    header = (
+        encode_field_bytes(1, pdata)
+        + encode_field_varint(8, 254)
+        + encode_field_varint(9, 21)
+    )
+    result = parse_stream_proto_message(encode_field_bytes(1, header), MASKED_SN)
+    assert result is not None
+    (task,) = result["scheduled_tasks"]
+    return task
+
+
+def _with_fields(entry: bytes, **replace: int | None) -> bytes:
+    """The reported entry with field ``f<N>`` replaced (an int) or dropped (None)."""
+    changes = {int(name[1:]): value for name, value in replace.items()}
+    out = b""
+    for number, wire, value in _fields(entry):
+        if number in changes:
+            continue
+        out += (
+            encode_field_varint(number, value)
+            if wire == 0
+            else encode_field_bytes(number, value)
+        )
+    for number, value in changes.items():
+        if value is not None:
+            out += encode_field_varint(number, value)
+    return out
+
+
+def _packed(year: int, month: int, day: int) -> int:
+    return (year << 9) | (month << 5) | day
+
+
+class TestOnceTaskDate:
+    """Field 9 of a once task is the day it was made (#738)."""
+
+    @pytest.mark.parametrize(
+        "case", _once_cases(), ids=lambda c: f"{c['slot']}-{c['kind']}"
+    )
+    def test_each_recorded_once_entry_carries_the_day_it_was_made(
+        self, case: dict[str, Any]
+    ) -> None:
+        task = _decoded_entry(bytes.fromhex(case["reported_entry"]))
+        assert task["repeat"] == "once"
+        assert task["date"] == "2026-11-13"
+
+    def test_the_recorded_once_entries_are_the_three_of_13_november(self) -> None:
+        assert [(c["slot"], c["kind"]) for c in _once_cases()] == [
+            (5, "discharge"),
+            (2, "charge"),
+            (5, "discharge"),
+        ]
+
+    @pytest.mark.parametrize(
+        "case",
+        [c for c in _cases() if c["repeat"] != "once"],
+        ids=lambda c: f"{c['repeat']}-{c['slot']}-{c['kind']}",
+    )
+    def test_a_daily_or_weekly_entry_has_no_date(self, case: dict[str, Any]) -> None:
+        assert "date" not in _decoded_entry(bytes.fromhex(case["reported_entry"]))
+
+    def test_the_date_is_unpacked_from_year_month_day_bits(self) -> None:
+        entry = bytes.fromhex(_once_cases()[0]["reported_entry"])
+        task = _decoded_entry(_with_fields(entry, f9=_packed(2027, 1, 31)))
+        assert task["date"] == "2027-01-31"
+
+    @pytest.mark.parametrize(
+        "field_9",
+        [
+            None,
+            0,
+            _packed(2026, 13, 13),
+            _packed(2026, 0, 13),
+            _packed(2026, 11, 0),
+            _packed(2026, 2, 30),
+            _packed(1, 11, 13),
+            _packed(1999, 11, 13),
+            _packed(2100, 11, 13),
+        ],
+        ids=[
+            "absent",
+            "zero",
+            "month-13",
+            "month-0",
+            "day-0",
+            "feb-30",
+            "year-1",
+            "year-1999",
+            "year-2100",
+        ],
+    )
+    def test_a_value_that_is_no_date_leaves_the_key_out(
+        self, field_9: int | None
+    ) -> None:
+        entry = bytes.fromhex(_once_cases()[0]["reported_entry"])
+        task = _decoded_entry(_with_fields(entry, f9=field_9))
+        assert task["repeat"] == "once"
+        assert "date" not in task
+
+    @pytest.mark.parametrize("repeat_code", [0, 1])
+    def test_a_run_out_or_daily_entry_never_gets_the_key(
+        self, repeat_code: int
+    ) -> None:
+        """Field 9 holds the same date bits here; only a once task reads it."""
+        entry = bytes.fromhex(_once_cases()[0]["reported_entry"])
+        task = _decoded_entry(
+            _with_fields(entry, f8=repeat_code, f9=_packed(2026, 11, 13))
+        )
+        assert task["repeat"] == (None if repeat_code == 0 else "daily")
+        assert "date" not in task

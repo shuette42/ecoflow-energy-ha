@@ -103,6 +103,19 @@ def raise_set_not_main_unit(entity_id: str) -> NoReturn:
     )
 
 
+def raise_set_once_task_date_passed(entity_id: str, task_date: str) -> NoReturn:
+    """Report a once task switched on although its date is days in the past.
+
+    Nothing was sent: such a switch-on has ended the task on the device
+    instead of running it (#738). ``task_date`` is the task's `YYYY-MM-DD`.
+    """
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="set_command_once_task_date_passed",
+        translation_placeholders={"entity": entity_id, "date": task_date},
+    )
+
+
 def raise_set_partner_unreported(entity_id: str, translation_key: str) -> NoReturn:
     """Report a paired write whose other half the device has not reported.
 

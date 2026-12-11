@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import json
 import logging
 import time
@@ -13,6 +14,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from ..const import (
     AUTH_METHOD_APP,
@@ -77,6 +79,10 @@ _UNSET = object()
 # the first report after the window ends it either way and wins, so a toggle
 # made in the app or a write the unit rejected shows from that report on.
 STREAM_AC5000_TASK_ENABLED_HOLD_S = 5.0
+# A once task dated this many calendar days back or more is not switched on
+# (#738): the date is the day it was made, so a task still ahead or running is
+# at most a day or two older than that, and an overnight window adds one more.
+STREAM_ONCE_TASK_PAST_DAYS = 3
 
 # Ocean 2 read-back (Backup Reserve, PLAN-151; Storm Guard, PLAN-192). The read
 # before a reserve write waits at most 5 s for a get-all answer; the follow-up
@@ -250,6 +256,19 @@ class StreamNotMainUnit(Exception):
     connection that dropped it means nothing was sent. Platforms translate
     it into `raise_set_not_main_unit`.
     """
+
+
+class StreamOnceTaskDatePassed(Exception):
+    """A once task was switched on although its date is days in the past (#738).
+
+    Switching such a task on has ended it on the device instead of running it.
+    Nothing was sent. Carries the task's date (`YYYY-MM-DD`); platforms
+    translate it into `raise_set_once_task_date_passed`.
+    """
+
+    def __init__(self, task_date: str) -> None:
+        super().__init__(task_date)
+        self.task_date = task_date
 
 
 class ScheduleTaskConflict(Exception):
@@ -2250,6 +2269,8 @@ class SetCommandsMixin(_Base):
                 not report `main`.
             DeviceValueNotReported: no decoded task list, or no task with
                 this number and kind in it.
+            StreamOnceTaskDatePassed: switch-on of a once task dated
+                STREAM_ONCE_TASK_PAST_DAYS or more days back; nothing is sent.
             ValueError: the number is listed twice, or the task is one the
                 builder refuses (run-out or unknown repeat).
         """
@@ -2280,12 +2301,31 @@ class SetCommandsMixin(_Base):
             reported = echoes.get(slot)
             if not isinstance(reported, str):
                 raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            if enabled is True:
+                self._refuse_past_once_task(listed[0])
             payload = build_stream_task_enabled_payload(
                 bytes.fromhex(reported), slot, kind, enabled, self.device_sn
             )
             return await self.async_send_proto_set_command(
                 payload, label=f"stream_{kind}_task_enabled"
             )
+
+    @staticmethod
+    def _refuse_past_once_task(task: dict[str, Any]) -> None:
+        """Raise `StreamOnceTaskDatePassed` for a once task dated days back (#738).
+
+        "Today" is the Home Assistant date, never the container's. A task
+        without a decoded date, or with any other repeat, is not judged here.
+        """
+        raw_date = task.get("date")
+        if task.get("repeat") != "once" or not isinstance(raw_date, str):
+            return
+        try:
+            task_date = datetime.date.fromisoformat(raw_date)
+        except ValueError:
+            return
+        if (dt_util.now().date() - task_date).days >= STREAM_ONCE_TASK_PAST_DAYS:
+            raise StreamOnceTaskDatePassed(raw_date)
 
     def _seed_device_values(self, **values: Any) -> None:
         """Record values just sent, in both the store and the snapshot.
