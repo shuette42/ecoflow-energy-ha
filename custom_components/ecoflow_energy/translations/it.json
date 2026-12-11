@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "{entity} non è stato modificato - questa impostazione appartiene all'unità principale del sistema collegato, e questa unità al momento non si segnala come principale. Vedi Ruolo nel sistema collegato."
     },
+    "set_command_once_task_date_passed": {
+      "message": "{entity} non è stato attivato - questa attività singola è datata {date}. Attivare un'attività singola con una data così lontana nel passato ha terminato l'attività sul dispositivo invece di eseguirla. Crea di nuovo l'attività nell'app EcoFlow."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} non può essere impostato: il dispositivo non ha riportato la soglia surplus solare, che viene inviata insieme. Finché non lo fa, modifica l'impostazione nell'app EcoFlow."
     },

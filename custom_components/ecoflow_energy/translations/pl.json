@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "Nie zmieniono {entity} - to ustawienie należy do urządzenia głównego połączonego systemu, a to urządzenie obecnie nie zgłasza się jako główne. Zobacz Rola w połączonym systemie."
     },
+    "set_command_once_task_date_passed": {
+      "message": "Nie włączono {entity} - to jednorazowe zadanie ma datę {date}. Włączenie jednorazowego zadania z tak odległą datą zakończyło zadanie na urządzeniu zamiast je wykonać. Utwórz zadanie ponownie w aplikacji EcoFlow."
+    },
     "set_command_surplus_unreported": {
       "message": "Nie można ustawić {entity}: urządzenie nie zgłosiło ustawienia „Próg nadwyżki solarnej”, które jest wysyłane razem z nim. Do tego czasu zmień to ustawienie w aplikacji EcoFlow."
     },

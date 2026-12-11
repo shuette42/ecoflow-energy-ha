@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "{entity} is niet gewijzigd - deze instelling hoort bij het hoofdapparaat van het gekoppelde systeem en dit apparaat meldt zich nu niet als hoofdapparaat. Zie Rol in gekoppeld systeem."
     },
+    "set_command_once_task_date_passed": {
+      "message": "{entity} is niet ingeschakeld - deze eenmalige taak heeft de datum {date}. Het inschakelen van een eenmalige taak met een datum zo ver terug heeft de taak op het apparaat beëindigd in plaats van uitgevoerd. Maak de taak opnieuw aan in de EcoFlow-app."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} kan niet worden ingesteld: het apparaat heeft de drempel zonne-overschot niet gerapporteerd, die samen hiermee wordt verzonden. Wijzig de instelling tot die tijd in de EcoFlow-app."
     },

@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "{entity} wurde nicht geändert - diese Einstellung gehört zum Hauptgerät des verbundenen Systems, und dieses Gerät meldet sich gerade nicht als Hauptgerät. Siehe Rolle im verbundenen System."
     },
+    "set_command_once_task_date_passed": {
+      "message": "{entity} wurde nicht eingeschaltet - diese einmalige Aufgabe trägt das Datum {date}. Das Einschalten einer einmaligen Aufgabe mit einem so weit zurückliegenden Datum hat die Aufgabe auf dem Gerät beendet, statt sie auszuführen. Bitte die Aufgabe in der EcoFlow-App neu anlegen."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} lässt sich nicht setzen: Das Gerät hat die Solarüberschuss-Schwelle nicht gemeldet, die zusammen damit gesendet wird. Bis dahin die Einstellung bitte in der EcoFlow-App ändern."
     },

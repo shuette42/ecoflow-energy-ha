@@ -79,6 +79,7 @@ Current field notes from dump analysis:
 
 from __future__ import annotations
 
+import datetime
 import struct
 from math import isfinite
 from typing import Any
@@ -471,6 +472,22 @@ def _unit_values(raw: bytes) -> tuple[bytes | None, dict[int, int]]:
     return serial, values
 
 
+def _decode_task_date(value: int) -> str | None:
+    """Return the date a once task carries in field 9 as ``YYYY-MM-DD`` (#738).
+
+    The value packs ``year << 9 | month << 5 | day``. It is the day the task
+    was made, not the day it runs. A value that is not a real calendar date, or
+    a year outside 2000 to 2099, is not a date: the entry then carries none.
+    """
+    year, month, day = value >> 9, (value >> 5) & 0xF, value & 0x1F
+    if not 2000 <= year <= 2099:
+        return None
+    try:
+        return datetime.date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
 def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
     """Decode one entry of field 584, or None when it does not decode.
 
@@ -533,6 +550,10 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
         entry["weekdays"] = [
             day for bit, day in enumerate(_WEEKDAYS) if mask & (1 << bit)
         ]
+    if repeat == "once" and 9 in flags:
+        task_date = _decode_task_date(flags[9])
+        if task_date is not None:
+            entry["date"] = task_date
     if is_charge:
         own = matches[0] if len(matches) == 1 else {}
         entry["source"] = "grid" if grid else "solar_only"

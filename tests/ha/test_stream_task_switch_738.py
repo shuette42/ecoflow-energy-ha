@@ -13,6 +13,9 @@ out (no repeat), which the write refuses.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import copy
+import datetime
 import json
 import time
 from pathlib import Path
@@ -23,6 +26,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     MockEntityPlatform,
@@ -44,9 +48,14 @@ from custom_components.ecoflow_energy.coordinator import (
     DeviceValueNotReported,
     EcoFlowDeviceCoordinator,
     StreamNotMainUnit,
+    StreamOnceTaskDatePassed,
 )
 from custom_components.ecoflow_energy.ecoflow.energy_stream import (
     build_stream_task_enabled_payload,
+)
+from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
+    TASK_LIST_KEY,
+    parse_stream_ac5000_message,
 )
 from custom_components.ecoflow_energy.ecoflow.parsers.stream_proto import (
     STREAM_TASK_ECHO_KEY,
@@ -55,10 +64,21 @@ from custom_components.ecoflow_energy.ecoflow.parsers.stream_proto import (
 from custom_components.ecoflow_energy.ecoflow.proto.decoder import (
     decode_header_message,
 )
+from custom_components.ecoflow_energy.ecoflow.proto_encoding import (
+    encode_field_bytes,
+    encode_field_varint,
+)
 from custom_components.ecoflow_energy.switch import EcoFlowStreamTaskSwitch
 from custom_components.ecoflow_energy.switch import (
     async_setup_entry as switch_setup,
 )
+
+from .test_stream_ac5000_controls import (
+    ES21_ONCE_TASK,
+    _frame_254_39,
+    _task_block,
+)
+from .test_stream_ac5000_controls import _coordinator as _ac5000_coordinator
 
 FIXTURE = (
     Path(__file__).parent.parent
@@ -404,3 +424,265 @@ class TestCoordinatorRefusals:
         with pytest.raises(StreamNotMainUnit):
             await coordinator.async_set_stream_task_enabled(3, "charge", False)
         assert not self._sent(coordinator)
+
+
+TOGGLES = (
+    Path(__file__).parent.parent / "fixtures" / "stream" / "bk11_task_toggle_738.json"
+)
+ONCE_CASES = [
+    c for c in json.loads(TOGGLES.read_text())["cases"] if c["repeat"] == "once"
+]
+HA_NOW = "homeassistant.util.dt.now"
+HA_UTCNOW = "homeassistant.util.dt.utcnow"
+ONCE_SLOT = 5
+ONCE_KIND = "discharge"
+ONCE_DATE = "2026-11-13"
+FIXTURE_DIR = Path(__file__).parent.parent / "fixtures"
+
+
+def _on_day(day: str) -> Any:
+    """Patch the Home Assistant clock to noon of ``day`` (UTC)."""
+    return patch(
+        HA_NOW, return_value=datetime.datetime.fromisoformat(f"{day}T12:00:00+00:00")
+    )
+
+
+def _at_instant(instant: str) -> Any:
+    """Freeze the Home Assistant clock to a real UTC instant.
+
+    `now` honours its zone argument and falls back to the configured Home
+    Assistant time zone, like the real one; `utcnow` is the same instant. A
+    guard that reads the UTC date instead of the local one therefore sees a
+    different day, which `_on_day` (a fixed answer for any zone) cannot show.
+    """
+    frozen = datetime.datetime.fromisoformat(instant)
+    assert frozen.utcoffset() == datetime.timedelta(0)
+
+    def _now(time_zone: datetime.tzinfo | None = None) -> datetime.datetime:
+        return frozen.astimezone(time_zone or dt_util.DEFAULT_TIME_ZONE)
+
+    stack = contextlib.ExitStack()
+    stack.enter_context(patch(HA_NOW, side_effect=_now))
+    stack.enter_context(patch(HA_UTCNOW, return_value=frozen))
+    return stack
+
+
+def _once_values(case: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The decoded task and the echo of one recorded once entry (a real report)."""
+    entry = bytes.fromhex(case["reported_entry"])
+    pdata = encode_field_bytes(584, encode_field_bytes(1, entry))
+    header = (
+        encode_field_bytes(1, pdata)
+        + encode_field_varint(8, 254)
+        + encode_field_varint(9, 21)
+    )
+    parsed = parse_stream_proto_message(
+        encode_field_bytes(1, header), "BK11TEST00000001"
+    )
+    assert parsed is not None
+    (task,) = parsed["scheduled_tasks"]
+    assert task["slot"] == case["slot"]
+    return task, parsed[STREAM_TASK_ECHO_KEY][case["slot"]]
+
+
+async def _platform_with_once_task(
+    hass: HomeAssistant, case: dict[str, Any]
+) -> tuple[EcoFlowDeviceCoordinator, EcoFlowStreamTaskSwitch]:
+    """A main BK11 whose slot 5 is the recorded once task of ``case``."""
+    coordinator, created, _ = await _platform(hass)
+    task, echo = _once_values(case)
+    report = _report("main")
+    report["scheduled_tasks"] = [
+        task if t["slot"] == ONCE_SLOT else t for t in report["scheduled_tasks"]
+    ]
+    report[STREAM_TASK_ECHO_KEY] = {**report[STREAM_TASK_ECHO_KEY], ONCE_SLOT: echo}
+    _apply(coordinator, report)
+    await hass.async_block_till_done()
+    assert coordinator.data["scheduled_tasks"][-1]["date"] == ONCE_DATE
+    return coordinator, _tasks(created)[(ONCE_SLOT, ONCE_KIND)]
+
+
+def _sent_pdata(coordinator: EcoFlowDeviceCoordinator) -> str:
+    mock = coordinator.async_send_proto_set_command
+    assert isinstance(mock, AsyncMock)
+    mock.assert_awaited_once()
+    return decode_header_message(mock.call_args.args[0])[0][0]["pdata"]
+
+
+class TestOnceTaskDate:
+    """A once task dated days back is not switched on (#738)."""
+
+    async def test_the_recorded_case_is_refused_and_nothing_changes(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, switch = await _platform_with_once_task(hass, ONCE_CASES[2])
+        tasks_before = copy.deepcopy(coordinator.data["scheduled_tasks"])
+        echo_before = copy.deepcopy(coordinator.data[STREAM_TASK_ECHO_KEY])
+        state_before = switch.is_on
+        assert state_before is False
+
+        with _on_day("2026-11-16"), pytest.raises(HomeAssistantError) as err:
+            await switch.async_turn_on()
+
+        assert err.value.translation_key == "set_command_once_task_date_passed"
+        assert err.value.translation_placeholders == {
+            "entity": switch.entity_id,
+            "date": ONCE_DATE,
+        }
+        mock = coordinator.async_send_proto_set_command
+        assert isinstance(mock, AsyncMock)
+        mock.assert_not_awaited()
+        assert coordinator.data["scheduled_tasks"] == tasks_before
+        assert coordinator.data[STREAM_TASK_ECHO_KEY] == echo_before
+        assert switch._optimistic_lock_until == 0
+        assert switch.is_on is state_before
+
+    @pytest.mark.parametrize("today", ["2026-11-13", "2026-11-14", "2026-11-15"])
+    async def test_a_task_up_to_two_days_old_is_sent(
+        self, hass: HomeAssistant, today: str
+    ) -> None:
+        coordinator, _switch = await _platform_with_once_task(hass, ONCE_CASES[2])
+        with (
+            _on_day(today),
+            patch(
+                "custom_components.ecoflow_energy.ecoflow.energy_stream.time.time",
+                return_value=1794691767.5,
+            ),
+        ):
+            assert await coordinator.async_set_stream_task_enabled(
+                ONCE_SLOT, ONCE_KIND, True
+            )
+        expected = build_stream_task_enabled_payload(
+            bytes.fromhex(coordinator.data[STREAM_TASK_ECHO_KEY][ONCE_SLOT]),
+            ONCE_SLOT,
+            ONCE_KIND,
+            True,
+            coordinator.device_sn,
+            seq=0,
+            timestamp=1794691767,
+        )
+        assert (
+            _sent_pdata(coordinator) == decode_header_message(expected)[0][0]["pdata"]
+        )
+
+    async def test_the_third_day_is_the_first_refused(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _switch = await _platform_with_once_task(hass, ONCE_CASES[2])
+        with _on_day("2026-11-16"), pytest.raises(StreamOnceTaskDatePassed) as err:
+            await coordinator.async_set_stream_task_enabled(ONCE_SLOT, ONCE_KIND, True)
+        assert err.value.task_date == ONCE_DATE
+
+    async def test_the_home_assistant_time_zone_decides_the_day(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Auckland is UTC+13 in November: the local date runs a day ahead."""
+        await hass.config.async_set_time_zone("Pacific/Auckland")
+        coordinator, _switch = await _platform_with_once_task(hass, ONCE_CASES[2])
+        # 2026-11-15 20:00 UTC is 2026-11-16 09:00 in Auckland: day three.
+        with (
+            _at_instant("2026-11-15T20:00:00+00:00"),
+            pytest.raises(StreamOnceTaskDatePassed),
+        ):
+            await coordinator.async_set_stream_task_enabled(ONCE_SLOT, ONCE_KIND, True)
+        mock = coordinator.async_send_proto_set_command
+        assert isinstance(mock, AsyncMock)
+        mock.assert_not_awaited()
+        # 2026-11-15 10:00 UTC is still 2026-11-15 (23:00) in Auckland: day two.
+        with _at_instant("2026-11-15T10:00:00+00:00"):
+            assert await coordinator.async_set_stream_task_enabled(
+                ONCE_SLOT, ONCE_KIND, True
+            )
+        mock.assert_awaited_once()
+
+    async def test_switching_off_is_never_refused(self, hass: HomeAssistant) -> None:
+        coordinator, _switch = await _platform_with_once_task(hass, ONCE_CASES[0])
+        with _on_day("2026-12-11"):
+            assert await coordinator.async_set_stream_task_enabled(
+                ONCE_SLOT, ONCE_KIND, False
+            )
+        _sent_pdata(coordinator)
+
+    async def test_the_role_is_checked_before_the_date(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, switch = await _platform_with_once_task(hass, ONCE_CASES[2])
+        await _role(hass, coordinator, "secondary")
+        with _on_day("2026-11-16"), pytest.raises(HomeAssistantError) as err:
+            await switch.async_turn_on()
+        assert err.value.translation_key == "set_command_not_main_unit"
+
+    async def test_a_task_that_repeats_is_not_judged_by_a_date(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, _created, _ = await _platform(hass)
+        # Both carry a date months back; only a once task is judged by it.
+        for task in coordinator.data["scheduled_tasks"]:
+            if task["slot"] == 2:
+                task.update(repeat="daily", date="2026-01-01")
+            elif task["slot"] == 3:
+                task.update(repeat="weekly", date="2026-01-01")
+        with _on_day("2026-12-11"):
+            assert await coordinator.async_set_stream_task_enabled(2, "charge", True)
+            assert await coordinator.async_set_stream_task_enabled(3, "charge", True)
+        mock = coordinator.async_send_proto_set_command
+        assert isinstance(mock, AsyncMock)
+        assert mock.await_count == 2
+
+    async def test_an_ac5000_once_task_still_switches_on(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        """The ES21 task is dated 2026-08-16; its own setter never reads a date."""
+        frame = json.loads(ES21_ONCE_TASK.read_text(encoding="utf-8"))["frames"][0]
+        headers, _ = decode_header_message(bytes.fromhex(frame["hex"]))
+        reply = next(
+            h for h in headers if (h.get("cmd_func"), h.get("cmd_id")) == (254, 39)
+        )
+        once = _task_block(bytes.fromhex(reply["pdata"]), 1)
+        parsed = parse_stream_ac5000_message(
+            _frame_254_39(encode_field_bytes(40, encode_field_bytes(1, once)))
+        )
+        assert parsed is not None
+        coordinator = _ac5000_coordinator(
+            hass, enhanced_config_entry, data=dict(parsed, work_mode="custom")
+        )
+        slot = parsed[TASK_LIST_KEY][0]["slot"]
+        with _on_day("2026-12-11"):
+            assert await coordinator.async_set_stream_ac5000_task_enabled(
+                slot, "charge", True
+            )
+        mock = coordinator.async_send_proto_set_command
+        assert isinstance(mock, AsyncMock)
+        mock.assert_awaited_once()
+
+
+class TestOnceTaskTranslations:
+    @pytest.mark.parametrize("name", ["en", "de", "fr", "it", "nl", "pl"])
+    def test_every_language_carries_the_message_with_both_placeholders(
+        self, name: str
+    ) -> None:
+        path = (
+            Path(__file__).parent.parent.parent
+            / "custom_components"
+            / "ecoflow_energy"
+            / "translations"
+            / f"{name}.json"
+        )
+        message = json.loads(path.read_text(encoding="utf-8"))["exceptions"][
+            "set_command_once_task_date_passed"
+        ]["message"]
+        assert "{entity}" in message
+        assert "{date}" in message
+
+    def test_strings_json_carries_it_too(self) -> None:
+        path = (
+            Path(__file__).parent.parent.parent
+            / "custom_components"
+            / "ecoflow_energy"
+            / "strings.json"
+        )
+        message = json.loads(path.read_text(encoding="utf-8"))["exceptions"][
+            "set_command_once_task_date_passed"
+        ]["message"]
+        assert "{entity}" in message
+        assert "{date}" in message

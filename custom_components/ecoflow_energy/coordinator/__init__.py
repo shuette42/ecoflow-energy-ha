@@ -10,6 +10,7 @@ from .set_commands import (
     DeviceValueNotReported,
     ScheduleTaskConflict,
     StreamNotMainUnit,
+    StreamOnceTaskDatePassed,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "EcoFlowDeviceCoordinator",
     "ScheduleTaskConflict",
     "StreamNotMainUnit",
+    "StreamOnceTaskDatePassed",
 ]
