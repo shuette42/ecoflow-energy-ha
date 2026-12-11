@@ -3951,7 +3951,8 @@
           "ai_schedule": "AI Schedule",
           "self_powered": "Self-powered",
           "intelligent_plus": "Intelligent Mode+",
-          "custom": "Custom"
+          "custom": "Custom",
+          "ai_mode": "AI Mode"
         }
       },
       "heating_rod_operating_mode": {

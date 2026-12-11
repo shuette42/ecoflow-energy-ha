@@ -6,7 +6,7 @@ Full list of all entities created for Stream devices.
 
 **The Stream Micro (`BK01`, `BK02`) does not.** It is a grid-tie inverter with two solar strings and no battery, and it gets a reduced set. See [Stream Micro (BK01, BK02)](#stream-micro-bk01-bk02) at the end of this page.
 
-**Totals:** 68 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 3 numbers in Enhanced Mode, two of the numbers on the main unit only, plus one switch per scheduled task on the main unit. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 3 numbers in Enhanced Mode, two of them on the main unit only. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eleven of the 68 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy), Linked System Role, and Work Mode and Scheduled Tasks (Enhanced Mode).
+**Totals:** 68 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 3 numbers in Enhanced Mode, two of the numbers on the main unit only, plus one switch per scheduled task and the Work Mode select on the main unit. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 3 numbers in Enhanced Mode, two of them on the main unit only. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eleven of the 68 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy), Linked System Role, and Work Mode and Scheduled Tasks (Enhanced Mode).
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Stream > Entities** (click the filter icon and show disabled entities).
 
@@ -133,6 +133,14 @@ Also available as disabled diagnostics: **Battery Charge Capacity** and **Batter
 | AC Outlet 2 State | enabled | Outlet 2 on/off state (read-only) |
 
 ---
+
+## Selects
+
+| Entity | Options | Description |
+|:---|:---|:---|
+| Work Mode | Self-powered, Custom, AI Mode | The system's work mode (BK11 only, **Enhanced Mode only**, main unit only). The read-only Work Mode sensor stays. |
+
+Stream Ultra (`BK11`), Enhanced Mode: the work mode belongs to the whole linked system, so the select follows the main-unit rule of Max Charge SoC: a unit gets it the first time it reports itself as main, and it works only while it is main. If another unit takes over, it stays and shows as unavailable. The options are the modes the unit reports. After a change the select and the read-only Work Mode sensor show the sent mode until the unit's next report of its mode, which then decides. Recordings of the app on one Stream Ultra show the change to each of the three modes, each acknowledged by the unit; the frame Home Assistant sends is identical to the app's. Scheduled tasks only take effect in Custom: switching a task on does not change the mode, in the app either. Other Stream models do not get the select yet.
 
 ## Switches
 
