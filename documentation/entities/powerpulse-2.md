@@ -209,3 +209,7 @@ arrive as increments, not a live power curve. Do not add per-car counters and th
 charger's overall energy as separate consumption sources, which would count the
 same energy twice. The running session remains on the existing session-energy
 sensor and is excluded here until it has an end time.
+
+## Overview
+
+**PowerPulse 2 `C371`** gets the same sensors as the `C376` and `C374`. Charging power and session energy were checked against the app over one overnight charge. Behind one PowerOcean it also has Charging Mode, the Start and Stop Charging buttons and three current settings with the limits of the app: Maximum Current from 6 to 32 A, Custom Charging Current up to the Maximum Current and Solar Minimum Current from 6 to 16 A. The switches, the Phase Setting select and the screen and LED controls stay with the `C376` and `C374` until they are checked on a `C371`, and a `C371` without a PowerOcean stays read-only.
