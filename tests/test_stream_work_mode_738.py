@@ -63,6 +63,13 @@ class TestRecordedWrites:
             assert (ack["cmd_func"], ack["cmd_id"]) == (254, 18)
             assert ack["seq"] == case["seq"]
 
+    def test_the_ai_mode_and_self_powered_cases_keep_their_read_back(self) -> None:
+        # An emptied read-back list would drop its case from the check below.
+        assert {c["mode"] for c in _cases() if c["readback"]} == {
+            "ai_mode",
+            "self_powered",
+        }
+
     @pytest.mark.parametrize(
         "case",
         [c for c in _cases() if c["readback"]],
