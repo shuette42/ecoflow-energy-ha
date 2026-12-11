@@ -3951,7 +3951,8 @@
           "ai_schedule": "Planification IA",
           "self_powered": "Auto-alimenté",
           "intelligent_plus": "Mode intelligent+",
-          "custom": "Personnalisé"
+          "custom": "Personnalisé",
+          "ai_mode": "Mode IA"
         }
       },
       "heating_rod_operating_mode": {

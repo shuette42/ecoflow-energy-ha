@@ -68,8 +68,13 @@ from .const import (
     supports_stream_ac5000_controls,
     supports_stream_feed_in_control,
     supports_stream_outlet_switches,
+    supports_stream_task_controls,
 )
-from .coordinator import DeviceValueNotReported, EcoFlowDeviceCoordinator
+from .coordinator import (
+    DeviceValueNotReported,
+    EcoFlowDeviceCoordinator,
+    StreamNotMainUnit,
+)
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .ecoflow.delta3_commands import (
     build_switch_command as build_delta3_switch_command,
@@ -81,10 +86,12 @@ from .entity import (
     as_known_int,
     raise_set_failed,
     raise_set_gone,
+    raise_set_not_main_unit,
     raise_set_not_ready,
     raise_set_rejected,
     raise_set_unsupported,
     reading_reported,
+    stream_is_main,
     wallbox_control_withheld,
 )
 
@@ -168,6 +175,18 @@ async def async_setup_entry(
             entities.extend(
                 _watch_for_stream_tasks(entry, coordinator, async_add_entities)
             )
+        elif (
+            coordinator.device_type == DEVICE_TYPE_STREAM
+            and supports_stream_task_controls(coordinator.device_sn)
+            and coordinator.enhanced_mode
+        ):
+            # A system setting of a linked Stream system: created on the
+            # unit that reports `main`, then kept (#738).
+            entities.extend(
+                _watch_for_stream_tasks(
+                    entry, coordinator, async_add_entities, main_only=True
+                )
+            )
 
     async_add_entities(entities)
 
@@ -209,8 +228,9 @@ def _watch_for_stream_tasks(
     config_entry: ConfigEntry,
     coordinator: EcoFlowDeviceCoordinator,
     async_add_entities: AddEntitiesCallback,
+    main_only: bool = False,
 ) -> list[SwitchEntity]:
-    """Keep the STREAM AC 5000 task switches equal to the decoded task list.
+    """Keep the Stream task switches equal to the decoded task list.
 
     Returns the switches for the tasks listed now and keeps watching the list.
     A (number, kind) it has not seen gets a switch, also one added in the app
@@ -220,6 +240,11 @@ def _watch_for_stream_tasks(
     power swap, so a kept switch per number would pile up without limit (#804).
     A list that is unknown (never arrived, or withdrawn because it did not
     decode) changes nothing.
+
+    With `main_only` (Stream Ultra, #738) a task gets its switch only while
+    the unit reports `main`, or when its switch is already registered from an
+    earlier load. The role never removes a switch: on another role it reads
+    unavailable, and only a task that leaves the list takes it away.
     """
     created: set[tuple[int, str]] = set()
     listed_before: set[tuple[int, str]] | None = None
@@ -258,6 +283,18 @@ def _watch_for_stream_tasks(
                 listed_before = listed
                 _remove_gone_switches(listed)
         fresh = [key for key in _stream_task_ids(coordinator) if key not in created]
+        if main_only and not stream_is_main(coordinator):
+            registry = er.async_get(coordinator.hass)
+            fresh = [
+                (slot, kind)
+                for slot, kind in fresh
+                if registry.async_get_entity_id(
+                    "switch",
+                    DOMAIN,
+                    f"{coordinator.device_sn}_scheduled_task_{slot}_{kind}_enabled",
+                )
+                is not None
+            ]
         created.update(fresh)
         return [
             EcoFlowStreamTaskSwitch(coordinator, slot, kind) for slot, kind in fresh
@@ -737,7 +774,7 @@ class EcoFlowStreamTaskSwitch(
     CoordinatorEntity[EcoFlowDeviceCoordinator],
     SwitchEntity,
 ):
-    """One STREAM AC 5000 schedule task, switched on or off by number and kind (#681).
+    """One Stream schedule task, switched on or off by number and kind (#681, #738).
 
     The task is the entry with this number and kind in `scheduled_tasks`, the
     list the Scheduled Tasks sensor shows. For the kind's settable task the
@@ -747,6 +784,10 @@ class EcoFlowStreamTaskSwitch(
     without this number and kind removes the switch
     (`_watch_for_stream_tasks`); the unavailable state only covers the moment
     until that removal lands.
+
+    On a Stream Ultra (#738) the task list is a system setting: the switch is
+    available only while the unit reports `main`, and the write goes through
+    the shared role check.
     """
 
     _attr_has_entity_name = True
@@ -790,7 +831,13 @@ class EcoFlowStreamTaskSwitch(
         """Return True while the device is reachable and lists this task."""
         if not (self.coordinator.device_available and super().available):
             return False
+        if self._is_stream_system_task() and not stream_is_main(self.coordinator):
+            return False
         return self._task() is not None
+
+    def _is_stream_system_task(self) -> bool:
+        """Whether this is a Stream Ultra task, a main-unit system setting."""
+        return self.coordinator.device_type == DEVICE_TYPE_STREAM
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -842,9 +889,16 @@ class EcoFlowStreamTaskSwitch(
     async def _send_command(self, turn_on: bool) -> None:
         """Send the task's update entry; apply the optimistic lock only on success."""
         try:
-            ok = await self.coordinator.async_set_stream_ac5000_task_enabled(
-                self._slot, self._kind, turn_on
-            )
+            if self._is_stream_system_task():
+                ok = await self.coordinator.async_set_stream_task_enabled(
+                    self._slot, self._kind, turn_on
+                )
+            else:
+                ok = await self.coordinator.async_set_stream_ac5000_task_enabled(
+                    self._slot, self._kind, turn_on
+                )
+        except StreamNotMainUnit:
+            raise_set_not_main_unit(self.entity_id)
         except DeviceValueNotReported:
             if not isinstance(
                 (self.coordinator.data or {}).get("scheduled_tasks"), list
