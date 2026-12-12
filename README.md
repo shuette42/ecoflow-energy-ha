@@ -328,7 +328,7 @@ On a **Stream Micro** there is no battery, so solar production is the whole pict
 
 ## Automation Examples
 
-See also [A caravan on a limited campsite hookup](documentation/guides/caravan-limited-shore-power.md) for a full package that buffers a small campsite pillar with a Delta and a smart plug. For a wallbox, [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md) has a package that hands PowerOcean surplus to a third-party wallbox.
+See also [A caravan on a limited campsite hookup](documentation/guides/caravan-limited-shore-power.md) for a full package that buffers a small campsite pillar with a Delta and a smart plug. For a wallbox, [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md) has a package that hands PowerOcean surplus to a third-party wallbox. Three recipes can be imported as blueprints: Charge when power is cheap, Surplus solar to the car and Ready before the storm. Details and cautions are in [Blueprints](documentation/guides/blueprints.md).
 
 <details>
 <summary><b>Charge Delta when PowerOcean is full</b></summary>
