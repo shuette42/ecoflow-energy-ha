@@ -8,8 +8,8 @@ blueprint:
   description: >-
     Charges your car from the solar power your PowerOcean has left over. It
     starts the wallbox when the surplus is big enough for a while, adjusts the
-    charging current every 30 seconds, and stops the wallbox when the surplus
-    is gone for a while.
+    charging current every 30 seconds when your wallbox has a current number,
+    and stops the wallbox when the surplus is gone for a while.
 
 
     This blueprint is a template, not a measured setup. The thresholds are
@@ -21,8 +21,8 @@ blueprint:
     **Devices it fits:** a PowerOcean with account sign-in (readings every 3
     seconds), a three-phase PowerOcean on the Local connection (every 2
     seconds) and a PowerOcean on developer keys (every 30 seconds, so the
-    current follows clouds a step late). The wallbox is any wallbox that Home
-    Assistant can switch on and off.
+    current follows clouds a step late). The wallbox is one that has a switch
+    in Home Assistant to start and stop charging.
 
 
     **Do not use it with an EcoFlow PowerPulse.** The PowerOcean drives a

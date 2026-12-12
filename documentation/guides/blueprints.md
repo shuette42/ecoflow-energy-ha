@@ -40,7 +40,7 @@ It does not fit a PowerOcean on the Local connection, or a device in Standard Mo
 
 ## Surplus solar to the car
 
-This charges your car from the solar power your PowerOcean has left over. It starts the wallbox when the surplus is big enough for a while, adjusts the charging current every 30 seconds, and stops the wallbox when the surplus is gone for a while. It writes nothing to an EcoFlow device. It reads four PowerOcean sensors and controls your wallbox. To turn it off, turn off the automation. If the car is charging at that moment, the wallbox stays as it is: the charge goes on and nothing adjusts or stops it any more, so stop the wallbox yourself. The reasoning behind the numbers is in [Charging an electric car from solar surplus](pv-surplus-ev-charging.md).
+This charges your car from the solar power your PowerOcean has left over. It starts the wallbox when the surplus is big enough for a while, adjusts the charging current every 30 seconds when your wallbox has a current number, and stops the wallbox when the surplus is gone for a while. It writes nothing to an EcoFlow device. It reads four PowerOcean sensors and controls your wallbox. To turn it off, turn off the automation. If the car is charging at that moment, the wallbox stays as it is: the charge goes on and nothing adjusts or stops it any more, so stop the wallbox yourself. The reasoning behind the numbers is in [Charging an electric car from solar surplus](pv-surplus-ev-charging.md).
 
 [![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import?blueprint_url=https%3A%2F%2Fgithub.com%2Fshuette42%2Fecoflow-energy-ha%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fecoflow_energy%2Fsurplus_solar_to_the_car.yaml)
 
@@ -51,7 +51,7 @@ File for importing by URL: [surplus_solar_to_the_car.yaml](https://github.com/sh
 - A PowerOcean with account sign-in: the readings update about every 3 seconds.
 - A three-phase PowerOcean on the Local connection: about every 2 seconds.
 - A PowerOcean on developer keys: about every 30 seconds, so the current follows clouds a step late.
-- The wallbox is any wallbox that Home Assistant can switch on and off.
+- The wallbox is one that has a switch in Home Assistant to start and stop charging.
 
 **What you pick**
 
@@ -117,7 +117,7 @@ It does not fit DELTA 3 and DELTA 3 Max Plus, STREAM AC 5000, the other Stream m
 
 - The reserve is raised only if it is lower than the storm level. It is lowered to the normal level only if it still equals the storm level. So a reserve you set by hand to exactly the storm level is lowered too. After a storm the reserve goes to the normal level, not back to an earlier value you had set below the storm level. Any other value you set by hand is left alone.
 - Storm Guard exists on the Ocean 2 RE11 and RE41 only. It is switched off again only if you turn "Switch Storm Guard off again" on. By default it stays on after the storm.
-- Nothing is changed while the forecast is empty or a device is unavailable.
+- Nothing is changed while the forecast is empty. A control that is unavailable is left alone.
 - On a PowerOcean the integration sends the reserve together with the Solar Surplus Threshold, and refuses the write if it cannot.
 
 ## After the import

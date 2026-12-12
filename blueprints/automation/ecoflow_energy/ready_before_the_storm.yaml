@@ -37,8 +37,8 @@ blueprint:
     - Storm Guard is switched off again only if you turn on the option below.
     By default it stays on after the storm.
 
-    - Nothing is changed while the forecast is empty or a device is
-    unavailable.
+    - Nothing is changed while the forecast is empty. A control that is
+    unavailable is left alone.
 
     - On a PowerOcean the integration sends the reserve together with the
     Solar Surplus Threshold, and refuses the write if it cannot.
