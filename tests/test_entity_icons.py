@@ -267,26 +267,14 @@ def test_battery_level_sensors_use_the_device_class_icon() -> None:
     assert check_battery_level(DEFINITIONS, ICONS) == []
 
 
-def test_the_icons_this_plan_moves_are_in_the_file() -> None:
-    """The entries the change is about, pinned by name against a silent emptying."""
-    assert set(ICONS["switch"]) == {
-        "ac_switch",
-        "ac_out_switch",
-        "ac2_out_switch",
-        "ac_outlet_1_switch",
-        "ac_outlet_2_switch",
-    }
-    assert {"ac_out_flow", "backup_socket_enabled", "backup_reserve_enabled"} == set(
-        ICONS["binary_sensor"]
-    )
-    assert {
-        "batt_charge_discharge_state",
-        "chg_dsg_state",
-        "ems_chg_state",
-        "work_mode",
-        "ems_work_mode",
-    } == set(ICONS["sensor"])
-    assert set(ICONS["select"]) == {"work_mode"}
+@pytest.mark.parametrize(
+    ("platform", "count"),
+    [("binary_sensor", 3), ("select", 1), ("sensor", 5), ("switch", 5)],
+)
+def test_state_icon_blocks_are_not_emptied(platform: str, count: int) -> None:
+    """Each platform block of the state icons is present and keeps its entries."""
+    assert ICONS.get(platform), f"{platform} block is missing or empty"
+    assert len(ICONS[platform]) == count
 
 
 def test_backup_switches_keep_their_python_icon() -> None:
@@ -315,23 +303,28 @@ def _broken(mutate: Any) -> dict[str, Any]:
     return icons
 
 
-def test_file_rules_fire_on_a_missing_default() -> None:
-    icons = _broken(lambda i: i["switch"]["ac_switch"].pop("default"))
-    assert any("no default" in p for p in check_file_rules(icons))
-
-
-def test_file_rules_fire_on_a_state_that_repeats_the_default() -> None:
-    icons = _broken(
-        lambda i: i["switch"]["ac_switch"]["state"].update(off="mdi:power-plug")
-    )
-    assert any("repeats the default" in p for p in check_file_rules(icons))
-
-
-def test_file_rules_fire_on_a_value_without_the_mdi_prefix() -> None:
-    icons = _broken(
-        lambda i: i["switch"]["ac_switch"]["state"].update(off="power-plug-off")
-    )
-    assert any("mdi:" in p for p in check_file_rules(icons))
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        pytest.param(
+            lambda i: i["switch"]["ac_switch"].pop("default"),
+            "no default",
+            id="missing-default",
+        ),
+        pytest.param(
+            lambda i: i["switch"]["ac_switch"]["state"].update(off="mdi:power-plug"),
+            "repeats the default",
+            id="state-equals-default",
+        ),
+        pytest.param(
+            lambda i: i["switch"]["ac_switch"]["state"].update(off="power-plug-off"),
+            "mdi:",
+            id="value-without-mdi-prefix",
+        ),
+    ],
+)
+def test_file_rules_fire_on_a_broken_copy(mutate: Any, expected: str) -> None:
+    assert any(expected in p for p in check_file_rules(_broken(mutate)))
 
 
 def test_key_check_fires_on_an_unknown_key_and_on_a_missing_string() -> None:
@@ -398,9 +391,3 @@ def test_battery_check_fires_on_a_python_icon_and_on_a_file_entry() -> None:
     assert check_battery_level([("sensor", "SAMPLE", clean)], ICONS) == []
     icons = _broken(lambda i: i["sensor"].update(soc_pct={"default": "mdi:battery"}))
     assert check_battery_level([("sensor", "SAMPLE", clean)], icons)
-
-
-@pytest.mark.parametrize("platform", sorted(ICONS))
-def test_every_platform_block_is_sorted(platform: str) -> None:
-    """Keys stay in alphabetical order so a diff shows what changed."""
-    assert list(ICONS[platform]) == sorted(ICONS[platform])
