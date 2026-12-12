@@ -2,6 +2,18 @@
 
 All energy sensors are pre-configured (`state_class: total_increasing`) - just select and go.
 
+Three things to know:
+
+1. **Energy fields:** use the counters in the tables below.
+2. **Power and charge level:** newer Home Assistant versions ask for these too. Pick the sensors named in each block. For the battery power field, pick **Battery Power** and choose the option for a sensor with the opposite sign.
+3. **Suggested meters:** the Energy page may offer sensors of this integration that do not belong in any field. You can dismiss them.
+
+Which Home Assistant version you need:
+
+- Power fields next to the energy fields: Home Assistant 2025.12 or newer.
+- Battery power with the opposite-sign option, or battery power as a pair of two sensors: 2026.2 or newer.
+- Battery capacity taken from a sensor, and the suggested meters: 2026.12 or newer.
+
 <details>
 <summary><b>PowerOcean</b> - Grid, Solar, Battery, Home</summary>
 
@@ -14,7 +26,17 @@ All energy sensors are pre-configured (`state_class: total_increasing`) - just s
 | Battery discharge | **Battery Discharge Energy** (kWh) |
 | Home consumption | **Home Energy** (kWh) |
 
-> Select **Two sensors** for battery power - charge and discharge separately for higher accuracy.
+Power and charge level (tested on a cloud entry):
+
+| Field | Sensor |
+|:---|:---|
+| Grid power (single sensor) | **Grid Power** (positive = import, same as Home Assistant expects) |
+| Battery power | **Battery Power** with the option for a sensor with the opposite sign (our value is positive while charging, Home Assistant expects positive while discharging) |
+| Battery power, two sensors | **Battery Discharge Power** first, **Battery Charge Power** second |
+| State of charge | **Battery SOC** |
+| Battery capacity | Type the usable capacity in kWh |
+
+In a test on Home Assistant 2026.9.1 with a PowerOcean cloud entry, Home Assistant's own check accepted these sensors in these fields. We have not looked at the finished dashboard.
 
 On a Local entry the three solar and grid sensors are named **Solar Lifetime Energy**, **Grid Import Lifetime Energy** and **Grid Export Lifetime Energy**. Pick these instead. A Local entry has no Home Energy sensor. Battery Charge Energy and Battery Discharge Energy are the same in all three connection types.
 
@@ -53,6 +75,75 @@ Add under **Energy > Individual Devices**.
 
 Solar and home energy sensors exist as diagnostics but are disabled by default because the Stream only reports meaningful home/grid/solar flow values when an EcoFlow-compatible meter is paired in the app. A per-string counter (PV 1 Energy to PV 4 Energy) is available as well, also disabled by default because the solar energy sensor already covers the total. For normal AC-coupled battery use, select the two battery energy sensors above.
 
+The Stream has no grid energy counters. Its grid figure is **Grid Power**.
+
 On a **Stream Micro** there is no battery, so solar production is the whole picture: enable **PV 1 Energy** and **PV 2 Energy** and add them under **Solar production**.
 
+Power and charge level:
+
+| Field | Sensor |
+|:---|:---|
+| Battery power | **Battery Power** with the option for a sensor with the opposite sign |
+| Battery power, two sensors | **Battery Discharge Power** first, **Battery Charge Power** second |
+| State of charge | **Battery SOC** (not Unit Battery SOC or Battery SOC (Precise)) |
+| Battery capacity | Type the usable capacity in kWh. The capacity sensors of the Stream are in mAh and do not fit |
+
+**Linked Streams:** use one set of battery counters, never both. Either the Battery Charge Energy and Battery Discharge Energy of the one unit that reports the system figure, or the Unit Battery Charge Energy and Unit Battery Discharge Energy of every unit. Using both counts the energy twice. The Unit counters exist in Enhanced Mode only.
+
 </details>
+
+<details>
+<summary><b>STREAM AC 5000</b> - AC-coupled Battery</summary>
+
+| Dashboard Section | Sensor |
+|:---|:---|
+| Grid consumption | **Grid Import Energy** (kWh) |
+| Return to grid | **Grid Export Energy** (kWh) |
+| Battery charge | **Battery Charge Energy** (kWh) |
+| Battery discharge | **Battery Discharge Energy** (kWh) |
+| Home consumption | **Home Energy** (kWh), disabled by default: enable it first |
+
+Power and charge level:
+
+| Field | Sensor |
+|:---|:---|
+| Grid power (single sensor) | **Grid Power** (positive = import). It exists only while a meter is linked in the EcoFlow app |
+| Battery power | **Battery Power** with the option for a sensor with the opposite sign |
+| Battery power, two sensors | **Battery Discharge Power** first, **Battery Charge Power** second |
+| State of charge | **Battery SOC** |
+| Battery capacity | Type the usable capacity in kWh. The capacity sensors are in mAh and do not fit |
+
+**Linked units:** with units linked, Battery Charge Energy and Battery Discharge Energy count the whole group. Add them from one STREAM AC 5000 only, or use the Unit Battery Charge Energy and Unit Battery Discharge Energy of every unit (disabled by default: enable them first). Never both. The entity page of the [STREAM AC 5000](../entities/stream-ac-5000.md) lists which setup carries the group figure.
+
+</details>
+
+<details>
+<summary><b>Ocean 2</b> - Grid, Solar, Battery, Home</summary>
+
+| Dashboard Section | Sensor |
+|:---|:---|
+| Grid consumption | **Grid Import Energy** (kWh) |
+| Return to grid | **Grid Export Energy** (kWh) |
+| Solar production | **Solar Energy** (kWh) |
+| Battery charge | **Battery Charge Energy** (kWh) |
+| Battery discharge | **Battery Discharge Energy** (kWh) |
+| Home consumption | **Home Energy** (kWh) |
+
+Power and charge level:
+
+| Field | Sensor |
+|:---|:---|
+| Grid power (single sensor) | **Grid Power** (positive = import) |
+| Grid power, two sensors | **Grid Import Power** and **Grid Export Power** |
+| Battery power | **Battery Power** with the option for a sensor with the opposite sign |
+| Battery power, two sensors | **Battery Discharge Power** first, **Battery Charge Power** second |
+| State of charge | **Battery SOC** |
+| Battery capacity | Type the usable capacity in kWh |
+
+**Do not pick Battery Remaining Energy or a Module Remaining Energy sensor as the capacity.** They show the energy left in the pack, not its capacity. Home Assistant's check does not reject them and nothing warns you, but the capacity you get is wrong.
+
+</details>
+
+**Battery capacity in general:** typing the number is the safe way. Pick a sensor only if it reports the full capacity of the battery in Wh, kWh or MWh, and never a sensor that shows the energy remaining. The capacity field takes a sensor from Home Assistant 2026.12.
+
+**Suggested meters:** from Home Assistant 2026.12 the Energy page offers sensors it has not seen used yet. Some enabled counters of this integration will show up there although they fit no field, for example the Wallbox Session counters, Grid Net Energy and the Phase Net Energy counters of the Smart Meter. Dismiss them once.
