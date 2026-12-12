@@ -43,6 +43,7 @@ from ecoflow_energy.ecoflow.frame_capture import (
     frame_key,
     is_proto_frame,
     sanitize_frame,
+    write_frame_readings,
 )
 from ecoflow_energy.ecoflow.parsers.stream_proto import (
     _iter_fields,
@@ -2694,6 +2695,76 @@ class TestWriteSlotReserve:
         assert stats["frames_seen"] == 234
         assert stats["frames_dropped_key_budget"] == 200
 
+    @staticmethod
+    def _fill_periodic(
+        buffer: TypedFrameBuffer,
+        key: str,
+        count: int,
+        late_field: str | None = None,
+        marker: str | None = None,
+    ) -> None:
+        """Repeat one write `count` times, with one rare frame in the middle.
+
+        Every frame carries field 6, so the type's first frame is its one
+        novel frame. The frame in the middle also carries `late_field`, a
+        field number the type has not carried before, and is novel too.
+        """
+        base = "field:" + key.split("/", 1)[1].replace(".", "/") + ":6"
+        for i in range(count):
+            readings = {base: True}
+            entry = _entry(float(i), write=True)
+            if late_field and i == count // 2:
+                readings[late_field] = True
+                if marker:
+                    entry["marker"] = marker
+            buffer.add(key, entry, readings=readings)
+
+    def test_the_rare_frame_of_a_periodic_type_outlives_a_quieter_one(self) -> None:
+        """The reserve gives way at the bucket that holds nothing rare (#835).
+
+        `254/17` is the busiest write and holds a second novel frame, the
+        Backup Reserve write. `254/18` is quieter and holds only its first
+        frame. A new write type used to evict the busiest, which took the
+        rare frame with it.
+        """
+        buffer = TypedFrameBuffer(keys_max=2, per_key_max=4, write_reserve=3)
+        self._fill_periodic(
+            buffer, "set:proto/254.17", 200, "field:254/17:102", marker="rare"
+        )
+        self._fill_periodic(buffer, "set:proto/254.18", 30)
+        buffer.add("set:proto/96.22", _entry(300.0, write=True))
+        stats = buffer.stats()["per_key"]
+        assert stats["set:proto/254.17"]["novel"] == 2
+        assert stats["set:proto/254.18"]["novel"] == 1
+
+        buffer.add("set:proto/241.102", _entry(400.0, write=True))
+
+        after = buffer.stats()
+        assert "set:proto/254.18" not in after["per_key"]
+        assert "set:proto/254.17" in after["per_key"]
+        assert "set:proto/241.102" in after["per_key"]
+        assert after["write_keys_evicted"] == {"set:proto/254.18": 30}
+        assert [f for f in buffer.frames() if f.get("marker") == "rare"] != []
+
+    def test_the_busiest_is_evicted_when_every_candidate_holds_a_rare_frame(
+        self,
+    ) -> None:
+        """The control: with nothing quieter to give, the old rule stands."""
+        buffer = TypedFrameBuffer(keys_max=2, per_key_max=4, write_reserve=3)
+        self._fill_periodic(buffer, "set:proto/254.17", 200, "field:254/17:102")
+        self._fill_periodic(buffer, "set:proto/254.18", 30, "field:254/18:102")
+        buffer.add("set:proto/96.22", _entry(300.0, write=True))
+        stats = buffer.stats()["per_key"]
+        assert stats["set:proto/254.17"]["novel"] == 2
+        assert stats["set:proto/254.18"]["novel"] == 2
+
+        buffer.add("set:proto/241.102", _entry(400.0, write=True))
+
+        after = buffer.stats()
+        assert "set:proto/254.17" not in after["per_key"]
+        assert "set:proto/254.18" in after["per_key"]
+        assert after["write_keys_evicted"] == {"set:proto/254.17": 200}
+
     def test_an_evicted_periodic_write_does_not_buy_its_slot_back(self) -> None:
         """The write evicted for repeating is the one certain to come back.
 
@@ -4689,3 +4760,68 @@ class TestLinkedGroupIdMasking:
         out = sanitize_frame(frame, [])
         assert len(out) == len(frame)
         assert _group_id_value(_unmask_pdata(decode_header_message(out)[0][0])) == 0
+
+
+_WRITE_NAMES = {"field:254/17:6": True, "field:254/17:102": True}
+
+
+def _write_pdata() -> bytes:
+    """A `254/17` write payload: timestamp in field 6, the setting in 102."""
+    return encode_field_varint(6, 1_785_000_000) + encode_field_varint(102, 13)
+
+
+class TestWriteFrameReadings:
+    """A write has no parser, so its field numbers are its readings (#835)."""
+
+    def test_a_plain_write_names_its_fields(self) -> None:
+        frame = _header(254, 17, _write_pdata())
+        assert write_frame_readings("set", frame) == _WRITE_NAMES
+
+    def test_a_masked_write_gives_the_same_names(self) -> None:
+        frame = _enc_header(254, 17, pdata_plain=_write_pdata(), enc_type=1, seq=7)
+        # The control: read as plain, the bytes on the wire name other fields.
+        on_the_wire = bytes(b ^ 7 for b in _write_pdata())
+        assert write_frame_readings("set", _header(254, 17, on_the_wire)) != (
+            _WRITE_NAMES
+        )
+        assert write_frame_readings("set", frame) == _WRITE_NAMES
+
+    def test_a_masked_write_without_a_seq_gives_no_names(self) -> None:
+        frame = _enc_header(254, 17, pdata_plain=_write_pdata(), enc_type=1, seq=None)
+        assert write_frame_readings("set", frame) == {}
+
+    def test_a_single_header_frame_reads_its_field_2_payload(self) -> None:
+        header = encode_field_varint(8, 254) + encode_field_varint(9, 17)
+        frame = encode_field_bytes(1, header) + encode_field_bytes(2, _write_pdata())
+        assert write_frame_readings("set", frame) == _WRITE_NAMES
+
+    def test_a_reply_gives_its_names(self) -> None:
+        frame = _header(254, 17, _write_pdata())
+        assert write_frame_readings("set_reply", frame) == _WRITE_NAMES
+
+    @pytest.mark.parametrize("topic_class", ["property", "get_reply", ""])
+    def test_only_writes_and_replies_are_read(self, topic_class: str) -> None:
+        frame = _header(254, 17, _write_pdata())
+        assert write_frame_readings(topic_class, frame) == {}
+
+    def test_a_cut_field_keeps_what_was_read_before_it(self) -> None:
+        pdata = _write_pdata() + encode_field_bytes(3, b"abcdef")[:-3]
+        frame = _header(254, 17, pdata)
+        assert write_frame_readings("set", frame) == _WRITE_NAMES
+
+    def test_a_truncated_frame_does_not_raise(self) -> None:
+        frame = _header(254, 17, _write_pdata())
+        for cut in range(len(frame)):
+            assert isinstance(write_frame_readings("set", frame[:cut]), dict)
+
+    def test_the_names_never_reach_the_export(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=4, write_reserve=2)
+        frame = _header(254, 17, _write_pdata())
+        buffer.add(
+            "set:proto/254.17",
+            _entry(0.0, hex=frame.hex(), write=True),
+            readings=write_frame_readings("set", frame),
+        )
+        assert buffer.stats()["per_key"]["set:proto/254.17"]["novel"] == 1
+        exported = json.dumps([buffer.frames(), buffer.stats()])
+        assert "field:" not in exported

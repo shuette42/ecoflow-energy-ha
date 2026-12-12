@@ -1554,6 +1554,102 @@ def _is_write_key(key: str) -> bool:
     return key.split(":", 1)[0] in _WRITE_CLASSES
 
 
+def _top_level_field_numbers(blob: bytes) -> list[int]:
+    """Field numbers of the top level of one message, by wire type only.
+
+    Stops at the first field it cannot read and keeps what it read, like the
+    other walks in this module. Nothing about a field is interpreted: the
+    number is all a presence reading needs.
+    """
+    from .proto.decoder import _read_varint
+
+    numbers: list[int] = []
+    mv = memoryview(blob)
+    end = len(mv)
+    i = 0
+    while i < end:
+        key, i = _read_varint(mv, i)
+        if key is None:
+            break
+        number, wire_type = key >> 3, key & 0x07
+        if number == 0:
+            break
+        if wire_type == 0:
+            value, i = _read_varint(mv, i)
+            if value is None:
+                break
+        elif wire_type == _WIRE_TYPE_LENGTH_DELIMITED:
+            length, i = _read_varint(mv, i)
+            if length is None:
+                break
+            i += length
+        elif wire_type == 1:
+            i += 8
+        elif wire_type == 5:
+            i += 4
+        else:
+            break
+        # One bound for every wire type: a field that runs past the end of
+        # the message is cut off, and its number is not a reading.
+        if i > end:
+            break
+        numbers.append(number)
+    return numbers
+
+
+def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool]:
+    """Names the fields a write or a reply carries, for the novelty test.
+
+    A write is never parsed, so the buffer sees no readings for it and keeps
+    it by thinning alone. On a Stream Ultra X the app repeats two `254/17`
+    writes every few minutes, which thinned the one Backup Reserve write of a
+    session away (#835). The field numbers of the command payload are enough
+    to tell that write from its periodic neighbours: a write type is novel
+    when it carries a field number it has not carried before.
+
+    The name is `field:<cmd_func>/<cmd_id>:<number>`, with a prefix of its own
+    so it never collides with a parser name or an `unknown:` name. The value
+    is the constant `True` and not the field's value, on purpose: a periodic
+    write whose value moves (a timestamp, a counter) would claim a slot on
+    each move and push the rare frame out again. Presence bounds the slots by
+    the set of field numbers a type uses, which is small and finite.
+
+    A header that declares the XOR mask is read under it, because masked
+    bytes walk to random field numbers and every frame would then look novel.
+    With the mask declared and no `seq` there is no key, and that header
+    yields nothing, exactly as it did before this reading existed.
+
+    Only the classes in `_WRITE_CLASSES` are read; telemetry and `get_reply`
+    keep their own readings. Never raises: a capture path never affects
+    ingest.
+    """
+    if topic_class not in _WRITE_CLASSES:
+        return {}
+    try:
+        headers, payload_span = _walk_headers(payload)
+        readings: dict[str, bool] = {}
+        for fields in headers:
+            func, ident = fields.get("cmd_func"), fields.get("cmd_id")
+            if func is None or ident is None:
+                continue
+            span = fields.get("pdata_span")
+            if span is None or span[1] <= span[0]:
+                span = payload_span if len(headers) == 1 else None
+            if span is None:
+                continue
+            blob = payload[span[0] : span[1]]
+            if fields.get("enc_type") == _ENC_TYPE_XOR:
+                seq = fields.get("seq")
+                if not isinstance(seq, int):
+                    continue
+                blob = _xor(blob, seq & 0xFF)
+            for number in _top_level_field_numbers(blob):
+                readings[f"field:{func}/{ident}:{number}"] = True
+        return readings
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _topic_class(topic: str) -> str:
     """Return the bucket a topic belongs to.
 
@@ -1914,6 +2010,15 @@ class TypedFrameBuffer:
         Picks the write bucket seen most often, and only when it has been
         seen at least `_PERIODIC_WRITE_MIN_SEEN` times; below that every
         write in the reserve counts as a person's action and none gives way.
+        A bucket that holds at most one novel frame is preferred: with the
+        field numbers of a write as its readings, the first frame of every
+        type is novel, so a second one is a write that said something the
+        type had not said, the rare frame a capture is taken for (#835). It
+        is the busiest bucket that most often carries it, so the busiest
+        bucket without one gives way first; only when every candidate holds
+        more than one does the busiest go, as before. A periodic type with
+        two shapes counts as holding a rare frame too, which only changes
+        which repeating bucket leaves.
         The evicted type keeps its name and count in the dropped list, which
         is what the reserve's first shape recorded for every write - the
         difference is that now it happens to the app's heartbeat instead of
@@ -1931,11 +2036,17 @@ class TypedFrameBuffer:
         would cost two slots per eviction and buy nothing.
         """
         busiest: str | None = None
+        busiest_plain: str | None = None
         for key, bucket in self._buckets.items():
             if not _is_write_key(key) or bucket.seen < _PERIODIC_WRITE_MIN_SEEN:
                 continue
             if busiest is None or bucket.seen > self._buckets[busiest].seen:
                 busiest = key
+            if len(bucket.novel) <= 1 and (
+                busiest_plain is None or bucket.seen > self._buckets[busiest_plain].seen
+            ):
+                busiest_plain = key
+        busiest = busiest_plain or busiest
         if busiest is None:
             return
         seen = self._buckets.pop(busiest).seen
