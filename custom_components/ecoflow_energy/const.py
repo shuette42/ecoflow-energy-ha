@@ -938,7 +938,6 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # --- Battery Detail ---
@@ -1724,8 +1723,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog",
-        "diagnostic",
+        entity_category="diagnostic",
         options=[
             "self_use",
             "time_of_use",
@@ -1802,8 +1800,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-sync",
-        "diagnostic",
+        entity_category="diagnostic",
         options=["standby", "discharging", "charging"],
     ),
     # --- PowerPulse 1 wallbox (AC31, accessory) ---
@@ -3065,7 +3062,6 @@ POWEROCEAN_SELECTS: list[EcoFlowSelectDef] = [
         "Work Mode",
         "ems_work_mode",
         ("self_use", "ai_schedule"),
-        icon="mdi:cog-transfer",
         enhanced_only=True,
     ),
     # PowerGlow heating rod: off, Solar surplus or Manual (#7, PLAN-190). The
@@ -3237,7 +3233,6 @@ DELTA2MAX_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     EcoFlowSensorDef(
@@ -3665,7 +3660,6 @@ DELTA2MAX_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-charging",
         disabled_by_default=True,
         options=["idle", "discharging", "charging"],
     ),
@@ -3675,7 +3669,6 @@ DELTA2MAX_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-charging-outline",
         disabled_by_default=True,
         options=["idle", "charging", "discharging"],
     ),
@@ -4177,7 +4170,7 @@ DELTA2MAX_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 ]
 
 DELTA2MAX_SWITCHES: list[EcoFlowSwitchDef] = [
-    EcoFlowSwitchDef("ac_switch", "AC Output", "ac_enabled", "mdi:power-plug"),
+    EcoFlowSwitchDef("ac_switch", "AC Output", "ac_enabled"),
     EcoFlowSwitchDef("dc_switch", "DC Output", "dc_out_enabled", "mdi:flash"),
     EcoFlowSwitchDef(
         "car_12v_switch", "12V Output", "car_12v_enabled", "mdi:car-battery"
@@ -4420,14 +4413,12 @@ STREAM_SWITCHES: list[EcoFlowSwitchDef] = [
         "ac_outlet_1_switch",
         "AC Outlet 1",
         "ac_outlet_1_enabled",
-        "mdi:power-socket-eu",
         enhanced_only=True,
     ),
     EcoFlowSwitchDef(
         "ac_outlet_2_switch",
         "AC Outlet 2",
         "ac_outlet_2_enabled",
-        "mdi:power-socket-eu",
         enhanced_only=True,
     ),
 ]
@@ -4530,7 +4521,6 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # This unit's own BMS state of charge. Off by default because on a single
@@ -5260,8 +5250,7 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-sync",
-        "diagnostic",
+        entity_category="diagnostic",
         disabled_by_default=True,
         options=["standby", "discharging", "charging"],
     ),
@@ -5273,8 +5262,7 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog-outline",
-        "diagnostic",
+        entity_category="diagnostic",
         enhanced_only=True,
         accessory=True,
         options=["self_powered", "custom", "ai_mode"],
@@ -5308,7 +5296,6 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     EcoFlowSensorDef(
@@ -5395,8 +5382,7 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-sync",
-        "diagnostic",
+        entity_category="diagnostic",
         disabled_by_default=True,
         options=["standby", "discharging", "charging"],
     ),
@@ -5787,8 +5773,7 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog-outline",
-        "diagnostic",
+        entity_category="diagnostic",
         options=["self_powered", "intelligent_plus", "custom"],
     ),
     EcoFlowSensorDef(
@@ -6137,15 +6122,13 @@ STREAMAC5000_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
         "backup_reserve_enabled",
         "Backup Reserve",
         None,
-        "mdi:battery-lock",
-        "diagnostic",
+        entity_category="diagnostic",
     ),
     EcoFlowBinarySensorDef(
         "backup_socket_enabled",
         "Backup Socket",
         None,
-        "mdi:power-socket-eu",
-        "diagnostic",
+        entity_category="diagnostic",
     ),
 ]
 
@@ -6299,7 +6282,6 @@ STREAMAC5000_SELECTS: list[EcoFlowSelectDef] = [
         "Work Mode",
         "work_mode",
         ("self_powered", "intelligent_plus", "custom"),
-        "mdi:cog-outline",
         enhanced_only=True,
     ),
 ]
@@ -6314,7 +6296,6 @@ STREAM_SELECTS: list[EcoFlowSelectDef] = [
         "Work Mode",
         "work_mode",
         ("self_powered", "custom", "ai_mode"),
-        "mdi:cog-outline",
         enhanced_only=True,
     ),
 ]
@@ -7002,7 +6983,6 @@ DELTA3_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # --- Power (W) ---
@@ -7195,7 +7175,6 @@ DELTA3_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-charging",
         options=["idle", "discharging", "charging"],
     ),
     # --- SoC limits / backup reserve (diagnostic) ---
@@ -7549,8 +7528,8 @@ DELTA3_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # keys and value ranges are vendor-documented, see
 # docs/reference/ecoflow-api-delta3-max-plus.md
 DELTA3_SWITCHES: list[EcoFlowSwitchDef] = [
-    EcoFlowSwitchDef("ac_out_switch", "AC Output", "ac_out_flow", "mdi:power-plug"),
-    EcoFlowSwitchDef("ac2_out_switch", "AC Output 2", "ac2_out_flow", "mdi:power-plug"),
+    EcoFlowSwitchDef("ac_out_switch", "AC Output", "ac_out_flow"),
+    EcoFlowSwitchDef("ac2_out_switch", "AC Output 2", "ac2_out_flow"),
     EcoFlowSwitchDef(
         "dc_12v_out_switch", "12V Output", "dc_12v_out_flow", "mdi:car-battery"
     ),
@@ -8215,7 +8194,6 @@ POWERSTREAM_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # Positive = charging, taken from the field name rather than from an
@@ -8711,7 +8689,6 @@ SOLARTRACKER_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
 ]
@@ -8858,8 +8835,7 @@ WAVE3_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
-        "diagnostic",
+        entity_category="diagnostic",
         suggested_display_precision=0,
         disabled_by_default=True,
     ),
@@ -9127,8 +9103,7 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog",
-        "diagnostic",
+        entity_category="diagnostic",
         enhanced_only=True,
         options=list(OCEAN2_WORK_MODES.values()),
         accessory=True,
@@ -9204,7 +9179,6 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         enhanced_only=True,
     ),
@@ -10114,7 +10088,6 @@ CMSCORE_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         translation_key="soc_pct",
         enhanced_only=True,
@@ -10612,7 +10585,6 @@ DELTAPROULTRA_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         translation_key="soc_pct",
         enhanced_only=True,
@@ -10933,7 +10905,6 @@ SMARTHOMEPANEL2_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         translation_key="soc_pct",
         enhanced_only=True,

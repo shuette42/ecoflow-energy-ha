@@ -1,0 +1,119 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "ac_out_flow": {
+        "default": "mdi:power-plug",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
+      "backup_reserve_enabled": {
+        "default": "mdi:battery-lock",
+        "state": {
+          "off": "mdi:battery-lock-open"
+        }
+      },
+      "backup_socket_enabled": {
+        "default": "mdi:power-socket-eu",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      }
+    },
+    "select": {
+      "work_mode": {
+        "default": "mdi:cog-outline",
+        "state": {
+          "ai_mode": "mdi:robot",
+          "ai_schedule": "mdi:robot",
+          "custom": "mdi:tune-variant",
+          "intelligent_plus": "mdi:robot",
+          "self_powered": "mdi:home-battery",
+          "self_use": "mdi:home-battery"
+        }
+      }
+    },
+    "sensor": {
+      "batt_charge_discharge_state": {
+        "default": "mdi:battery-sync",
+        "state": {
+          "charging": "mdi:battery-charging",
+          "discharging": "mdi:battery-arrow-down",
+          "standby": "mdi:battery"
+        }
+      },
+      "chg_dsg_state": {
+        "default": "mdi:battery-sync",
+        "state": {
+          "charging": "mdi:battery-charging",
+          "discharging": "mdi:battery-arrow-down",
+          "idle": "mdi:battery"
+        }
+      },
+      "ems_chg_state": {
+        "default": "mdi:battery-sync",
+        "state": {
+          "charging": "mdi:battery-charging",
+          "discharging": "mdi:battery-arrow-down",
+          "idle": "mdi:battery"
+        }
+      },
+      "ems_work_mode": {
+        "default": "mdi:cog",
+        "state": {
+          "ac_makeup": "mdi:transmission-tower-import",
+          "ai_schedule": "mdi:robot",
+          "backup": "mdi:battery-lock",
+          "remote_schedule": "mdi:calendar-clock",
+          "self_use": "mdi:home-battery",
+          "soc_calibration": "mdi:battery-check",
+          "standby": "mdi:pause-circle-outline",
+          "third_party": "mdi:link-variant",
+          "time_of_use": "mdi:calendar-clock",
+          "timer": "mdi:timer-outline"
+        }
+      },
+      "work_mode": {
+        "default": "mdi:cog-outline",
+        "state": {
+          "ai_mode": "mdi:robot",
+          "custom": "mdi:tune-variant",
+          "intelligent_plus": "mdi:robot",
+          "self_powered": "mdi:home-battery"
+        }
+      }
+    },
+    "switch": {
+      "ac2_out_switch": {
+        "default": "mdi:power-plug",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
+      "ac_out_switch": {
+        "default": "mdi:power-plug",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
+      "ac_outlet_1_switch": {
+        "default": "mdi:power-socket-eu",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
+      "ac_outlet_2_switch": {
+        "default": "mdi:power-socket-eu",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
+      "ac_switch": {
+        "default": "mdi:power-plug",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      }
+    }
+  }
+}
