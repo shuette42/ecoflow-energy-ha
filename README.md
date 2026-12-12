@@ -1,6 +1,6 @@
 ![EcoFlow Energy. Your solar, battery and home. In Home Assistant, in your hands. A house at dusk with solar panels on the roof, a home battery on the wall by the front door and an electric car in the driveway. A glowing line of light runs from the roof panels down to the battery.](./images/hero.webp)
 
-Watch your EcoFlow solar, battery and power stations in Home Assistant, change their settings from your dashboard, and let your own automations run them.
+Your EcoFlow solar, battery and power stations, right on your Home Assistant dashboard. See where your power goes, change settings on supported devices, and build automations that fit your day.
 
 ![Four illustrated tiles: a home battery on a house wall, solar panels on a balcony, a power station with a lamp, and a car at a charging post. The captions read Home battery, Balcony solar, Power station and EV charging.](./images/devices.webp)
 
@@ -10,17 +10,19 @@ Watch your EcoFlow solar, battery and power stations in Home Assistant, change t
 
 This is an unofficial community project. It is not affiliated with or endorsed by EcoFlow.
 
-## What you can see
+## See where your power goes
 
 ![A house in daylight with solar panels on the roof, a home battery by the front door and a car in the driveway. A line of light runs from the roof down to the battery.](./images/see.webp)
 
-Live power from your solar panels, your battery, the grid and your home. The numbers fit straight into the Home Assistant Energy Dashboard ([how to set it up](documentation/guides/energy-dashboard.md)). Everything is shown in English, German, French, Italian, Dutch and Polish. Values update about every 3 seconds in Enhanced Mode and about every 30 seconds in Standard Mode.
+Live power from your solar panels, your battery, the grid and your home. The numbers fit straight into the Home Assistant Energy Dashboard ([how to set it up](documentation/guides/energy-dashboard.md)). The integration is available in English, German, French, Italian, Dutch and Polish. Values update about every 3 seconds in Enhanced Mode and about every 30 seconds in Standard Mode.
 
-## What you can control
+## Take control from your dashboard
 
 ![A tablet showing a battery level, a slider and three large buttons, Charge, Hold and Discharge, with Charge lit. Next to it a house at dusk with solar panels and a home battery.](./images/control.webp)
 
 *The buttons in the picture are the Battery Mode of a three-phase PowerOcean in Local mode. Other devices offer other controls, listed below.*
+
+Switch an outlet or set your backup reserve, depending on your device. The table below shows what yours can do, and the same controls can be used in your automations.
 
 | Device | Mode | What you can do |
 |:---|:---|:---|
@@ -44,9 +46,11 @@ Enhanced means you sign in with your EcoFlow account, Standard uses free develop
 
 Everything else is read only for now: Stream Micro, PowerStream, Smart Meter, Solar Tracker, OCEAN Pro, Smart Panel 40, Smart Home Panel 2, DELTA Pro Ultra, DELTA 3 Ultra Plus, the RIVER 3 family and the RIVER 2 Max.
 
-## What you can automate
+## Automate it your way
 
 ![A house at night under a crescent moon. An electric car stands in the driveway, plugged into a wall box, and a green line of light runs from the home battery by the front door along the garden path.](./images/automate.webp)
+
+Home Assistant can use your tariff and the weather in the rules you set. Now it can act on your EcoFlow system too.
 
 - **Charge when power is cheap.** Your tariff drops after midnight. Home Assistant switches on the charge schedules you made in the EcoFlow app, and off again when the price rises. [Predbat guide](documentation/guides/powerocean-predbat.md), [examples](documentation/guides/automation-examples.md).
 - **Surplus solar to the car.** The sun is out and the house needs less than the roof makes. The PowerOcean surplus goes to your wallbox. [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md).
