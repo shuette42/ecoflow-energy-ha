@@ -52,9 +52,9 @@ Everything else is read only for now: Stream Micro, PowerStream, Smart Meter, So
 
 Home Assistant can use your tariff and the weather in the rules you set. Now it can act on your EcoFlow system too.
 
-- **Charge when power is cheap.** Your tariff drops after midnight. Home Assistant switches on the charge schedules you made in the EcoFlow app, and off again when the price rises. [Predbat guide](documentation/guides/powerocean-predbat.md), [examples](documentation/guides/automation-examples.md).
-- **Surplus solar to the car.** The sun is out and the house needs less than the roof makes. The PowerOcean surplus goes to your wallbox. [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md).
-- **Ready before the storm.** A storm is in tomorrow's forecast. Your automation raises the backup reserve, or switches on Storm Guard where your Ocean 2 has it. [Examples](documentation/guides/automation-examples.md). On a small campsite hookup, see the [caravan guide](documentation/guides/caravan-limited-shore-power.md).
+- **Charge when power is cheap.** Your tariff drops after midnight. Home Assistant switches on the charge schedules you made in the EcoFlow app, and off again when the price rises. [Predbat guide](documentation/guides/powerocean-predbat.md), [examples](documentation/guides/automation-examples.md). [Import it as a blueprint](documentation/guides/blueprints.md#charge-when-power-is-cheap).
+- **Surplus solar to the car.** The sun is out and the house needs less than the roof makes. The PowerOcean surplus goes to your wallbox. [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md). [Import it as a blueprint](documentation/guides/blueprints.md#surplus-solar-to-the-car).
+- **Ready before the storm.** A storm is in tomorrow's forecast. Your automation raises the backup reserve, or switches on Storm Guard where your Ocean 2 has it. [Examples](documentation/guides/automation-examples.md). [Import it as a blueprint](documentation/guides/blueprints.md#ready-before-the-storm). On a small campsite hookup, see the [caravan guide](documentation/guides/caravan-limited-shore-power.md).
 
 ## Does it work with my device?
 
