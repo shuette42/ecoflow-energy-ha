@@ -140,10 +140,12 @@ Power and charge level:
 | State of charge | **Battery SOC** |
 | Battery capacity | Type the usable capacity in kWh |
 
-**Do not pick Battery Remaining Energy or a Module Remaining Energy sensor as the capacity.** They show the energy left in the pack, not its capacity. Home Assistant's check does not reject them and nothing warns you, but the capacity you get is wrong.
+**Do not pick Battery Remaining Energy or a Module Remaining Energy sensor as the capacity.** More on this under "Battery capacity in general" below.
 
 </details>
 
-**Battery capacity in general:** typing the number is the safe way. Pick a sensor only if it reports the full capacity of the battery in Wh, kWh or MWh, and never a sensor that shows the energy remaining. The capacity field takes a sensor from Home Assistant 2026.12.
+**Battery capacity in general:** typing the number is the safe way. The capacity field takes a sensor from Home Assistant 2026.12. Its filter (unit Wh, kWh or MWh) also lists the energy counters of this integration, and in the list we read on a PowerOcean none of the sensors was the usable capacity. Never pick a sensor that shows the energy left in the pack: Battery Remaining Capacity or Pack 1 Remaining Capacity (PowerOcean), Battery Remaining Energy or Module 1 Remaining Energy (Ocean 2). Home Assistant's check does not reject them and nothing warns you, but the capacity you get is wrong. This comes from reading the sensor lists of a Home Assistant 2026.12.1 test instance with a PowerOcean cloud entry; we have not looked at the Energy page itself.
+
+**Battery energy fields:** in the same reading on a PowerOcean, the list of energy sensors also showed Battery Remaining Capacity and Pack 1 and Pack 2 Remaining Capacity. For battery charge and discharge, pick only the sensors named in the table of your device, for example Battery Charge Energy and Battery Discharge Energy.
 
 **Suggested meters:** from Home Assistant 2026.12 the Energy page offers sensors it has not seen used yet. Some enabled counters of this integration will show up there although they fit no field, for example the Wallbox Session counters, Grid Net Energy and the Phase Net Energy counters of the Smart Meter. Dismiss them once.
