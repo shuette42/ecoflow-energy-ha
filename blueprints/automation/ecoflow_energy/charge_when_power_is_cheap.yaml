@@ -22,7 +22,7 @@ blueprint:
 
 
     **Devices it does not fit:** a PowerOcean on the Local connection, and
-    every device in Standard Mode. They have no schedule switch.
+    a device in Standard Mode. They have no schedule switch this recipe uses.
 
 
     **Be careful:** a schedule switch acts on whichever task holds that

@@ -35,6 +35,7 @@ blueprint:
     as it is: the charge goes on and nothing adjusts or stops it any more. Stop
     the wallbox yourself in that case.
 
+
     After a restart of Home Assistant, or a reload of automations, a car that
     is charging with the budget already below the stop threshold is stopped
     once the stop delay has passed.
@@ -224,9 +225,11 @@ blueprint:
               step: 1
               unit_of_measurement: min
 # Queued, so a stop that fires while a regulate run is inside a slow
-# number.set_value is held and run next instead of being dropped.
+# number.set_value is held and run next instead of being dropped. "max" counts
+# the running and the queued runs together, and a regulate tick drops itself
+# while another run is busy (see the conditions), so the room is for the edges.
 mode: queued
-max: 4
+max: 10
 max_exceeded: silent
 trigger_variables:
   export_entity: !input grid_export_power
@@ -243,6 +246,7 @@ variables:
   soc_entity: !input battery_soc
   solar_entity: !input solar_power
   car_entity: !input wallbox_power
+  wallbox_switch_entity: !input wallbox_switch
   current_entity: !input wallbox_current
   handover: !input handover_soc
   watts_per_ampere: !input watts_per_ampere
@@ -300,7 +304,10 @@ triggers:
   - trigger: event
     event_type: automation_reloaded
     id: restart
-# The 30 second tick only counts as a run while there is something to regulate.
+# The 30 second tick only counts as a run while there is something to regulate
+# and no other run of this automation is busy ("current" counts the running
+# and the queued runs), so a stuck run never builds a queue of ticks. The
+# switch is read with is_state, which stays quiet while the entity is missing.
 conditions:
   - condition: or
     conditions:
@@ -310,11 +317,12 @@ conditions:
             id: regulate
       - condition: and
         conditions:
-          - condition: state
-            entity_id: !input wallbox_switch
-            state: "on"
+          - condition: template
+            value_template: "{{ is_state(wallbox_switch_entity, 'on') }}"
           - condition: template
             value_template: "{{ has_current and has_value(current_entity) }}"
+          - condition: template
+            value_template: "{{ not this or this.attributes.current | int(0) == 0 }}"
 actions:
   - choose:
       - alias: Start charging
@@ -352,6 +360,11 @@ actions:
         conditions:
           - condition: trigger
             id: restart
+          # Only a wallbox that is not off is worth waiting for. On,
+          # unavailable and unknown still enter: right after a start the
+          # switch may not be ready yet.
+          - condition: template
+            value_template: "{{ not is_state(wallbox_switch_entity, 'off') }}"
           - condition: template
             value_template: "{{ budget | float(0) < stop_w | float(0) }}"
         sequence:
@@ -367,9 +380,8 @@ actions:
                 {% if solar < 300 %}0{% else %}
                 {{ (export + (charge if soc >= handover | float(80) else 0) + car) | round(0) }}
                 {% endif %}
-          - condition: state
-            entity_id: !input wallbox_switch
-            state: "on"
+          - condition: template
+            value_template: "{{ is_state(wallbox_switch_entity, 'on') }}"
           - condition: template
             value_template: "{{ fresh_budget | float(0) < stop_w | float(0) }}"
           - action: switch.turn_off

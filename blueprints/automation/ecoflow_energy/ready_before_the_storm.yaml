@@ -20,22 +20,22 @@ blueprint:
 
 
     **Devices it does not fit:** DELTA 3 and DELTA 3 Max Plus, STREAM AC 5000,
-    the other Stream models, and every device in Standard Mode. Leave a field
+    the other Stream models, and a device in Standard Mode. Leave a field
     empty if your device has no such control. You can use the reserve alone,
     Storm Guard alone, or both.
 
 
     **How it behaves:**
 
-    - The reserve is raised only if it is lower than the storm level, and
-    lowered to the normal level only if it still equals the storm level. A
-    reserve you set by hand to exactly the storm level is therefore lowered
-    too, and after a storm the reserve goes to the normal level, not back to
-    an earlier value you had set below the storm level. Any other value you set
-    by hand is left alone.
+    - The reserve is raised only if it is lower than the storm level. It is
+    lowered to the normal level only if it still equals the storm level. So a
+    reserve you set by hand to exactly the storm level is lowered too. After a
+    storm the reserve goes to the normal level, not back to an earlier value
+    you had set below the storm level. Any other value you set by hand is left
+    alone.
 
-    - Storm Guard is switched off again only if you allow it below. By default
-    it stays on.
+    - Storm Guard is switched off again only if you turn on the option below.
+    By default it stays on after the storm.
 
     - Nothing is changed while the forecast is empty or a device is
     unavailable.

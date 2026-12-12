@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import shutil
+from collections import Counter
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -304,7 +305,7 @@ def test_a_run_that_cannot_start_is_dropped_quietly(name: str, mode: str) -> Non
     assert data["mode"] == mode
     assert data["max_exceeded"] == "silent"
     if mode == "queued":
-        assert data["max"] == 4
+        assert data["max"] == 10
 
 
 @pytest.mark.parametrize("path", _blueprint_files(), ids=lambda p: p.name)
@@ -556,6 +557,27 @@ async def test_a_switch_that_comes_back_gets_the_wanted_state(
     hass.states.async_set("switch.schedule_1", "off")
     await hass.async_block_till_done()
     assert [c.data["entity_id"] for c in turn_on] == [["switch.schedule_1"]]
+
+
+async def test_two_switches_that_come_back_in_one_tick_both_get_the_wanted_state(
+    hass: HomeAssistant, blueprints_installed: None
+) -> None:
+    """The automation restarts on the second return, so the first switch may be
+    asked in two calls. What counts is that each switch is asked at least once,
+    not how many calls carried the asking."""
+    hass.states.async_set("switch.schedule_1", "unavailable")
+    hass.states.async_set("switch.schedule_2", "unavailable")
+    hass.states.async_set("sensor.power_price", "0.05")
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    await _setup(hass, *_cheap_args())
+    hass.states.async_set("switch.schedule_1", "off")
+    hass.states.async_set("switch.schedule_2", "off")  # no await in between
+    await hass.async_block_till_done()
+    asked: Counter[str] = Counter()
+    for call in turn_on:
+        ids = call.data["entity_id"]
+        asked.update([ids] if isinstance(ids, str) else ids)
+    assert set(asked) == {"switch.schedule_1", "switch.schedule_2"}
 
 
 async def test_a_schedule_switched_by_hand_is_not_fought(
@@ -1107,6 +1129,42 @@ async def test_a_stop_during_a_slow_current_write_is_not_dropped(
         await hass.async_block_till_done()
 
 
+async def test_a_stuck_current_write_does_not_swallow_the_stop_edge(
+    hass: HomeAssistant, blueprints_installed: None
+) -> None:
+    """A regulate tick passes every 30 s. While one write is stuck the later
+    ticks must drop themselves instead of filling the queue, so the one-shot
+    stop edge six minutes later still gets a place."""
+    writes: list[ServiceCall] = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow(call: ServiceCall) -> None:
+        writes.append(call)
+        started.set()
+        await release.wait()
+
+    _, _, turn_off = await _surplus_states(hass, export="9000", switch="on")
+    hass.services.async_register("number", "set_value", _slow)  # replaces the mock
+    first = dt_util.utcnow().replace(second=0, microsecond=0) + timedelta(minutes=1)
+    try:
+        async_fire_time_changed(hass, first)  # 9000 / 690 = 13 A against 10 A
+        await asyncio.wait_for(started.wait(), 5)
+        hass.states.async_set("sensor.export", "0")  # the stop delay begins
+        await _spin()
+        for step in range(1, 13):  # six minutes of ticks, one by one
+            async_fire_time_changed(hass, first + timedelta(seconds=30 * step))
+            await _spin()
+        assert turn_off == []  # held behind the stuck write
+        release.set()
+        await _spin()
+        assert [c.data["entity_id"] for c in turn_off] == [["switch.car_charging"]]
+        assert len(writes) == 1  # no tick was queued behind the stuck run
+    finally:
+        release.set()
+        await hass.async_block_till_done()
+
+
 @pytest.mark.parametrize("event", ["start", "reload"])
 async def test_a_restart_stops_a_charging_car_that_has_no_surplus_left(
     hass: HomeAssistant, blueprints_installed: None, event: str
@@ -1147,6 +1205,46 @@ async def test_a_restart_leaves_a_wallbox_that_is_off_alone(
     await _spin()
     await _tick(hass, 5.1)
     assert turn_off == []
+
+
+async def test_a_restart_with_the_wallbox_off_holds_no_run(
+    hass: HomeAssistant, blueprints_installed: None
+) -> None:
+    """A reload fires on every save of any automation. With the wallbox off it
+    must not sit in the stop delay, or a start edge would wait behind it."""
+    set_value, turn_on, _ = await _surplus_states(hass, export="0", switch="off")
+    hass.bus.async_fire("automation_reloaded")
+    await _spin()
+    state = hass.states.get("automation.under_test")
+    assert state is not None
+    assert state.attributes["current"] == 0
+    hass.states.async_set("sensor.export", "5000")  # budget 5000 W >= 4400 W
+    await _spin()
+    await _tick(hass, 3.1)  # past the 3 min start delay, short of the 5 min stop delay
+    assert [c.data["entity_id"] for c in turn_on] == [["switch.car_charging"]]
+    assert [c.data["value"] for c in set_value] == [6]
+
+
+async def test_a_tick_with_the_wallbox_switch_missing_is_quiet(
+    hass: HomeAssistant,
+    blueprints_installed: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A state condition on a missing entity logs an error at every tick."""
+    set_value, turn_on, turn_off = await _surplus_states(
+        hass, export="9000", switch="on"
+    )
+    hass.states.async_remove("switch.car_charging")
+    await _spin()
+    caplog.clear()
+    first = dt_util.utcnow().replace(second=0, microsecond=0) + timedelta(minutes=1)
+    async_fire_time_changed(hass, first)
+    await _spin()
+    async_fire_time_changed(hass, first + timedelta(seconds=30))
+    await _spin()
+    assert _automation_problems(caplog) == []
+    assert _last_triggered(hass) is None
+    assert set_value == turn_on == turn_off == []
 
 
 # The same sensor states must give the same budget in all four places it is
