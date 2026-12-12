@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_TREES = ("tests", "documentation", "custom_components")
+PUBLIC_TREES = ("tests", "documentation", "custom_components", "blueprints")
 PLAN_NUMBER = re.compile(r"(?i)plan[-_]?\d{3}")
 TRACKED_FLOOR = 200
 
