@@ -6582,13 +6582,17 @@ class StreamNumberControls:
 # reported the new level in field 994, from 0 to 20 and back, each unit on
 # its own. The BK11 recording also holds the app's write itself. All of it is
 # Enhanced Mode, hence `led_enhanced_only`. An owner wrote the LED from Home
-# Assistant on one unit of each model (#753). The reserve floor is not on
-# record.
+# Assistant on one unit of each model (#753). The reserve floor is not
+# admitted: one reading in the app, on a system with an Ultra X as main unit,
+# put the lowest Backup Reserve three points above Min Discharge SoC (#753);
+# no row claims it yet.
 # The two SoC limits are a system setting there (`soc_main_only`): the app
 # wrote them to the unit that reports itself as main, so that unit alone
 # takes the write (#753). The app's own writes, acknowledgements and read-backs
-# are on record from both models; the integration's write has not been tried
-# from Home Assistant on either yet.
+# are on record from both models. The integration's write of both limits,
+# raised and lowered, was confirmed from Home Assistant on an Ultra X as main
+# unit, with the app following (#753); with an Ultra as main unit it has not
+# been tried yet.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
