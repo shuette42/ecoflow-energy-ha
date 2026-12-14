@@ -342,7 +342,7 @@ Created only for the feed-to-grid schedules your system actually reports, number
 
 Further schedules follow the same pattern: Feed Schedule 2 Enabled, Feed Schedule 2 Export Power, and so on up to Feed Schedule 32.
 
-Export Power moves in steps of 100 W from a minimum of 100 W. Its maximum is your system's own **Feed Power Limit** once the PowerOcean has reported it (the same ceiling the app applies to this setting); until that reading arrives the slider shows 5000 W, and a write is refused rather than sent against an unknown limit. A value outside the range, or one that is not a multiple of 100, is refused rather than quietly rounded. To export nothing, switch the schedule off rather than setting the power to zero, which is a value the app never sends.
+Export Power moves in steps of 100 W from a minimum of 100 W. Its maximum is your system's own **Feed Power Limit** once the PowerOcean has reported it; until that reading arrives the slider shows 5000 W, and a write is refused rather than sent against an unknown limit. A value outside the range, or one that is not a multiple of 100, is refused rather than quietly rounded. To export nothing, switch the schedule off rather than setting the power to zero, which is a value the app never sends.
 
 The PowerOcean confirms a changed power or repeat setting with a fresh list right away. After a plain on or off it has not been seen to send one on its own, so the switch keeps the state it was set to until the next list arrives, and that list is the device's word. The days a schedule repeats on, or the single date it runs on, are set in the app and are not shown as an entity.
 
