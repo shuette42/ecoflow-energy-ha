@@ -38,6 +38,16 @@ def wallbox_control_withheld(coordinator: Any, key: str) -> bool:
     return not (isinstance(serial, str) and serial.startswith(POWERPULSE1_SN_PREFIX))
 
 
+def stream_is_main(coordinator: Any) -> bool:
+    """Return whether this Stream unit reports itself as the main unit.
+
+    The one predicate for every system setting of a linked Stream system
+    (#753): the unit that reports `main` offers the control and writes to
+    itself. Any other role, an unknown value or no report yet is not main.
+    """
+    return (coordinator.data or {}).get("linked_system_role") == "main"
+
+
 def raise_set_failed(entity_id: str) -> NoReturn:
     """Report a SET command that never reached the device.
 
@@ -76,6 +86,33 @@ def raise_set_not_ready(entity_id: str) -> NoReturn:
         translation_domain=DOMAIN,
         translation_key="set_command_not_ready",
         translation_placeholders={"entity": entity_id},
+    )
+
+
+def raise_set_not_main_unit(entity_id: str) -> NoReturn:
+    """Report a system setting written on a Stream unit that is not the main.
+
+    Nothing was sent. The unit reported another role, or none, by the time
+    the write ran, and a system setting belongs to the main unit of the
+    linked system (#753).
+    """
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="set_command_not_main_unit",
+        translation_placeholders={"entity": entity_id},
+    )
+
+
+def raise_set_once_task_date_passed(entity_id: str, task_date: str) -> NoReturn:
+    """Report a once task switched on although its date is days in the past.
+
+    Nothing was sent: such a switch-on has ended the task on the device
+    instead of running it (#738). ``task_date`` is the task's `YYYY-MM-DD`.
+    """
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="set_command_once_task_date_passed",
+        translation_placeholders={"entity": entity_id, "date": task_date},
     )
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import json
 import logging
 import time
@@ -13,6 +14,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from ..const import (
     AUTH_METHOD_APP,
@@ -40,8 +42,10 @@ from ..const import (
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     POWERPULSE2_SETTINGS_WINDOW_S,
     REPORTED_VALUE_TOLERANCE,
+    STREAM_MAIN_SOC_BOUNDS,
     ocean2_controls,
     powerpulse_control_allowed,
+    stream_number_controls,
 )
 from ..ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
@@ -60,7 +64,7 @@ from ..ecoflow.const import (
 from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
 from ..ecoflow.parsers.ocean2_proto import OCEAN2_POWER_SAVING_MODES
-from ..entity import as_known_int
+from ..entity import as_known_int, stream_is_main
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +80,10 @@ _UNSET = object()
 # the first report after the window ends it either way and wins, so a toggle
 # made in the app or a write the unit rejected shows from that report on.
 STREAM_AC5000_TASK_ENABLED_HOLD_S = 5.0
+# A once task dated this many calendar days back or more is not switched on
+# (#738): the date is the day it was made, so a task still ahead or running is
+# at most a day or two older than that, and an overnight window adds one more.
+STREAM_ONCE_TASK_PAST_DAYS = 3
 
 # Ocean 2 read-back (Backup Reserve, PLAN-151; Storm Guard, PLAN-192). The read
 # before a reserve write waits at most 5 s for a get-all answer; the follow-up
@@ -239,6 +247,29 @@ class DeviceValueNotReported(Exception):
     built, because the read has to happen inside the write lock. Platforms
     translate it into `raise_set_not_ready`.
     """
+
+
+class StreamNotMainUnit(Exception):
+    """A Stream system setting was written on a unit that is not the main.
+
+    A system setting of a linked Stream system belongs to the unit that
+    reports itself as main (#753). Any other role, an unreported role or a
+    connection that dropped it means nothing was sent. Platforms translate
+    it into `raise_set_not_main_unit`.
+    """
+
+
+class StreamOnceTaskDatePassed(Exception):
+    """A once task was switched on although its date is days in the past (#738).
+
+    Switching such a task on has ended it on the device instead of running it.
+    Nothing was sent. Carries the task's date (`YYYY-MM-DD`); platforms
+    translate it into `raise_set_once_task_date_passed`.
+    """
+
+    def __init__(self, task_date: str) -> None:
+        super().__init__(task_date)
+        self.task_date = task_date
 
 
 class ScheduleTaskConflict(Exception):
@@ -1048,7 +1079,16 @@ class SetCommandsMixin(_Base):
         touch are read from live telemetry and sent back unchanged; a default
         substituted for a missing one would rewrite a setting nobody asked to
         change, which is why an unreported value refuses the write instead.
+
+        A model whose row says `soc_main_only` takes the two-limit path
+        instead (`_async_set_stream_main_soc_limits`).
         """
+        row = stream_number_controls(self.device_sn)
+        if row is not None and row.soc_main_only:
+            return await self._async_set_stream_main_soc_limits(
+                charge=charge, discharge=discharge
+            )
+
         from ..ecoflow.energy_stream import build_stream_soc_limits_payload
 
         async with self._device_config_lock:
@@ -1076,6 +1116,65 @@ class SetCommandsMixin(_Base):
                 max_charge_soc_pct=requested_charge,
                 min_discharge_soc_pct=requested_discharge,
                 backup_reserve_pct=backup,
+            )
+            return True
+
+    async def _async_set_stream_main_soc_limits(
+        self,
+        *,
+        charge: int | None,
+        discharge: int | None,
+    ) -> bool:
+        """Write both limits of a linked system from its main unit, to itself.
+
+        The two-limit frame carries no Backup Reserve (#753). Under this
+        unit's own write lock: the role must be `main` right now, so a call
+        that queued behind another write is judged by the role of the moment
+        it runs; both limits must be reported; only the value the caller
+        changes is held to `STREAM_MAIN_SOC_BOUNDS`, the other goes back as
+        the unit reported it even outside them; after a successful send the
+        two limits (and nothing else) are seeded.
+
+        The limits are not dropped with the connection. They need not be:
+        every recorded report that carries the role carries both limits (#753).
+        """
+        from ..ecoflow.energy_stream import build_stream_system_soc_limits_payload
+
+        async with self._device_config_lock:
+            if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
+                _LOGGER.debug(
+                    "Stream SoC limits refused for %s: not the main unit",
+                    self.device_tag,
+                )
+                raise StreamNotMainUnit(self.device_tag)
+
+            data = self.data or {}
+            current_charge = as_known_int(data.get("max_charge_soc_pct"))
+            current_discharge = as_known_int(data.get("min_discharge_soc_pct"))
+            if current_charge is None or current_discharge is None:
+                raise DeviceValueNotReported("Stream SoC limits")
+
+            for key, requested in (
+                ("stream_charge_limit", charge),
+                ("stream_discharge_limit", discharge),
+            ):
+                low, high = STREAM_MAIN_SOC_BOUNDS[key]
+                if requested is not None and not low <= requested <= high:
+                    raise ValueError(f"{key} must be {low}..{high}, got {requested}")
+
+            requested_charge = current_charge if charge is None else charge
+            requested_discharge = current_discharge if discharge is None else discharge
+
+            payload = build_stream_system_soc_limits_payload(
+                requested_charge, requested_discharge, self.device_sn
+            )
+            if not await self.async_send_proto_set_command(
+                payload, label="stream_system_soc_limits"
+            ):
+                return False
+            self._seed_device_values(
+                max_charge_soc_pct=requested_charge,
+                min_discharge_soc_pct=requested_discharge,
             )
             return True
 
@@ -1194,6 +1293,33 @@ class SetCommandsMixin(_Base):
             payload = build_stream_ac5000_work_mode_payload(option, self.device_sn)
             return await self.async_send_proto_set_command(
                 payload, label="stream_ac5000_work_mode"
+            )
+
+    async def async_set_stream_work_mode(self, option: str) -> bool:
+        """Write the work mode of a linked Stream system from its main unit (#738).
+
+        The same role check as the system limits, under this unit's own write
+        lock, so a write that queued behind another is judged by the role of
+        the moment it runs. The frame goes to the main unit, addressed to its
+        own serial; the read-back is field 393 of the next report.
+
+        Raises:
+            StreamNotMainUnit: Enhanced Mode off, unloading, or the unit does
+                not report `main`.
+            ValueError: an option that is not a known mode.
+        """
+        from ..ecoflow.energy_stream import build_stream_work_mode_payload
+
+        async with self._device_config_lock:
+            if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
+                _LOGGER.debug(
+                    "Stream work mode refused for %s: not the main unit",
+                    self.device_tag,
+                )
+                raise StreamNotMainUnit(self.device_tag)
+            payload = build_stream_work_mode_payload(option, self.device_sn)
+            return await self.async_send_proto_set_command(
+                payload, label="stream_work_mode"
             )
 
     async def async_set_stream_ac5000_backup_socket(self, turn_on: bool) -> bool:
@@ -2170,6 +2296,85 @@ class SetCommandsMixin(_Base):
                         if previous_identity is not None:
                             self._schedule_armed_identity[state_key] = previous_identity
             return False
+
+    async def async_set_stream_task_enabled(
+        self, slot: int, kind: str, enabled: bool
+    ) -> bool:
+        """Switch one Stream Ultra schedule task on or off from the main unit (#738).
+
+        The entry goes back as the unit last reported it
+        (`stream_task_echo`), with only the on/off flag changed; see
+        `build_stream_task_enabled_payload`. Under this unit's own write
+        lock the role must be `main` right now, the same check as the
+        system limits, so a toggle that queued behind another write is
+        judged by the role of the moment it runs.
+
+        Nothing is seeded: the task list in the shared data changes only by
+        the unit's own report. The switch holds the sent state for its
+        optimistic lock against the stale report right after the send.
+
+        Raises:
+            StreamNotMainUnit: Enhanced Mode off, unloading, or the unit does
+                not report `main`.
+            DeviceValueNotReported: no decoded task list, or no task with
+                this number and kind in it.
+            StreamOnceTaskDatePassed: switch-on of a once task dated
+                STREAM_ONCE_TASK_PAST_DAYS or more days back; nothing is sent.
+            ValueError: the number is listed twice, or the task is one the
+                builder refuses (run-out or unknown repeat).
+        """
+        from ..ecoflow.energy_stream import build_stream_task_enabled_payload
+        from ..ecoflow.parsers.stream_proto import STREAM_TASK_ECHO_KEY
+
+        async with self._device_config_lock:
+            if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
+                _LOGGER.debug(
+                    "Stream task switch refused for %s: not the main unit",
+                    self.device_tag,
+                )
+                raise StreamNotMainUnit(self.device_tag)
+            data = self.data or {}
+            tasks = data.get("scheduled_tasks")
+            echoes = data.get(STREAM_TASK_ECHO_KEY)
+            if not isinstance(tasks, list) or not isinstance(echoes, dict):
+                raise DeviceValueNotReported("scheduled_tasks")
+            listed = [
+                task
+                for task in tasks
+                if isinstance(task, dict) and task.get("slot") == slot
+            ]
+            if not any(task.get("kind") == kind for task in listed):
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            if len(listed) > 1:
+                raise ValueError(f"scheduled task {slot} is listed more than once")
+            reported = echoes.get(slot)
+            if not isinstance(reported, str):
+                raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
+            if enabled is True:
+                self._refuse_past_once_task(listed[0])
+            payload = build_stream_task_enabled_payload(
+                bytes.fromhex(reported), slot, kind, enabled, self.device_sn
+            )
+            return await self.async_send_proto_set_command(
+                payload, label=f"stream_{kind}_task_enabled"
+            )
+
+    @staticmethod
+    def _refuse_past_once_task(task: dict[str, Any]) -> None:
+        """Raise `StreamOnceTaskDatePassed` for a once task dated days back (#738).
+
+        "Today" is the Home Assistant date, never the container's. A task
+        without a decoded date, or with any other repeat, is not judged here.
+        """
+        raw_date = task.get("date")
+        if task.get("repeat") != "once" or not isinstance(raw_date, str):
+            return
+        try:
+            task_date = datetime.date.fromisoformat(raw_date)
+        except ValueError:
+            return
+        if (dt_util.now().date() - task_date).days >= STREAM_ONCE_TASK_PAST_DAYS:
+            raise StreamOnceTaskDatePassed(raw_date)
 
     def _seed_device_values(self, **values: Any) -> None:
         """Record values just sent, in both the store and the snapshot.

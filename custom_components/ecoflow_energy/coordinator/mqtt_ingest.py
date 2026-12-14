@@ -38,6 +38,7 @@ from ..ecoflow.frame_capture import (
     frame_key,
     is_proto_frame,
     sanitize_frame,
+    write_frame_readings,
 )
 from ..ecoflow.parsers.delta import parse_delta_report
 from ..ecoflow.parsers.delta3_http import parse_delta3_http_quota
@@ -465,23 +466,29 @@ class MqttIngestMixin(_Base):
             # Derived before the lock: the key comes out of the payload, and
             # the Paho thread should not hold the lock across that.
             key = frame_key(entry, payload, secrets)
+            # The parsed readings decide whether this frame said something
+            # its message type has never said, which is what keeps a
+            # configuration readback from being thinned away by the
+            # telemetry it arrives among. Values travel with the names
+            # because a setting somebody just moved is a changed value of a
+            # key the type has carried for hours, not a new key.
+            #
+            # Fields the proto binding does not declare count as readings
+            # too. They are absent from `parsed`, so a device whose state
+            # changes sit in such fields (Delta 3 USB, #685) would otherwise
+            # show the novelty test nothing and lose the very frames a repeat
+            # recording is taken for. A frame the parser returned nothing for
+            # still carries them.
+            readings = {**(parsed or {}), **unknown}
+            # A protobuf write or reply is never parsed, so it would be
+            # thinned among the app's periodic writes of its type and the one
+            # rare write of a session lost (#835). The field numbers it
+            # carries are its readings: a field the type has not carried
+            # before makes the frame novel and keeps it. Derived before the
+            # lock for the same reason as the key: it walks the payload.
+            if not readings and entry["format"] == "proto":
+                readings = write_frame_readings(entry["topic"], payload)
             with self._raw_frames_lock:
-                # The parsed readings decide whether this frame said
-                # something its message type has never said, which is what
-                # keeps a configuration readback from being thinned away by
-                # the telemetry it arrives among. Values travel with the
-                # names because a setting somebody just moved is a changed
-                # value of a key the type has carried for hours, not a new
-                # key. A frame the parser did not read - a write, a reply -
-                # passes None and is sampled on arrival alone.
-                #
-                # Fields the proto binding does not declare count as
-                # readings too. They are absent from `parsed`, so a device
-                # whose state changes sit in such fields (Delta 3 USB,
-                # #685) would otherwise show the novelty test nothing and
-                # lose the very frames a repeat recording is taken for. A
-                # frame the parser returned nothing for still carries them.
-                readings = {**(parsed or {}), **unknown}
                 self._raw_frames.add(key, entry, readings=readings or None)
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Raw frame capture failed", exc_info=True)

@@ -1,0 +1,124 @@
+blueprint:
+  name: Charge when power is cheap
+  author: shuette42
+  domain: automation
+  source_url: https://github.com/shuette42/ecoflow-energy-ha/blob/main/blueprints/automation/ecoflow_energy/charge_when_power_is_cheap.yaml
+  homeassistant:
+    min_version: 2025.6.0
+  description: >-
+    Switches the charge schedules you made in the EcoFlow app on when the
+    power price is below your limit, and off again when it is at or above it.
+    The price comes from any price sensor in Home Assistant.
+
+
+    **Devices it fits, in Enhanced Mode:**
+
+    - PowerOcean: the switches Schedule N Enabled.
+
+    - STREAM AC 5000 and STREAM 5000: the switches Scheduled Charge Task N.
+
+    - Stream Ultra (BK11), main unit: the switches Scheduled Charge Task N.
+    A once task dated three or more days back is refused by the unit.
+
+
+    **Devices it does not fit:** a PowerOcean on the Local connection, and
+    a device in Standard Mode. They have no schedule switch this recipe uses.
+
+
+    **Be careful:** a schedule switch acts on whichever task holds that
+    number at that moment. If you delete a task in the app and make a new one,
+    the new task takes over the same switch. Check your schedules in the app
+    before you choose the switches here.
+
+
+    The automation never creates or changes a schedule. It only turns the
+    ones you pick on or off. A switch that is unavailable is left alone, and
+    gets the wanted state when it comes back.
+  input:
+    price_sensor:
+      name: Price sensor
+      description: >-
+        The sensor that shows the current power price. It can come from any
+        integration.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    price_threshold:
+      name: Price threshold
+      description: >-
+        Below this price the schedules are switched on. At this price or
+        above they are switched off. Use the same unit as your price sensor.
+      selector:
+        number:
+          mode: box
+          min: -1000
+          max: 1000
+          step: 0.001
+    schedule_switches:
+      name: Schedule switches
+      description: >-
+        The schedule switches to turn on when the power is cheap and off
+        when it is not.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: ecoflow_energy
+              domain: switch
+mode: restart
+trigger_variables:
+  price_entity: !input price_sensor
+  price_limit: !input price_threshold
+variables:
+  price_entity: !input price_sensor
+  price_limit: !input price_threshold
+  schedule_switches: !input schedule_switches
+triggers:
+  - trigger: numeric_state
+    entity_id: !input price_sensor
+    below: !input price_threshold
+    id: cheap
+  - trigger: template
+    value_template: >-
+      {% set price = states(price_entity) | float(none) %}
+      {{ price is not none and price >= price_limit | float(0) }}
+    id: expensive
+  - trigger: homeassistant
+    event: start
+    id: start
+  # A switch that was unavailable at the price crossing was left alone then.
+  # When it comes back, the wanted state is applied to it.
+  - trigger: state
+    entity_id: !input schedule_switches
+    from:
+      - unavailable
+      - unknown
+    id: came_back
+conditions:
+  - condition: template
+    value_template: "{{ states(price_entity) | float(none) is not none }}"
+actions:
+  - variables:
+      want: >-
+        {{ 'on' if states(price_entity) | float(0) < price_limit | float(0)
+        else 'off' }}
+      to_change: >-
+        {{ schedule_switches
+           | reject('is_state', want)
+           | reject('is_state', ['unavailable', 'unknown'])
+           | list }}
+  - condition: template
+    value_template: "{{ to_change | length > 0 }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ want == 'on' }}"
+        sequence:
+          - action: switch.turn_on
+            target:
+              entity_id: "{{ to_change }}"
+    default:
+      - action: switch.turn_off
+        target:
+          entity_id: "{{ to_change }}"

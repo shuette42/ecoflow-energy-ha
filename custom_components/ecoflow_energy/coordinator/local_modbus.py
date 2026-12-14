@@ -55,6 +55,7 @@ from ..const import (
     LOCAL_MODBUS_HEARTBEAT_LAPSE_S,
     LOCAL_MODBUS_OUTAGE_NOTICE_S,
     LOCAL_MODBUS_POLL_INTERVAL_S,
+    LOCAL_MODBUS_WARNING_DELAY_S,
 )
 from ..ecoflow.const import device_log_tag, get_device_name
 from ..ecoflow.modbus_local import (
@@ -256,6 +257,8 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # becomes unavailable, so the next answer is checked again.
         self._identity_verified: bool = False
         self._mismatch_warned: bool = False
+        self._refusal_warned: bool = False
+        self._silence_warned: bool = False
         self._device_available: bool = True
         # When the device turned unavailable (``_monotonic`` seconds) and
         # whether this run raised the outage notice for that outage. In memory
@@ -1039,14 +1042,28 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 f"Local Modbus device {self.device_tag} not reachable: {err}"
             ) from err
 
-        if isinstance(err, _SerialMismatchError) and not self._mismatch_warned:
-            # A configuration problem the user must act on, so it is worth a
-            # WARNING, once. The first poll of an entry takes the UpdateFailed
-            # path above, which Home Assistant reports itself.
-            self._mismatch_warned = True
+        if isinstance(err, _SerialMismatchError):
+            if not self._mismatch_warned:
+                # A configuration problem the user must act on, so it is worth a
+                # WARNING, once. The first poll of an entry takes the UpdateFailed
+                # path above, which Home Assistant reports itself.
+                self._mismatch_warned = True
+                _LOGGER.warning(
+                    "Local Modbus %s: %s. Check host, port and unit id, or remove "
+                    "the entry and add it again for the right device",
+                    self.device_tag,
+                    err,
+                )
+        elif (
+            isinstance(err, ModbusExceptionResponse)
+            and self._consecutive_failures >= LOCAL_MODBUS_FAILURES_UNAVAILABLE
+            and not self._refusal_warned
+        ):
+            self._refusal_warned = True
             _LOGGER.warning(
-                "Local Modbus %s: %s. Check host, port and unit id, or remove "
-                "the entry and add it again for the right device",
+                "Local Modbus device %s rejected a read (%s). The register "
+                "map may have changed with a firmware update. If this "
+                "continues, report it with the diagnostics download",
                 self.device_tag,
                 err,
             )
@@ -1062,23 +1079,12 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._device_available = False
             # Whatever answers next is checked against the entry's serial again.
             self._identity_verified = False
-            if isinstance(err, ModbusExceptionResponse):
-                _LOGGER.warning(
-                    "Local Modbus device %s rejected a read (%s). The register "
-                    "map may have changed with a firmware update. If this "
-                    "continues, report it with the diagnostics download",
-                    self.device_tag,
-                    err,
-                )
-            elif not isinstance(err, _SerialMismatchError):
-                _LOGGER.warning(
-                    "Local Modbus device %s is not answering (%s). Check that "
-                    "Modbus is enabled on the device (EcoFlow support enables "
-                    "it) and that no other Modbus client holds its single "
-                    "connection",
-                    self.device_tag,
-                    err,
-                )
+            _LOGGER.debug(
+                "Local Modbus device %s marked unavailable (%d failures in a row): %s",
+                self.device_tag,
+                self._consecutive_failures,
+                err,
+            )
         else:
             _LOGGER.debug(
                 "Local Modbus device %s still not answering (%d in a row): %s",
@@ -1092,8 +1098,23 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # WARNING above already names what to check; the outage clock
             # stays off until the device is silent again.
             self._unavailable_since = None
-        elif not self._device_available and self._unavailable_since is None:
-            self._unavailable_since = _monotonic()
+        elif not self._device_available:
+            now = _monotonic()
+            if self._unavailable_since is None:
+                self._unavailable_since = now
+            if (
+                not self._silence_warned
+                and now - self._unavailable_since >= LOCAL_MODBUS_WARNING_DELAY_S
+            ):
+                self._silence_warned = True
+                _LOGGER.warning(
+                    "Local Modbus device %s is not answering (%s). Check that "
+                    "Modbus is enabled on the device (EcoFlow support enables "
+                    "it) and that no other Modbus client holds its single "
+                    "connection",
+                    self.device_tag,
+                    err,
+                )
         self._sync_outage_notice()
         # Keep serving the last data: before the threshold so entities do not
         # flicker, after it because availability alone carries the state.
@@ -1102,9 +1123,12 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _handle_success(self) -> None:
         """Reset the failure count and restore availability."""
         recovered = not self._device_available
+        warned = self._silence_warned or self._mismatch_warned or self._refusal_warned
         self._consecutive_failures = 0
         self._device_available = True
         self._mismatch_warned = False
+        self._refusal_warned = False
+        self._silence_warned = False
         self.last_poll_ok = True
         self.last_poll_time = dt_util.utcnow()
         self.last_error = None
@@ -1116,8 +1140,10 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ir.async_delete_issue(self.hass, DOMAIN, self._outage_notice_id())
         self._outage_notice_stale_check = False
         self._outage_notice_raised = False
-        if recovered:
+        if warned:
             _LOGGER.info("Local Modbus device %s is answering again", self.device_tag)
+        elif recovered:
+            _LOGGER.debug("Local Modbus device %s is answering again", self.device_tag)
 
     def _notice_id(self, key: str) -> str:
         """Return the repairs issue id of ``key``; the entry id, never the serial."""

@@ -1,0 +1,410 @@
+blueprint:
+  name: Surplus solar to the car
+  author: shuette42
+  domain: automation
+  source_url: https://github.com/shuette42/ecoflow-energy-ha/blob/main/blueprints/automation/ecoflow_energy/surplus_solar_to_the_car.yaml
+  homeassistant:
+    min_version: 2025.6.0
+  description: >-
+    Charges your car from the solar power your PowerOcean has left over. It
+    starts the wallbox when the surplus is big enough for a while, adjusts the
+    charging current every 30 seconds when your wallbox has a current number,
+    and stops the wallbox when the surplus is gone for a while.
+
+
+    This blueprint is a template, not a measured setup. The thresholds are
+    starting points with reasons behind them, not values watched on a real
+    charging car. Run it once with your own wallbox, watch the first charge,
+    and change the thresholds to fit.
+
+
+    **Devices it fits:** a PowerOcean with account sign-in (readings every 3
+    seconds), a three-phase PowerOcean on the Local connection (every 2
+    seconds) and a PowerOcean on developer keys (every 30 seconds, so the
+    current follows clouds a step late). The wallbox is one that has a switch
+    in Home Assistant to start and stop charging.
+
+
+    **Do not use it with an EcoFlow PowerPulse.** The PowerOcean drives a
+    PowerPulse itself. Use the Solar Surplus Threshold number instead.
+
+
+    The automation writes nothing to an EcoFlow device. It only reads four
+    PowerOcean sensors and controls your wallbox. To turn it off, turn off the
+    automation. If you turn it off while the car is charging, the wallbox stays
+    as it is: the charge goes on and nothing adjusts or stops it any more. Stop
+    the wallbox yourself in that case.
+
+
+    After a restart of Home Assistant, or a reload of automations, a car that
+    is charging with the budget already below the stop threshold is stopped
+    once the stop delay has passed.
+
+
+    The car's budget is the power the PowerOcean exports, plus the power the
+    home battery takes once its charge is at or above the hand-over level,
+    plus what the car draws now. With less than 300 W of solar power the
+    budget is zero.
+  input:
+    powerocean_readings:
+      name: PowerOcean readings
+      icon: mdi:solar-power
+      collapsed: false
+      input:
+        grid_export_power:
+          name: Grid Export Power
+          description: The sensor Grid Export Power of your PowerOcean.
+          selector:
+            entity:
+              filter:
+                - integration: ecoflow_energy
+                  domain: sensor
+                  device_class: power
+        battery_charge_power:
+          name: Battery Charge Power
+          description: The sensor Battery Charge Power of your PowerOcean.
+          selector:
+            entity:
+              filter:
+                - integration: ecoflow_energy
+                  domain: sensor
+                  device_class: power
+        battery_soc:
+          name: Battery SOC
+          description: The sensor Battery SOC of your PowerOcean.
+          selector:
+            entity:
+              filter:
+                - integration: ecoflow_energy
+                  domain: sensor
+                  device_class: battery
+        solar_power:
+          name: Solar Power
+          description: The sensor Solar Power of your PowerOcean.
+          selector:
+            entity:
+              filter:
+                - integration: ecoflow_energy
+                  domain: sensor
+                  device_class: power
+    wallbox:
+      name: Your wallbox
+      icon: mdi:ev-station
+      collapsed: false
+      input:
+        wallbox_power:
+          name: Wallbox charging power
+          description: The sensor that shows how much power the wallbox draws now.
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: power
+        wallbox_switch:
+          name: Wallbox charging switch
+          description: The switch that starts and stops charging.
+          selector:
+            entity:
+              filter:
+                - domain: switch
+        wallbox_current:
+          name: Wallbox charging current (optional)
+          description: >-
+            The number that sets the charging current in amperes. Leave it
+            empty if your wallbox has none. Then the wallbox is only started
+            and stopped, and the current is not adjusted.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: number
+    tuning:
+      name: Thresholds and timing
+      icon: mdi:tune
+      collapsed: true
+      input:
+        handover_soc:
+          name: Battery hand-over level
+          description: >-
+            From this battery level up, the car may also take the power the
+            home battery is charging with. Below it, the car only gets what
+            would be exported.
+          default: 80
+          selector:
+            number:
+              mode: box
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+        watts_per_ampere:
+          name: Watts per ampere
+          description: About 230 for a single-phase wallbox and about 690 for a three-phase one.
+          default: 690
+          selector:
+            number:
+              mode: box
+              min: 100
+              max: 800
+              step: 10
+              unit_of_measurement: W
+        start_threshold:
+          name: Start threshold
+          description: >-
+            The car starts when the budget stays at or above this power. A
+            wallbox cannot charge below 6 A, so use that power plus a margin.
+            About 4400 W for three phases, about 1600 W for one.
+          default: 4400
+          selector:
+            number:
+              mode: box
+              min: 500
+              max: 20000
+              step: 100
+              unit_of_measurement: W
+        stop_threshold:
+          name: Stop threshold
+          description: >-
+            The car stops when the budget stays below this power. Keep it
+            lower than the start threshold. About 3800 W for three phases,
+            about 1200 W for one.
+          default: 3800
+          selector:
+            number:
+              mode: box
+              min: 500
+              max: 20000
+              step: 100
+              unit_of_measurement: W
+        min_current:
+          name: Minimum current
+          description: The lowest charging current to set. The charging standard allows 6 A.
+          default: 6
+          selector:
+            number:
+              mode: box
+              min: 6
+              max: 32
+              step: 1
+              unit_of_measurement: A
+        max_current:
+          name: Maximum current
+          description: The highest charging current to set.
+          default: 16
+          selector:
+            number:
+              mode: box
+              min: 6
+              max: 32
+              step: 1
+              unit_of_measurement: A
+        start_delay:
+          name: Start delay
+          description: >-
+            How many minutes the budget must stay above the start threshold
+            before the car starts. Do not go below 1.
+          default: 3
+          selector:
+            number:
+              mode: box
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: min
+        stop_delay:
+          name: Stop delay
+          description: >-
+            How many minutes the budget must stay below the stop threshold
+            before the car stops. A longer delay rides out clouds.
+          default: 5
+          selector:
+            number:
+              mode: box
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: min
+# Queued, so a stop that fires while a regulate run is inside a slow
+# number.set_value is held and run next instead of being dropped. "max" counts
+# the running and the queued runs together, and a regulate tick drops itself
+# while another run is busy (see the conditions), so the room is for the edges.
+mode: queued
+max: 10
+max_exceeded: silent
+trigger_variables:
+  export_entity: !input grid_export_power
+  charge_entity: !input battery_charge_power
+  soc_entity: !input battery_soc
+  solar_entity: !input solar_power
+  car_entity: !input wallbox_power
+  handover: !input handover_soc
+  start_w: !input start_threshold
+  stop_w: !input stop_threshold
+variables:
+  export_entity: !input grid_export_power
+  charge_entity: !input battery_charge_power
+  soc_entity: !input battery_soc
+  solar_entity: !input solar_power
+  car_entity: !input wallbox_power
+  wallbox_switch_entity: !input wallbox_switch
+  current_entity: !input wallbox_current
+  handover: !input handover_soc
+  watts_per_ampere: !input watts_per_ampere
+  min_a: !input min_current
+  max_a: !input max_current
+  stop_w: !input stop_threshold
+  stop_delay_min: !input stop_delay
+  has_current: "{{ (current_entity or '') | length > 0 }}"
+  # The car's budget is written four times and the copies must stay identical:
+  # here, in the start and the stop trigger below, and in "Check the stop after
+  # a restart". A change to one is a change to all four (a test compares them).
+  budget: >-
+    {% set solar = states(solar_entity) | float(0) %}
+    {% set export = states(export_entity) | float(0) %}
+    {% set charge = states(charge_entity) | float(0) %}
+    {% set soc = states(soc_entity) | float(0) %}
+    {% set car = states(car_entity) | float(0) %}
+    {% if solar < 300 %}0{% else %}
+    {{ (export + (charge if soc >= handover | float(80) else 0) + car) | round(0) }}
+    {% endif %}
+triggers:
+  - trigger: template
+    value_template: >-
+      {% set solar = states(solar_entity) | float(0) %}
+      {% set export = states(export_entity) | float(0) %}
+      {% set charge = states(charge_entity) | float(0) %}
+      {% set soc = states(soc_entity) | float(0) %}
+      {% set car = states(car_entity) | float(0) %}
+      {% set budget = 0 if solar < 300 else export + (charge if soc >= handover | float(80) else 0) + car %}
+      {{ budget >= start_w | float(0) }}
+    for:
+      minutes: !input start_delay
+    id: start
+  - trigger: template
+    value_template: >-
+      {% set solar = states(solar_entity) | float(0) %}
+      {% set export = states(export_entity) | float(0) %}
+      {% set charge = states(charge_entity) | float(0) %}
+      {% set soc = states(soc_entity) | float(0) %}
+      {% set car = states(car_entity) | float(0) %}
+      {% set budget = 0 if solar < 300 else export + (charge if soc >= handover | float(80) else 0) + car %}
+      {{ budget < stop_w | float(0) }}
+    for:
+      minutes: !input stop_delay
+    id: stop
+  - trigger: time_pattern
+    seconds: "/30"
+    id: regulate
+  # A template trigger with "for" only fires on a change. After a restart or a
+  # reload of the automation with the car already charging below the stop
+  # threshold there is no change, so these two check the stop once.
+  - trigger: homeassistant
+    event: start
+    id: restart
+  - trigger: event
+    event_type: automation_reloaded
+    id: restart
+# The 30 second tick only counts as a run while there is something to regulate
+# and no other run of this automation is busy ("current" counts the running
+# and the queued runs), so a stuck run never builds a queue of ticks. The
+# switch is read with is_state, which stays quiet while the entity is missing.
+conditions:
+  - condition: or
+    conditions:
+      - condition: not
+        conditions:
+          - condition: trigger
+            id: regulate
+      - condition: and
+        conditions:
+          - condition: template
+            value_template: "{{ is_state(wallbox_switch_entity, 'on') }}"
+          - condition: template
+            value_template: "{{ has_current and has_value(current_entity) }}"
+          - condition: template
+            value_template: "{{ not this or this.attributes.current | int(0) == 0 }}"
+actions:
+  - choose:
+      - alias: Start charging
+        conditions:
+          - condition: trigger
+            id: start
+          - condition: state
+            entity_id: !input wallbox_switch
+            state: "off"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ has_current }}"
+            then:
+              - action: number.set_value
+                target:
+                  entity_id: !input wallbox_current
+                data:
+                  value: "{{ min_a | int(6) }}"
+          - action: switch.turn_on
+            target:
+              entity_id: !input wallbox_switch
+      - alias: Stop charging
+        conditions:
+          - condition: trigger
+            id: stop
+          - condition: state
+            entity_id: !input wallbox_switch
+            state: "on"
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: !input wallbox_switch
+      - alias: Check the stop after a restart
+        conditions:
+          - condition: trigger
+            id: restart
+          # Only a wallbox that is not off is worth waiting for. On,
+          # unavailable and unknown still enter: right after a start the
+          # switch may not be ready yet.
+          - condition: template
+            value_template: "{{ not is_state(wallbox_switch_entity, 'off') }}"
+          - condition: template
+            value_template: "{{ budget | float(0) < stop_w | float(0) }}"
+        sequence:
+          - delay:
+              minutes: "{{ stop_delay_min | int(5) }}"
+          - variables:
+              fresh_budget: >-
+                {% set solar = states(solar_entity) | float(0) %}
+                {% set export = states(export_entity) | float(0) %}
+                {% set charge = states(charge_entity) | float(0) %}
+                {% set soc = states(soc_entity) | float(0) %}
+                {% set car = states(car_entity) | float(0) %}
+                {% if solar < 300 %}0{% else %}
+                {{ (export + (charge if soc >= handover | float(80) else 0) + car) | round(0) }}
+                {% endif %}
+          - condition: template
+            value_template: "{{ is_state(wallbox_switch_entity, 'on') }}"
+          - condition: template
+            value_template: "{{ fresh_budget | float(0) < stop_w | float(0) }}"
+          - action: switch.turn_off
+            target:
+              entity_id: !input wallbox_switch
+      - alias: Follow the budget
+        conditions:
+          - condition: trigger
+            id: regulate
+          - condition: state
+            entity_id: !input wallbox_switch
+            state: "on"
+          - condition: template
+            value_template: "{{ has_current }}"
+        sequence:
+          - variables:
+              target_a: >-
+                {{ [max_a | int(16), [min_a | int(6), (budget | float(0) / watts_per_ampere | float(690)) | int] | max] | min }}
+          - condition: template
+            value_template: >-
+              {{ target_a != (states(current_entity) | float(0) | int) }}
+          - action: number.set_value
+            target:
+              entity_id: !input wallbox_current
+            data:
+              value: "{{ target_a }}"

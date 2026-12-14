@@ -79,6 +79,7 @@ Current field notes from dump analysis:
 
 from __future__ import annotations
 
+import datetime
 import struct
 from math import isfinite
 from typing import Any
@@ -94,6 +95,11 @@ _FLOAT_ZERO_EPS = 1e-6
 _FIELD_WORK_MODE = 393
 _FIELD_TASK_LIST = 584
 _WORK_MODE_KEY = "work_mode"
+# Per task slot, the field 584 entry as the unit last reported it (hex), from
+# the same list as `scheduled_tasks`: what a task switch sends back unchanged
+# (#738). No entity reads it, and it stays out of the list entries so the
+# task list sensor is unchanged. None while the list is unknown.
+STREAM_TASK_ECHO_KEY = "stream_task_echo"
 # Sub-field number of field 393 -> mode. Anything else decodes to None.
 _WORK_MODES = {1: "self_powered", 2: "custom", 4: "ai_mode"}
 _SLOT_MINUTES = 30
@@ -287,8 +293,8 @@ _GRID_CONNECTION_STATE = {
 
 # Field 990 values. In two recordings of one group exactly one unit reported 1,
 # and the app sent the system settings to it (#753). 0 is `ELECTION` in the
-# app's enum, seen only on a chained Stream AC Pro; reading it as "not leading"
-# is an assumption.
+# app's enum, recorded on BK11, BK31 and BK61; reading it as "not leading" is
+# an assumption.
 _LINKED_SYSTEM_ROLE = {
     0: "not_leading",
     1: "main",
@@ -466,6 +472,22 @@ def _unit_values(raw: bytes) -> tuple[bytes | None, dict[int, int]]:
     return serial, values
 
 
+def _decode_task_date(value: int) -> str | None:
+    """Return the date a once task carries in field 9 as ``YYYY-MM-DD`` (#738).
+
+    The value packs ``year << 9 | month << 5 | day``. It is the day the task
+    was made, not the day it runs. A value that is not a real calendar date, or
+    a year outside 2000 to 2099, is not a date: the entry then carries none.
+    """
+    year, month, day = value >> 9, (value >> 5) & 0xF, value & 0x1F
+    if not 2000 <= year <= 2099:
+        return None
+    try:
+        return datetime.date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
 def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
     """Decode one entry of field 584, or None when it does not decode.
 
@@ -528,6 +550,10 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
         entry["weekdays"] = [
             day for bit, day in enumerate(_WEEKDAYS) if mask & (1 << bit)
         ]
+    if repeat == "once" and 9 in flags:
+        task_date = _decode_task_date(flags[9])
+        if task_date is not None:
+            entry["date"] = task_date
     if is_charge:
         own = matches[0] if len(matches) == 1 else {}
         entry["source"] = "grid" if grid else "solar_only"
@@ -539,9 +565,16 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
     return entry
 
 
-def _decode_task_list(raw: bytes, device_sn: str | None) -> list[dict[str, Any]] | None:
-    """Decode the entries of one field 584, None if any entry does not decode."""
+def _decode_task_list(
+    raw: bytes, device_sn: str | None
+) -> tuple[list[dict[str, Any]], dict[int, str]] | None:
+    """Decode the entries of one field 584, None if any entry does not decode.
+
+    Returns the decoded tasks and, per slot, the entry's bytes as hex: what a
+    task switch sends back unchanged (`STREAM_TASK_ECHO_KEY`).
+    """
     tasks: list[dict[str, Any]] = []
+    echo: dict[int, str] = {}
     try:
         for number, wire_type, value in _iter_fields(raw, strict=True):
             if number != 1:
@@ -552,9 +585,10 @@ def _decode_task_list(raw: bytes, device_sn: str | None) -> list[dict[str, Any]]
             if task is None:
                 return None
             tasks.append(task)
+            echo[task["slot"]] = bytes(value).hex()
     except (IndexError, ValueError):
         return None
-    return tasks
+    return tasks, echo
 
 
 def _decode_status_extras(pdata: bytes, device_sn: str | None) -> dict[str, Any]:
@@ -565,6 +599,7 @@ def _decode_status_extras(pdata: bytes, device_sn: str | None) -> dict[str, Any]
     """
     extras: dict[str, Any] = {}
     tasks: list[dict[str, Any]] | None = []
+    echo: dict[int, str] | None = {}
     saw_list = False
 
     try:
@@ -581,10 +616,15 @@ def _decode_status_extras(pdata: bytes, device_sn: str | None) -> dict[str, Any]
         elif field_num == _FIELD_TASK_LIST:
             saw_list = True
             part = _decode_task_list(raw, device_sn)
-            tasks = None if part is None or tasks is None else tasks + part
+            if part is None or tasks is None or echo is None:
+                tasks = echo = None
+            else:
+                tasks = tasks + part[0]
+                echo = {**echo, **part[1]}
 
     if saw_list:
         extras[TASK_LIST_KEY] = tasks
+        extras[STREAM_TASK_ECHO_KEY] = echo
     return extras
 
 

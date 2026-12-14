@@ -153,6 +153,28 @@ def test_wait_reason_survives_needs_info_but_not_a_claim(board):
         bw.set_field(434, "Wartet auf", "Release")
 
 
+def test_a_wait_reason_the_next_sync_would_overwrite_is_refused(board):
+    # waiting-release fixes the wait on the release: any other value is undone.
+    fake = board(["waiting-release"])
+    with pytest.raises(RuntimeError, match="change the label"):
+        bw.set_field(434, "Wartet auf", "Hardwaredaten")
+    assert fake.writes == []
+    # needs-info alone turns a leftover Release into the reporter.
+    fake = board(["needs-info"])
+    with pytest.raises(RuntimeError, match="change the label"):
+        bw.set_field(434, "Wartet auf", "Release")
+    assert fake.writes == []
+
+
+def test_a_wait_reason_the_labels_agree_with_is_written(board):
+    fake = board(["waiting-release"])
+    bw.set_field(434, "Wartet auf", "Release")
+    assert fake.writes[0]["value"] == {"singleSelectOptionId": "W_R"}
+    fake = board(["bug"])  # no label decides: a hand-set Release stays
+    bw.set_field(434, "Wartet auf", "Release")
+    assert fake.writes[0]["value"] == {"singleSelectOptionId": "W_R"}
+
+
 def test_closed_issue_is_refused(board):
     fake = board(["bug"], state="CLOSED")
     with pytest.raises(RuntimeError, match="closed"):
