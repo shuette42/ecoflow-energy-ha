@@ -10,7 +10,7 @@ Five serial prefixes, one device: `RE11` for the 10 kW unit, `RE17` for the 12 k
 
 `RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone; no frame from an `RE17` exists yet, so if you own one, a note either way is welcome.
 
-Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. No write frame for any other Ocean 2 setting has been observed, so there are no other controls, and the `RE17` and `RE42` have none at all.
+Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE17` and `RE42` have no controls at all.
 
 Battery modules are read as well: 12 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
 
