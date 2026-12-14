@@ -94,7 +94,7 @@ if TYPE_CHECKING:
     from ..ecoflow.cloud_http import EcoFlowHTTPQuota
     from ..ecoflow.cloud_mqtt import EcoFlowMQTTClient
     from ..ecoflow.iot_api import IoTApiClient
-    from .set_commands import _Ocean2Write, _PendingGroupedChargeWrite
+    from .set_commands import _GroupedChargeWrites, _Ocean2Write
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -180,7 +180,7 @@ class EcoFlowDeviceCoordinator(
         device_info: dict[str, Any],
         *,
         stream_task_lock: asyncio.Lock | None = None,
-        stream_charge_writes: dict[int, _PendingGroupedChargeWrite] | None = None,
+        stream_charge_writes: _GroupedChargeWrites | None = None,
     ) -> None:
         """Initialize the coordinator."""
         self.device_sn: str = device_info["sn"]

@@ -99,6 +99,11 @@ class _PendingGroupedChargeWrite:
     sent_at: float = 0.0
 
 
+# Independent groups in one entry may use the same task number. Membership
+# identifies the group even if a report reorders the units or changes watts.
+_GroupedChargeWrites = dict[tuple[int, frozenset[str]], _PendingGroupedChargeWrite]
+
+
 # Ocean 2 read-back (Backup Reserve, PLAN-151; Storm Guard, PLAN-192). The read
 # before a reserve write waits at most 5 s for a get-all answer; the follow-up
 # requests go out 8 s and 30 s after either write and the pre-write value comes
@@ -2017,9 +2022,11 @@ class SetCommandsMixin(_Base):
           the owner's schedule moves. That is what the app does, task by task,
           on every edit.
         - No task of this kind at all: a whole-day task is added.
-        - Either way, a single whole-day task of the other kind, the shape only
-          this integration writes, is removed first. Two whole-day tasks
-          overlap and the device then acts on neither: on 2026-08-08 it sat at
+        - A grouped charge edit never deletes a discharge task. Refuse the
+          edit if both would be active with a whole-day discharge task.
+        - For single-unit writes, a single whole-day task of the other kind,
+          the shape only this integration writes, is removed first. Two whole-day
+          tasks overlap and the device then acts on neither: on 2026-08-08 it sat at
           its 200 W base output under exactly that pair. A task of the other
           kind with the owner's own window is never removed: an update keeps
           its window and so cannot create an overlap, and an add next to it is
@@ -2061,7 +2068,10 @@ class SetCommandsMixin(_Base):
                 payload, pending = self._build_stream_ac5000_task_update(
                     kind, power_w, data
                 )
-                if other_slot is not None and pending is None:
+                if pending is not None:
+                    if pending.enabled and other_count:
+                        self._check_grouped_charge_discharge_conflict(data)
+                elif other_slot is not None:
                     self._check_pending_grouped_charge_write(other_slot, data)
                     if not await self._remove_stream_ac5000_task(other, other_slot):
                         return False
@@ -2086,8 +2096,7 @@ class SetCommandsMixin(_Base):
             if kind == "charge":
                 # A stale list may omit the entire group and suggest a
                 # different free slot. Check before adding a singleton.
-                for pending_slot in tuple(self._stream_charge_writes):
-                    self._check_pending_grouped_charge_write(pending_slot, data)
+                self._check_pending_grouped_charge_write(None, data)
             else:
                 self._check_pending_grouped_charge_write(new_slot, data)
             if other_slot is not None:
@@ -2476,6 +2485,37 @@ class SetCommandsMixin(_Base):
                 mode,
             )
 
+    @staticmethod
+    def _check_grouped_charge_discharge_conflict(data: dict[str, Any]) -> None:
+        """Never delete another task to edit a shared charge task's power."""
+        from ..ecoflow.stream_ac5000_commands import MINUTES_PER_DAY
+
+        # A second discharge task clears the flat setpoint fields. Check
+        # each reported window even when there is no single editable slot.
+        for task in data["scheduled_tasks"]:
+            if not isinstance(task, dict):
+                raise DeviceValueNotReported("scheduled tasks")
+            if task.get("kind") != "discharge":
+                continue
+            slot = task.get("slot")
+            echo = data["scheduled_task_echo"].get(slot)
+            if (
+                not isinstance(echo, dict)
+                or echo.get("start_min") is None
+                or echo.get("end_min") is None
+            ):
+                raise DeviceValueNotReported("scheduled discharge task window")
+            if echo["start_min"] != 0 or echo["end_min"] != MINUTES_PER_DAY - 1:
+                continue
+            # A switch can optimistically show OFF before the device agrees.
+            if slot == data.get("scheduled_discharge_task_slot"):
+                if data.get("scheduled_discharge_enabled") is not False:
+                    raise ScheduleTaskConflict("charge")
+                if task.get("enabled") is not False:
+                    raise DeviceValueNotReported("scheduled discharge task readback")
+            elif task.get("enabled") is not False:
+                raise ScheduleTaskConflict("charge")
+
     def _stream_ac5000_whole_day_slot(
         self, kind: str, data: dict[str, Any]
     ) -> int | None:
@@ -2540,7 +2580,8 @@ class SetCommandsMixin(_Base):
                     raise cancellation from exc
                 raise
         if sent:
-            self._stream_charge_writes[pending.slot] = replace(
+            group = frozenset(member.serial for member in pending.members)
+            self._stream_charge_writes[pending.slot, group] = replace(
                 pending, sent_at=time.monotonic()
             )
         return sent, cancellation
@@ -2548,18 +2589,20 @@ class SetCommandsMixin(_Base):
     def _check_pending_grouped_charge_write(
         self, slot: int | None, data: dict[str, Any]
     ) -> None:
-        """Refuse an edit based on stale data during the passive hold."""
-        if (
-            slot is None
-            or (pending := self._stream_charge_writes.get(slot)) is None
-            or all(member.serial != self.device_sn for member in pending.members)
-        ):
-            return
-        if time.monotonic() - pending.sent_at >= STREAM_GROUPED_CHARGE_HOLD_S:
-            del self._stream_charge_writes[slot]
-            return
+        """Check this unit's slot, or all its slots before a charge ADD."""
+        now = time.monotonic()
+        for key, pending in tuple(self._stream_charge_writes.items()):
+            if now - pending.sent_at >= STREAM_GROUPED_CHARGE_HOLD_S:
+                del self._stream_charge_writes[key]
+                continue
+            pending_slot, group = key
+            if self.device_sn in group and (slot is None or slot == pending_slot):
+                self._require_grouped_charge_report(pending, data)
 
-        task = self._stream_ac5000_charge_task(data, slot)
+    def _require_grouped_charge_report(
+        self, pending: _PendingGroupedChargeWrite, data: dict[str, Any]
+    ) -> None:
+        task = self._stream_ac5000_charge_task(data, pending.slot)
         if self._stream_charge_report_at >= pending.sent_at and task is not None:
             entry, echo = task
             # Compare the reported task rather than the optimistic entity

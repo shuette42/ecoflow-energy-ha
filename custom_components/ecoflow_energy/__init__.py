@@ -57,7 +57,7 @@ from .device_probe import (
 from .ecoflow.const import device_log_tag
 
 if TYPE_CHECKING:
-    from .coordinator.set_commands import _PendingGroupedChargeWrite
+    from .coordinator.set_commands import _GroupedChargeWrites
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -562,7 +562,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
     coordinators: dict[str, EcoFlowDeviceCoordinator] = {}
     # Linked STREAM units can edit the same scheduled task through this entry.
     stream_task_lock = asyncio.Lock()
-    stream_charge_writes: dict[int, _PendingGroupedChargeWrite] = {}
+    stream_charge_writes: _GroupedChargeWrites = {}
 
     is_enhanced = entry.data.get(CONF_MODE) == MODE_ENHANCED
     enhanced_count = len(devices) if is_enhanced else 0

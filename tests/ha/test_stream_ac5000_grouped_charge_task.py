@@ -21,6 +21,7 @@ from custom_components.ecoflow_energy.const import DOMAIN
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
 from custom_components.ecoflow_energy.coordinator.set_commands import (
     STREAM_GROUPED_CHARGE_HOLD_S,
+    _GroupedChargeWrites,
     _PendingGroupedChargeWrite,
 )
 from custom_components.ecoflow_energy.ecoflow.proto_encoding import (
@@ -37,6 +38,7 @@ UNIT_A = "ES21TEST00000001"
 UNIT_B = "ES21TEST00000002"
 UNIT_C = "ES21TEST00000003"
 SLOT = 1
+GROUP_KEY = (SLOT, frozenset((UNIT_A, UNIT_B)))
 DAY = 1037584
 MEMBERS = ((UNIT_A, 95, 1500), (UNIT_B, 82, 1700))
 
@@ -76,12 +78,12 @@ def _readback(
     return _task_reply(tasks, seq)
 
 
-def _discharge_task(slot: int, repeat: int = 1) -> bytes:
+def _discharge_task(slot: int, repeat: int = 1, *, enabled: bool = True) -> bytes:
     return encode_field_bytes(
         1,
         encode_field_varint(1, 2)
         + encode_field_varint(2, slot)
-        + encode_field_varint(3, 1)
+        + encode_field_varint(3, int(enabled))
         + encode_field_varint(5, repeat)
         + encode_field_bytes(7, encode_varint(1439 << 16))
         + encode_field_bytes(9, encode_field_varint(1, 600)),
@@ -121,7 +123,7 @@ def _unit(
     serial: str,
     payload: bytes,
     lock: asyncio.Lock,
-    writes: dict[int, _PendingGroupedChargeWrite],
+    writes: _GroupedChargeWrites,
 ) -> EcoFlowDeviceCoordinator:
     unit = EcoFlowDeviceCoordinator(
         hass,
@@ -142,7 +144,7 @@ def _pair(
 ) -> tuple[EcoFlowDeviceCoordinator, EcoFlowDeviceCoordinator]:
     entry.add_to_hass(hass)
     lock = asyncio.Lock()
-    writes: dict[int, _PendingGroupedChargeWrite] = {}
+    writes: _GroupedChargeWrites = {}
     return (
         _unit(hass, entry, UNIT_A, payload, lock, writes),
         _unit(hass, entry, UNIT_B, payload, lock, writes),
@@ -366,7 +368,9 @@ async def test_matching_report_allows_only_the_unit_that_received_it(
     _sender(first).side_effect = slow_publish
     await first_number.async_set_native_value(1200)
     assert first._stream_charge_writes is second._stream_charge_writes
-    assert isinstance(first._stream_charge_writes[SLOT], _PendingGroupedChargeWrite)
+    assert isinstance(
+        first._stream_charge_writes[GROUP_KEY], _PendingGroupedChargeWrite
+    )
 
     with pytest.raises(HomeAssistantError) as err:
         await second_number.async_set_native_value(1400)
@@ -494,7 +498,7 @@ async def test_a_failed_follow_up_keeps_the_previous_peer_guard(
 ) -> None:
     first, second = _pair(hass, enhanced_config_entry, _readback())
     await _switch(first).async_turn_on()
-    pending = first._stream_charge_writes[SLOT]
+    pending = first._stream_charge_writes[GROUP_KEY]
 
     stream_clock(101.0)
     _apply(first, _readback(enabled=True))
@@ -502,7 +506,7 @@ async def test_a_failed_follow_up_keeps_the_previous_peer_guard(
     _sender(first).return_value = False
     assert not await first.async_set_stream_ac5000_task_power("charge", 1200)
     assert _write(first)[1] == _settings(((UNIT_A, 95, 1200), MEMBERS[1]))
-    assert second._stream_charge_writes[SLOT] is pending
+    assert second._stream_charge_writes[GROUP_KEY] is pending
 
     number = _number(second, "scheduled_charge_power_w")
     with pytest.raises(HomeAssistantError) as err:
@@ -606,7 +610,7 @@ async def test_cancelled_group_edit_settles_publication_before_peer_can_write(
                 await asyncio.wait_for(peer_edit, timeout=2)
             _assert_not_ready(err)
             _sender(second).assert_not_awaited()
-            assert SLOT in second._stream_charge_writes
+            assert GROUP_KEY in second._stream_charge_writes
 
             stream_clock(102.0)
             await _push(second, _readback(enabled=enabled, members=members))
@@ -748,7 +752,9 @@ async def test_empty_peer_list_does_not_add_charge_at_a_different_slot_during_ho
     grouped_slot = SLOT + 1
     first, second = _pair(hass, enhanced_config_entry, _readback(slot=grouped_slot))
     await _number(first, "scheduled_charge_power_w").async_set_native_value(1200)
-    assert set(first._stream_charge_writes) == {grouped_slot}
+    assert set(first._stream_charge_writes) == {
+        (grouped_slot, frozenset((UNIT_A, UNIT_B)))
+    }
 
     stream_clock(101.0)
     await _push(second, _task_reply(b"", seq=2))
@@ -784,6 +790,103 @@ async def test_empty_peer_list_does_not_add_charge_at_a_different_slot_during_ho
     _assert_no_get(first, second)
 
 
+async def test_two_groups_keep_independent_holds_on_the_same_slot(
+    hass: HomeAssistant,
+    enhanced_config_entry: MockConfigEntry,
+    stream_clock: Callable[[float], None],
+) -> None:
+    first, second = _pair(hass, enhanced_config_entry, _readback())
+    other = ((UNIT_C, 90, 700), ("ES21TEST00000004", 85, 900))
+    third, fourth = (
+        _unit(
+            hass,
+            enhanced_config_entry,
+            serial,
+            _readback(members=other),
+            first._stream_task_lock,
+            first._stream_charge_writes,
+        )
+        for serial, _, _ in other
+    )
+    power = "scheduled_charge_power_w"
+    await _number(first, power).async_set_native_value(1200)
+    stream_clock(102.0)
+    await _switch(third).async_turn_on()
+
+    stream_clock(103.0)
+    with pytest.raises(HomeAssistantError) as err:
+        await _number(second, power).async_set_native_value(1400)
+    _assert_not_ready(err)
+    _sender(second).assert_not_awaited()
+
+    # A report for A/B lets B edit without releasing C/D.
+    changed = (UNIT_A, 95, 1200)
+    _apply(second, _readback(members=(changed, MEMBERS[1])))
+    await _number(second, power).async_set_native_value(1400)
+    assert _write(second)[1] == _settings((changed, (UNIT_B, 82, 1400)))
+    stream_clock(111.0)
+    with pytest.raises(HomeAssistantError) as err:
+        await _switch(fourth).async_turn_off()
+    _assert_not_ready(err)
+    _sender(fourth).assert_not_awaited()
+
+    # C/D expires at 112 even though B has since updated A/B.
+    stream_clock(112.0)
+    await _switch(fourth).async_turn_off()
+    assert _write(fourth)[1] == _settings(other)
+    with pytest.raises(HomeAssistantError) as err:
+        await _switch(first).async_turn_on()
+    _assert_not_ready(err)
+    _sender(first).assert_awaited_once()
+    _assert_no_get(first, second, third, fourth)
+
+
+async def test_grouped_power_edit_refuses_overlapping_whole_day_tasks(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    first, second = _pair(
+        hass,
+        enhanced_config_entry,
+        _readback(enabled=True, start=0, end=1439, repeat=1, discharge_slot=2),
+    )
+    power = _number(first, "scheduled_charge_power_w")
+    with pytest.raises(HomeAssistantError) as err:
+        await power.async_set_native_value(1200)
+    assert err.value.translation_key == "set_command_schedule_conflict"
+    _sender(first).assert_not_awaited()
+    assert not first._stream_charge_writes
+
+    # The switch turns off optimistically. The last report still says ON.
+    assert await first.async_set_stream_ac5000_task_enabled(2, "discharge", False)
+    _sender(first).reset_mock()
+    with pytest.raises(HomeAssistantError) as err:
+        await power.async_set_native_value(1200)
+    _assert_not_ready(err)
+    _sender(first).assert_not_awaited()
+
+    # With OFF confirmed, change only charge power and leave both tasks intact.
+    charge = _task_blocks(_readback(enabled=True, start=0, end=1439, repeat=1))
+    _apply(first, _task_reply(charge + _discharge_task(2, enabled=False), seq=2))
+    await power.async_set_native_value(1200)
+    fields, members = _write(first)
+    assert (fields[1], fields[2], fields[3]) == (2, SLOT, 1)
+    assert members == _settings(((UNIT_A, 95, 1200), MEMBERS[1]))
+    _assert_no_get(first, second)
+
+
+async def test_an_extra_discharge_task_does_not_hide_an_active_all_day_task(
+    hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+) -> None:
+    tasks = _task_blocks(_readback(enabled=True, start=0, end=1439, repeat=1))
+    tasks += _discharge_task(2, enabled=False) + _discharge_task(3)
+    first, second = _pair(hass, enhanced_config_entry, _task_reply(tasks, 1))
+    with pytest.raises(HomeAssistantError) as err:
+        await _number(first, "scheduled_charge_power_w").async_set_native_value(1200)
+    assert err.value.translation_key == "set_command_schedule_conflict"
+    _sender(first).assert_not_awaited()
+    _assert_no_get(first, second)
+
+
 async def test_pending_group_is_limited_to_its_members_and_slot(
     hass: HomeAssistant,
     enhanced_config_entry: MockConfigEntry,
@@ -799,7 +902,7 @@ async def test_pending_group_is_limited_to_its_members_and_slot(
         first._stream_charge_writes,
     )
     await _switch(first).async_turn_on()
-    pending = first._stream_charge_writes[SLOT]
+    pending = first._stream_charge_writes[GROUP_KEY]
     stream_clock(101.0)
 
     await _number(third, "scheduled_charge_power_w").async_set_native_value(750)
@@ -816,7 +919,7 @@ async def test_pending_group_is_limited_to_its_members_and_slot(
     fields, members = _write(second)
     assert (fields[1], fields[2], fields[3]) == (2, separate_slot, 1)
     assert members == _settings((MEMBERS[1],))
-    assert first._stream_charge_writes == {SLOT: pending}
+    assert first._stream_charge_writes == {GROUP_KEY: pending}
 
     _sender(second).reset_mock()
     with pytest.raises(HomeAssistantError) as err:
