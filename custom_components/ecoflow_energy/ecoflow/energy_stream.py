@@ -1395,21 +1395,22 @@ _TOU_TASK_OPERATIONS = ("arm", "disarm", "power")
 def _tou_task_window(value: object) -> int:
     """Check one packed `start | end << 16` window, in minutes since midnight.
 
-    Refuses anything that cannot be a time of day: an edge is a minute of the
-    day, 0 to 1439. The read path in `_format_window` is wider on the end half,
-    which may be 1440 (`24:00`, seen on #714), so a window that ends at
-    midnight is shown but not written back until a capture shows the device
-    accepting it. Not the device's own answer - no capture has ever shown a
-    rejection, because no capture has ever tried a window outside a day.
+    Refuses anything that cannot be a time of day, with the same bounds as the
+    read path in `_format_window`: a start is 0 to 1439, an end 0 to 1440. An
+    end of 1440 (`24:00`) is echoed because the unit itself reports it for a
+    window created in the app (#844, `0 | 1440 << 16`). It is the device's own
+    value sent back, not one a capture of an accepted write has shown. A start
+    of 1440 or any edge above 1440 is refused.
     """
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"time_table window must be an int, got {type(value).__name__}")
     start = value & 0xFFFF
     end = (value >> 16) & 0xFFFF
-    if not (0 <= start < _MINUTES_PER_DAY) or not (0 <= end < _MINUTES_PER_DAY):
+    if not (0 <= start < _MINUTES_PER_DAY) or not (0 <= end <= _MINUTES_PER_DAY):
         raise ValueError(
             f"time_table window out of range: start={start} end={end}, "
-            f"must be 0..{_MINUTES_PER_DAY - 1} minutes"
+            f"start must be 0..{_MINUTES_PER_DAY - 1}, "
+            f"end 0..{_MINUTES_PER_DAY} minutes"
         )
     return value
 

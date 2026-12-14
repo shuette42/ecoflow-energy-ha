@@ -38,6 +38,7 @@ All notable changes to this project will be documented in this file.
 - Stream AC Pro (`BK31`): after a limit was set to a fraction such as 90.5, the other limit could not be changed until the unit reported again. The number now shows and keeps the whole number that was sent. (Ref #753)
 - Numbers of all devices: if a unit became unavailable within five seconds after a change, the number could stay shown as available for several minutes. It now follows at once. (Ref #753)
 - Diagnostics, Enhanced Mode: a setting changed once in the EcoFlow app is now kept in the recorded frames of the diagnostics download, also when the app sends frequent writes of the same type in the background. Until now such a write showed only as an event. Its frame was thinned away among the repeats. A write or its acknowledgement is kept when it carries a field its type has not carried before in the recording, at most four extra frames per type. No entity, control or reading changes. Thanks to @StudioCuda for the downloads that showed it. (Ref #835)
+- PowerOcean: the Export Power of a feed-to-grid schedule whose window ends at midnight, for example 00:00-24:00, can be changed instead of being refused. The window goes back exactly as the unit reports it. This replaces the 1.29.0 note that changing such a schedule from Home Assistant is refused. No recording yet shows the unit accepting such a change, so it is still to be confirmed on the beta. Thanks to @nick-holgate for the diagnostics. (Ref #844)
 
 ## [1.29.0] - 2026-11-29
 
