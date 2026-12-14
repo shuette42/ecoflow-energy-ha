@@ -114,10 +114,16 @@ _OCEAN2_FIELD_MAP: dict[str, tuple[str, str, float]] = {
     # Field 67 is the power saving record: 67.1 the mode, 67.2 and 67.3 the
     # entry and exit thresholds in watts. It rides on the full get_reply
     # snapshot, rarely on a property push, so an absent key means "no update".
-    # 67.4 to 67.7 are not mapped, their meaning is not known.
+    # 67.4 to 67.7 are the thresholds of the other two modes. They have no
+    # entity: they are read only to be sent back unchanged, because a write
+    # carries the whole record (`_power_saving_set` in `_parse_telemetry`).
     "67.1": ("_power_saving_mode", _TYPE_INT, 1),
     "67.2": ("power_saving_entry_w", _TYPE_FLOAT, 1),
     "67.3": ("power_saving_exit_w", _TYPE_FLOAT, 1),
+    "67.4": ("_power_saving_f4", _TYPE_FLOAT, 1),
+    "67.5": ("_power_saving_f5", _TYPE_FLOAT, 1),
+    "67.6": ("_power_saving_f6", _TYPE_FLOAT, 1),
+    "67.7": ("_power_saving_f7", _TYPE_FLOAT, 1),
 }
 
 #: Wire value -> state name for 3.2, the work mode the app shows. The wire
@@ -517,6 +523,24 @@ def _parse_telemetry(pdata: bytes) -> dict[str, Any]:
         threshold = walked.get(key)
         if threshold is not None:
             out[key] = threshold
+    # The whole record, for a write: published only when all seven values are
+    # in this one frame (a non-finite float was dropped from `walked` above,
+    # so it leaves the block incomplete). The mode stays the wire number, so
+    # a mode the table does not name is sent back as it came.
+    record = [
+        walked.get(key)
+        for key in (
+            "_power_saving_mode",
+            "power_saving_entry_w",
+            "power_saving_exit_w",
+            "_power_saving_f4",
+            "_power_saving_f5",
+            "_power_saving_f6",
+            "_power_saving_f7",
+        )
+    ]
+    if all(value is not None for value in record):
+        out["_power_saving_set"] = tuple(record)
     remaining = walked.get("batt_remaining_wh")
     if remaining is not None:
         out["batt_remaining_wh"] = remaining

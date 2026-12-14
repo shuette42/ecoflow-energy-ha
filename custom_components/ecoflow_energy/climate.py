@@ -74,7 +74,7 @@ PRESET_MODES = ["none", "normal", "max", "sleep", "eco"]
 
 # Home Assistant 2026.11 reads the climate temperatures from `native_*`
 # properties and warns about an entity that still defines the old names;
-# older versions (hacs.json allows 2025.1) only know the old names. Decided
+# older versions (hacs.json allows 2025.6) only know the old names. Decided
 # once at import: the entity defines exactly one of the two sets (Ref #694).
 _NATIVE_TEMPERATURES = hasattr(ClimateEntity, "native_current_temperature")
 

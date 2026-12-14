@@ -150,6 +150,10 @@ MODE_LOCAL = "local"
 LOCAL_MODBUS_POLL_INTERVAL_S = 2
 LOCAL_MODBUS_TIMEOUT_S = 3.0
 LOCAL_MODBUS_FAILURES_UNAVAILABLE = 5
+# A short device reset (about a minute on a PowerOcean) clears on its own while
+# entities are already unavailable; log the "not answering" WARNING only once
+# the silence lasts this long after the device turned unavailable.
+LOCAL_MODBUS_WARNING_DELAY_S = 120
 # A device unavailable this long gets a repairs notice. A short outage (a
 # firmware update, a restart) clears by itself and needs none; the HJ31 Modbus
 # service hung for an hour on 2026-10-29 and only a restart of the inverter
@@ -934,7 +938,6 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # --- Battery Detail ---
@@ -1720,8 +1723,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog",
-        "diagnostic",
+        entity_category="diagnostic",
         options=[
             "self_use",
             "time_of_use",
@@ -1798,8 +1800,7 @@ POWEROCEAN_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-sync",
-        "diagnostic",
+        entity_category="diagnostic",
         options=["standby", "discharging", "charging"],
     ),
     # --- PowerPulse 1 wallbox (AC31, accessory) ---
@@ -3061,7 +3062,6 @@ POWEROCEAN_SELECTS: list[EcoFlowSelectDef] = [
         "Work Mode",
         "ems_work_mode",
         ("self_use", "ai_schedule"),
-        icon="mdi:cog-transfer",
         enhanced_only=True,
     ),
     # PowerGlow heating rod: off, Solar surplus or Manual (#7, PLAN-190). The
@@ -3233,7 +3233,6 @@ DELTA2MAX_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     EcoFlowSensorDef(
@@ -3661,7 +3660,6 @@ DELTA2MAX_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-charging",
         disabled_by_default=True,
         options=["idle", "discharging", "charging"],
     ),
@@ -3671,7 +3669,6 @@ DELTA2MAX_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-charging-outline",
         disabled_by_default=True,
         options=["idle", "charging", "discharging"],
     ),
@@ -4173,7 +4170,7 @@ DELTA2MAX_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 ]
 
 DELTA2MAX_SWITCHES: list[EcoFlowSwitchDef] = [
-    EcoFlowSwitchDef("ac_switch", "AC Output", "ac_enabled", "mdi:power-plug"),
+    EcoFlowSwitchDef("ac_switch", "AC Output", "ac_enabled"),
     EcoFlowSwitchDef("dc_switch", "DC Output", "dc_out_enabled", "mdi:flash"),
     EcoFlowSwitchDef(
         "car_12v_switch", "12V Output", "car_12v_enabled", "mdi:car-battery"
@@ -4416,14 +4413,12 @@ STREAM_SWITCHES: list[EcoFlowSwitchDef] = [
         "ac_outlet_1_switch",
         "AC Outlet 1",
         "ac_outlet_1_enabled",
-        "mdi:power-socket-eu",
         enhanced_only=True,
     ),
     EcoFlowSwitchDef(
         "ac_outlet_2_switch",
         "AC Outlet 2",
         "ac_outlet_2_enabled",
-        "mdi:power-socket-eu",
         enhanced_only=True,
     ),
 ]
@@ -4526,7 +4521,6 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # This unit's own BMS state of charge. Off by default because on a single
@@ -5256,10 +5250,32 @@ STREAM_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-sync",
-        "diagnostic",
+        entity_category="diagnostic",
         disabled_by_default=True,
         options=["standby", "discharging", "charging"],
+    ),
+    # Work mode as the unit reports it (field 393 of the status frame), read
+    # only. Created once the unit has reported it.
+    EcoFlowSensorDef(
+        "work_mode",
+        "Work Mode",
+        None,
+        "enum",
+        None,
+        entity_category="diagnostic",
+        enhanced_only=True,
+        accessory=True,
+        options=["self_powered", "custom", "ai_mode"],
+    ),
+    # Every schedule task of the unit as read back from it: the state counts
+    # the enabled ones, the `tasks` attribute lists each one. Read only.
+    EcoFlowSensorDef(
+        "scheduled_tasks",
+        "Scheduled Tasks",
+        icon="mdi:calendar-clock",
+        enhanced_only=True,
+        accessory=True,
+        suggested_display_precision=0,
     ),
 ]
 
@@ -5280,7 +5296,6 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     EcoFlowSensorDef(
@@ -5367,8 +5382,7 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-sync",
-        "diagnostic",
+        entity_category="diagnostic",
         disabled_by_default=True,
         options=["standby", "discharging", "charging"],
     ),
@@ -5759,8 +5773,7 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog-outline",
-        "diagnostic",
+        entity_category="diagnostic",
         options=["self_powered", "intelligent_plus", "custom"],
     ),
     EcoFlowSensorDef(
@@ -6109,15 +6122,13 @@ STREAMAC5000_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
         "backup_reserve_enabled",
         "Backup Reserve",
         None,
-        "mdi:battery-lock",
-        "diagnostic",
+        entity_category="diagnostic",
     ),
     EcoFlowBinarySensorDef(
         "backup_socket_enabled",
         "Backup Socket",
         None,
-        "mdi:power-socket-eu",
-        "diagnostic",
+        entity_category="diagnostic",
     ),
 ]
 
@@ -6271,11 +6282,23 @@ STREAMAC5000_SELECTS: list[EcoFlowSelectDef] = [
         "Work Mode",
         "work_mode",
         ("self_powered", "intelligent_plus", "custom"),
-        "mdi:cog-outline",
         enhanced_only=True,
     ),
 ]
 
+
+# Work Mode of a Stream Ultra (#738): the options are the states the unit
+# reports in field 393, the read-only sensor stays. Main unit only, see
+# `supports_stream_work_mode_control` and select.py.
+STREAM_SELECTS: list[EcoFlowSelectDef] = [
+    EcoFlowSelectDef(
+        "work_mode",
+        "Work Mode",
+        "work_mode",
+        ("self_powered", "custom", "ai_mode"),
+        enhanced_only=True,
+    ),
+]
 
 # The Stream Micro (BK01, BK02) is a grid-tie PV inverter: two PV strings, one
 # single-phase grid connection, no battery, no AC outlets. It speaks the same
@@ -6289,6 +6312,9 @@ STREAMAC5000_SELECTS: list[EcoFlowSelectDef] = [
 # next release without breaking anything.
 STREAM_MICRO_EXCLUDED_KEYS: frozenset[str] = frozenset(
     {
+        # The work mode and the task list are not read from a Stream Micro.
+        "work_mode",
+        "scheduled_tasks",
         # Battery block: the periodic full telemetry upload carries none of the
         # battery fields the protocol defines in that same message.
         "soc_pct",
@@ -6390,11 +6416,14 @@ DELTA3_ULTRA_ONLY_KEYS: frozenset[str] = frozenset(
     {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
 )
 # On that model these hold only for the connection that reported them: the two
-# above come with a full read, and the charge time is an estimate that ages.
+# above come with a full read, and the charge and discharge times are estimates
+# that age. The USB powers and the charge state are renewed by the full read at
+# connect within seconds, like the other power readings, so they are not bound.
 DELTA3_ULTRA_CONNECTION_BOUND_KEYS: tuple[str, ...] = (
     "ac_charge_speed_switch",
     "ac_charge_adjust_power_w",
     "chg_remain_time_min",
+    "dsg_remain_time_min",
 )
 
 
@@ -6507,13 +6536,16 @@ class StreamNumberControls:
     is the distance its lowest setting keeps above the discharge limit; None
     withholds the number. `led_enhanced_only` keeps the LED number out of
     Standard Mode on a model whose LED write and read-back are on record from
-    Enhanced Mode alone.
+    Enhanced Mode alone. `soc_main_only` makes the two limits a system
+    setting: offered on the unit that reports itself as main only, Enhanced
+    Mode only, written to that unit as the two-limit frame (#753).
     """
 
     soc_limits: bool
     led: bool
     reserve_floor_offset: int | None
     led_enhanced_only: bool
+    soc_main_only: bool = False
 
 
 # Stream (BK-series) number controls, admitted per model and per control (ADR-039).
@@ -6530,9 +6562,18 @@ class StreamNumberControls:
 # units acknowledged the app's field 384 write with the value echoed and
 # reported the new level in field 994, from 0 to 20 and back, each unit on
 # its own. The BK11 recording also holds the app's write itself. All of it is
-# Enhanced Mode, hence `led_enhanced_only`. The integration's own LED write
-# has not been tried on either model. Neither has the SoC limits or the
-# reserve floor on record.
+# Enhanced Mode, hence `led_enhanced_only`. An owner wrote the LED from Home
+# Assistant on one unit of each model (#753). The reserve floor is not
+# admitted: one reading in the app, on a system with an Ultra X as main unit,
+# put the lowest Backup Reserve three points above Min Discharge SoC (#753);
+# no row claims it yet.
+# The two SoC limits are a system setting there (`soc_main_only`): the app
+# wrote them to the unit that reports itself as main, so that unit alone
+# takes the write (#753). The app's own writes, acknowledgements and read-backs
+# are on record from both models. The integration's write of both limits,
+# raised and lowered, was confirmed from Home Assistant on an Ultra X as main
+# unit, with the app following (#753); with an Ultra as main unit it has not
+# been tried yet.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
@@ -6541,11 +6582,29 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         led_enhanced_only=False,
     ),
     "BK11": StreamNumberControls(
-        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+        soc_limits=True,
+        led=True,
+        reserve_floor_offset=None,
+        led_enhanced_only=True,
+        soc_main_only=True,
     ),
     "BK61": StreamNumberControls(
-        soc_limits=False, led=True, reserve_floor_offset=None, led_enhanced_only=True
+        soc_limits=True,
+        led=True,
+        reserve_floor_offset=None,
+        led_enhanced_only=True,
+        soc_main_only=True,
     ),
+}
+
+# Range a Max Charge or Min Discharge write may ask for on a `soc_main_only`
+# model, by number key. Below 50 a linked AC Pro applied the charge value but
+# kept reporting the old one (#337), so nothing there can be read back. 0 and
+# 30 are the lowest and highest discharge limits a BK11 or BK61 reports on
+# file. The BK31 keeps its own 3-100 and 0-95 (#337).
+STREAM_MAIN_SOC_BOUNDS: dict[str, tuple[int, int]] = {
+    "stream_charge_limit": (50, 100),
+    "stream_discharge_limit": (0, 30),
 }
 
 # Which row field admits each Stream number. A key not listed here and not
@@ -6600,6 +6659,9 @@ def stream_number_allowed(
     if row is None:
         return False
     if key in _STREAM_SOC_LIMIT_KEYS:
+        if row.soc_main_only:
+            # No Standard Mode evidence for a system setting (#753).
+            return row.soc_limits and enhanced_mode
         return row.soc_limits
     if key == "led_brightness":
         return row.led and (enhanced_mode or not row.led_enhanced_only)
@@ -6665,6 +6727,38 @@ def supports_stream_feed_in_control(device_sn: str) -> bool:
     return device_sn[:4].upper() in STREAM_FEED_IN_CONTROL_PREFIXES
 
 
+# Stream variants that get one on/off switch per schedule task (#738), on the
+# unit that reports itself as main (`stream_is_main`). Its own set: the BK11
+# (Stream Ultra) has the app's toggles on record for daily, weekly and once
+# tasks, charge and discharge, each acknowledged under its sequence and most
+# followed by a report of the task with the new state; the frame built from
+# the reported task is byte for byte the app's. Another model joins on its own
+# recordings.
+STREAM_TASK_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK11"})
+
+
+def supports_stream_task_controls(device_sn: str) -> bool:
+    """Return whether this Stream variant gets the schedule task switches."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in STREAM_TASK_CONTROL_PREFIXES
+
+
+# Stream variants that get the Work Mode select (#738), on the unit that
+# reports itself as main (`stream_is_main`). The BK11 (Stream Ultra) has the
+# app's writes of all three modes on record, each acknowledged, and the frame
+# built for them is byte for byte the app's. Another model joins on its own
+# recordings.
+STREAM_WORK_MODE_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK11"})
+
+
+def supports_stream_work_mode_control(device_sn: str) -> bool:
+    """Return whether this Stream variant gets the Work Mode select."""
+    if not device_sn:
+        return False
+    return device_sn[:4].upper() in STREAM_WORK_MODE_CONTROL_PREFIXES
+
+
 # PowerOcean Plus variants whose PowerHeat heat pump reports (211/1, 96/41)
 # are decoded (#707). The frames were matched to the app on a PowerOcean Plus
 # only; another PowerOcean model may reuse the command IDs with another layout.
@@ -6705,11 +6799,16 @@ class Ocean2Controls:
     presence-tracked, so the two are different messages. ``reserve_ceiling_follows``
     says the unit's own upper limit (field 92) is raised together with the
     reserve, so the reserve is not capped by what field 92 reads now (RE41).
+    ``power_saving_max_w`` is both the gate and the limit of the power saving
+    write (#771): None means no control on the model, a number is the highest
+    threshold the write accepts (the single unit's rated power, 10,000 W on
+    the RE11, whose app write is the one on record).
     """
 
     reserve_floor: int | None
     storm_param_full: bool | None
     reserve_ceiling_follows: bool = False
+    power_saving_max_w: int | None = None
 
 
 # Ocean 2 variants that may be written to, and the write facts of each. Only
@@ -6735,7 +6834,9 @@ class Ocean2Controls:
 # names for one. The two columns part where a model has one control confirmed
 # and not the other.
 OCEAN2_CONTROLS: dict[str, Ocean2Controls] = {
-    "RE11": Ocean2Controls(reserve_floor=1, storm_param_full=False),
+    "RE11": Ocean2Controls(
+        reserve_floor=1, storm_param_full=False, power_saving_max_w=10000
+    ),
     "RE41": Ocean2Controls(
         reserve_floor=0, storm_param_full=True, reserve_ceiling_follows=True
     ),
@@ -6760,6 +6861,12 @@ def supports_ocean2_storm_guard(device_sn: str) -> bool:
     """Return whether this Ocean 2 variant has a Storm Guard switch."""
     row = ocean2_controls(device_sn)
     return row is not None and row.storm_param_full is not None
+
+
+def supports_ocean2_power_saving(device_sn: str) -> bool:
+    """Return whether this Ocean 2 variant has the power saving controls."""
+    row = ocean2_controls(device_sn)
+    return row is not None and row.power_saving_max_w is not None
 
 
 class _HasKey(Protocol):
@@ -6876,7 +6983,6 @@ DELTA3_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # --- Power (W) ---
@@ -7069,7 +7175,6 @@ DELTA3_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:battery-charging",
         options=["idle", "discharging", "charging"],
     ),
     # --- SoC limits / backup reserve (diagnostic) ---
@@ -7423,8 +7528,8 @@ DELTA3_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
 # keys and value ranges are vendor-documented, see
 # docs/reference/ecoflow-api-delta3-max-plus.md
 DELTA3_SWITCHES: list[EcoFlowSwitchDef] = [
-    EcoFlowSwitchDef("ac_out_switch", "AC Output", "ac_out_flow", "mdi:power-plug"),
-    EcoFlowSwitchDef("ac2_out_switch", "AC Output 2", "ac2_out_flow", "mdi:power-plug"),
+    EcoFlowSwitchDef("ac_out_switch", "AC Output", "ac_out_flow"),
+    EcoFlowSwitchDef("ac2_out_switch", "AC Output 2", "ac2_out_flow"),
     EcoFlowSwitchDef(
         "dc_12v_out_switch", "12V Output", "dc_12v_out_flow", "mdi:car-battery"
     ),
@@ -7836,22 +7941,36 @@ _SN_PREFIX_EXCLUDED_KEYS["R635"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 #   came back (17:03:23 frame of the first recording), so it does not stick.
 #   The settings show read-only (readback_*_defs_for_serial): the six controls
 #   stay excluded.
+# - USB and Type-C power (recording of 2026-12-09): four ports loaded in turn,
+#   each time the output total minus AC 2 closes on that one port to 0 W
+#   (10, 7, 6 and 8 W). The watts come from the frames; which port is which
+#   comes from the owner's readings over Bluetooth. That is the one exception
+#   to the join rule below, accepted for the position of the port only.
+# - Discharge time: 855 min in the frames against 14 h 15 min in the app.
+#   Pushes only: a full read drops it (`_GET_REPLY_DROPPED_FIELDS`).
+# - Charge state: charging and discharging matched to the app, idle not
+#   compared.
 # Withheld until a frame shows them:
 # - AC 1 output: only zero.
 # - AC 2 cutoff level: the app hides it while AC 2 is essential.
-# - USB power: 3 W in the app, no kept frame at that moment.
-# - Solar: recorded after dark, only zero.
+# - Second USB-A power (`usb_qc2_w`): the unit has one USB-A port and the field
+#   is 0 in every full read.
+# - Solar: only zero, in both full reads of the 2026-12-09 recordings.
 # - 12 V and Anderson power: only zero, the port count is not shown.
-# - Charge state: not compared with the app.
 # - AC charge power limit: not as a limit of its own. The value shows as the
 #   Adjust setting, next to the switch position.
-# - Discharge time remaining: no app screenshot on battery yet.
 # - Every control: nothing recorded a write.
 # A withheld key joins the set only with a frame that carries a changing,
 # non-zero value matched to a reading in the app.
 DELTA3_ULTRA_SENSOR_KEYS: frozenset[str] = DELTA3_ULTRA_ONLY_KEYS | frozenset(
     {
         "chg_remain_time_min",
+        "dsg_remain_time_min",
+        "chg_dsg_state",
+        "usb_qc1_w",
+        "typec1_w",
+        "typec2_w",
+        "typec3_w",
         "ac2_out_w",
         "cms_batt_soc",
         "pow_in_sum_w",
@@ -8075,7 +8194,6 @@ POWERSTREAM_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
     # Positive = charging, taken from the field name rather than from an
@@ -8571,7 +8689,6 @@ SOLARTRACKER_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
     ),
 ]
@@ -8718,8 +8835,7 @@ WAVE3_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
-        "diagnostic",
+        entity_category="diagnostic",
         suggested_display_precision=0,
         disabled_by_default=True,
     ),
@@ -8987,8 +9103,7 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         None,
         "enum",
         None,
-        "mdi:cog",
-        "diagnostic",
+        entity_category="diagnostic",
         enhanced_only=True,
         options=list(OCEAN2_WORK_MODES.values()),
         accessory=True,
@@ -9017,8 +9132,11 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         options=list(OCEAN2_CONTROL_MODES.values()),
         accessory=True,
     ),
-    # The power saving settings (254/39 field 67), read only. They are
-    # settings, not measurements, so the thresholds have no state class.
+    # The power saving settings (254/39 field 67), read only here. They are
+    # settings, not measurements, so the thresholds have no state class. The
+    # RE11 also gets a select and two numbers with the same keys and state
+    # keys (`OCEAN2_SELECTS`, `OCEAN2_NUMBERS`); the sensors stay on every
+    # model and keep their registry entries (one entry per domain).
     EcoFlowSensorDef(
         "power_saving_mode",
         "Power Saving Mode",
@@ -9061,7 +9179,6 @@ OCEAN2_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         enhanced_only=True,
     ),
@@ -9827,6 +9944,72 @@ OCEAN2_NUMBERS: list[EcoFlowNumberDef] = [
         accessory=True,
         slider=True,
     ),
+    # The two thresholds of the Deep pair (#771, RE11 only, gate
+    # `supports_ocean2_power_saving`). Same key and state key as the read-only
+    # sensors, so one value and one parser path. The numbers always show the
+    # Deep pair (what the unit stores for Deep, whatever mode is active) and
+    # nothing is applied by the entity: the write returns only once the unit
+    # has reported the value. The declared range is the RE11's (rated power
+    # 10,000 W, at least 300 W apart); the runtime range follows the row's
+    # `power_saving_max_w`, see `EcoFlowNumber._derived_bounds`.
+    EcoFlowNumberDef(
+        "power_saving_entry_w",
+        "Power Saving Entry Threshold",
+        "power_saving_entry_w",
+        "W",
+        "mdi:transmission-tower-import",
+        0,
+        9700,
+        1,
+        enhanced_only=True,
+        accessory=True,
+        entity_category="config",
+    ),
+    EcoFlowNumberDef(
+        "power_saving_exit_w",
+        "Power Saving Exit Threshold",
+        "power_saving_exit_w",
+        "W",
+        "mdi:transmission-tower-export",
+        300,
+        10000,
+        1,
+        enhanced_only=True,
+        accessory=True,
+        entity_category="config",
+    ),
+]
+
+# The app's own check: the exit threshold stays at least this far above the
+# entry threshold. One source for the number ranges and the coordinator write.
+OCEAN2_POWER_SAVING_MIN_GAP_W = 300
+
+# How far a reported value may sit from a written one and still count as that
+# value (a unit reports a float32). One number for "the write is confirmed" and
+# for "the unit already reports it", so the two can never disagree.
+REPORTED_VALUE_TOLERANCE = 0.05
+
+# The two thresholds above; the one place that names them for the platforms.
+OCEAN2_POWER_SAVING_NUMBER_KEYS: frozenset[str] = frozenset(
+    {"power_saving_entry_w", "power_saving_exit_w"}
+)
+
+# The Ocean 2 power saving mode (#771, RE11 only): deep, standard or off, as
+# the app offers it. Shares key and state key with the read-only sensor. The
+# parser stores the label, so there is no value map; a mode the unit reports
+# that the app does not name (wire value 1) leaves the select unknown. Nothing
+# is applied by the select: it shows what the unit reports.
+OCEAN2_SELECTS: list[EcoFlowSelectDef] = [
+    EcoFlowSelectDef(
+        "power_saving_mode",
+        "Power Saving Mode",
+        "power_saving_mode",
+        tuple(OCEAN2_POWER_SAVING_MODES.values()),
+        "mdi:leaf",
+        enhanced_only=True,
+        accessory=True,
+        entity_category="config",
+    ),
 ]
 
 # The Ocean 2 Storm Guard switch (PLAN-192): the setting the app offers as a
@@ -9905,7 +10088,6 @@ CMSCORE_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         translation_key="soc_pct",
         enhanced_only=True,
@@ -10403,7 +10585,6 @@ DELTAPROULTRA_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         translation_key="soc_pct",
         enhanced_only=True,
@@ -10724,7 +10905,6 @@ SMARTHOMEPANEL2_SENSORS: list[EcoFlowSensorDef] = [
         "%",
         "battery",
         "measurement",
-        "mdi:battery",
         suggested_display_precision=0,
         translation_key="soc_pct",
         enhanced_only=True,

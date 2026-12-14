@@ -18,7 +18,7 @@ Install what CI installs, in a clean virtual environment. Create it with Python 
 python3.14 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements_test.txt
-pip install "paho-mqtt>=2.1.0" "protobuf>=4.21.0" "cryptography>=42.0.0"
+pip install "paho-mqtt>=2.1.0" "protobuf>=6.31.0" "cryptography>=42.0.0"
 pip install -r requirements-dev.txt
 ```
 

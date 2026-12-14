@@ -173,8 +173,10 @@ def test_the_re43_gets_the_backup_reserve_number_and_no_storm_guard_switch() -> 
     the switch stays out. Each gate is asserted on its own, so a row that sets
     both columns, or neither, fails here.
     """
-    assert _get_number_defs(DEVICE_TYPE_OCEAN2, RE43_SERIAL) == OCEAN2_NUMBERS
-    assert [d.key for d in OCEAN2_NUMBERS] == ["backup_reserve"]
+    assert [d.key for d in _get_number_defs(DEVICE_TYPE_OCEAN2, RE43_SERIAL)] == [
+        "backup_reserve"
+    ]
+    assert [d.key for d in OCEAN2_NUMBERS][0] == "backup_reserve"
     assert _get_switch_defs(DEVICE_TYPE_OCEAN2, RE43_SERIAL) == []
     assert supports_ocean2_storm_guard(RE43_SERIAL) is False
     row = ocean2_controls(RE43_SERIAL)

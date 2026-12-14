@@ -1787,6 +1787,7 @@
         "name": "Tryb pracy",
         "state": {
           "self_powered": "Zasilanie własne",
+          "ai_mode": "Tryb AI",
           "intelligent_plus": "Tryb inteligentny+",
           "custom": "Niestandardowy"
         }
@@ -3612,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Próg wejścia w oszczędzanie energii"
+      },
+      "power_saving_exit_w": {
+        "name": "Próg wyjścia z oszczędzania energii"
+      },
       "ac_charge_speed": {
         "name": "Szybkość ładowania AC"
       },
@@ -3929,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Tryb oszczędzania energii",
+        "state": {
+          "deep": "Głęboki",
+          "standard": "Standardowy",
+          "off": "Wyłączony"
+        }
+      },
       "work_mode": {
         "name": "Tryb pracy",
         "state": {
@@ -3936,7 +3951,8 @@
           "ai_schedule": "Harmonogram AI",
           "self_powered": "Zasilanie własne",
           "intelligent_plus": "Tryb inteligentny+",
-          "custom": "Niestandardowy"
+          "custom": "Niestandardowy",
+          "ai_mode": "Tryb AI"
         }
       },
       "heating_rod_operating_mode": {
@@ -4149,6 +4165,12 @@
     "set_command_not_ready": {
       "message": "Nie można jeszcze ustawić {entity} - urządzenie nie zgłosiło swojego bieżącego ustawienia. Spróbuj ponownie za chwilę."
     },
+    "set_command_not_main_unit": {
+      "message": "Nie zmieniono {entity} - to ustawienie należy do urządzenia głównego połączonego systemu, a to urządzenie obecnie nie zgłasza się jako główne. Zobacz Rola w połączonym systemie."
+    },
+    "set_command_once_task_date_passed": {
+      "message": "Nie włączono {entity} - to jednorazowe zadanie ma datę {date}. Włączenie jednorazowego zadania z tak odległą datą zakończyło zadanie na urządzeniu zamiast je wykonać. Utwórz zadanie ponownie w aplikacji EcoFlow."
+    },
     "set_command_surplus_unreported": {
       "message": "Nie można ustawić {entity}: urządzenie nie zgłosiło ustawienia „Próg nadwyżki solarnej”, które jest wysyłane razem z nim. Do tego czasu zmień to ustawienie w aplikacji EcoFlow."
     },
@@ -4184,6 +4206,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Wcześniejsze polecenie nadal czeka na potwierdzenie przez wallbox. Spróbuj ponownie, gdy je potwierdzi."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "Ocean 2 nie zgłosił nowego ustawienia oszczędzania energii w dozwolonym czasie. Encje pokazują to, co zgłasza urządzenie."
     },
     "powerpulse_action_not_confirmed": {
       "message": "Wallbox nie zgłosił żądanego stanu w wyznaczonym czasie. Jego czujniki pokazują, co zgłasza."

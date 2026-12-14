@@ -8,6 +8,11 @@ priority state were compared with the app on that one unit.
 
 The third fixture holds full-read answers with the AC charging speed switch on
 Fast and on Adjust, and one regular report that carries neither value.
+
+The fourth fixture (one frame of 2026-12-06, the rest of 2026-12-09) holds the
+USB and Type-C ports loaded one at a time, a push with the discharge time and a
+charging push followed by a full read: the readings of the six sensors added
+for the USB ports, the charge state and the discharge time.
 """
 
 from __future__ import annotations
@@ -71,6 +76,11 @@ _SPEED_FRAMES: list[dict[str, Any]] = json.loads(_SPEED_FIXTURE_PATH.read_text()
 ]
 _SPEED_KEYS = {"ac_charge_speed_switch", "ac_charge_adjust_power_w"}
 
+_USB_FIXTURE_PATH = (
+    _ROOT / "tests" / "fixtures" / "delta3" / "d511_frames_issue791_usb.json"
+)
+_USB_FRAMES: list[dict[str, Any]] = json.loads(_USB_FIXTURE_PATH.read_text())["frames"]
+
 # Compared with the app on one unit; AC 2 cutoff stays off (the app hides it
 # while AC 2 is essential).
 _PORT_PRIORITY_READ = {
@@ -100,6 +110,12 @@ _ALLOWED = {
     "ac_charge_speed_switch",
     "ac_charge_adjust_power_w",
     "chg_remain_time_min",
+    "dsg_remain_time_min",
+    "chg_dsg_state",
+    "usb_qc1_w",
+    "typec1_w",
+    "typec2_w",
+    "typec3_w",
     "ac2_out_w",
     "cms_batt_soc",
     "pow_in_sum_w",
@@ -133,6 +149,7 @@ _ALLOWED = {
     "bms_error_code",
 }
 _DERIVED_ENERGY_KEYS = {"ac_in_energy_kwh", "out_energy_kwh"}
+_USB_PORT_KEYS = {"usb_qc1_w", "typec1_w", "typec2_w", "typec3_w"}
 
 
 def _parse(frame: dict[str, Any]) -> dict[str, Any]:
@@ -175,7 +192,7 @@ def _route_at(clock: str) -> dict[str, Any]:
 def _payloads() -> list[bytes]:
     """Return every plaintext header payload of every fixture frame."""
     payloads: list[bytes] = []
-    for frame in _FRAMES:
+    for frame in [*_FRAMES, *_USB_FRAMES]:
         for header in decode_header_message(bytes.fromhex(frame["hex"]))[0]:
             if not header.get("pdata"):
                 continue
@@ -197,7 +214,7 @@ class TestRouting:
 
 class TestRecordedFrames:
     def test_every_allowed_reading_is_in_the_recording(self) -> None:
-        frames = [*_FRAMES, *_SPEED_FRAMES]
+        frames = [*_FRAMES, *_SPEED_FRAMES, *_USB_FRAMES]
         seen = {k for f in frames for k, v in _route(f).items() if v is not None}
 
         assert _ALLOWED - seen == _DERIVED_ENERGY_KEYS
@@ -357,29 +374,99 @@ class TestNoLinkedGroupId:
         payloads = _payloads()
         dummy = encode_field_varint(984, 987_654_321)
 
-        assert len(payloads) >= len(_FRAMES)
+        assert len(payloads) >= len(_FRAMES) + len(_USB_FRAMES)
         assert all(_group_ids(payload + dummy) for payload in payloads)
 
     def test_no_fixture_frame_carries_a_group_id(self) -> None:
         assert [ids for p in _payloads() if (ids := _group_ids(p))] == []
 
 
+def _usb_at(clock: str) -> dict[str, Any]:
+    """Route the one USB-fixture frame recorded at ``clock`` (UTC, hh:mm:ss)."""
+    matches = [f for f in _USB_FRAMES if f["ts_iso"][11:19] == clock]
+    assert len(matches) == 1, clock
+    return _route(matches[0])
+
+
+class TestUsbPortsAndDischargeTime:
+    """USB and Type-C power, charge state and discharge time (#791)."""
+
+    @pytest.mark.parametrize(
+        ("clock", "port", "watts"),
+        [
+            ("07:57:33", "typec1_w", 10),
+            ("07:58:30", "typec2_w", 7),
+            ("07:59:07", "typec3_w", 6),
+            ("07:59:58", "usb_qc1_w", 8),
+        ],
+    )
+    def test_each_usb_port_closes_on_the_output_total(
+        self, clock: str, port: str, watts: int
+    ) -> None:
+        """One port loaded at a time: output total minus AC 2 is that port."""
+        reading = _usb_at(clock)
+
+        assert reading[port] == watts
+        assert reading["pow_out_sum_w"] - reading["ac2_out_w"] == watts
+
+    def test_ports_read_zero_in_the_full_read_between_loads(self) -> None:
+        full = _usb_at("07:58:35")
+
+        assert {full[k] for k in _USB_PORT_KEYS} == {0}
+        assert full["pow_out_sum_w"] == full["ac2_out_w"]
+
+    def test_discharge_time_matches_the_app(self) -> None:
+        """855 min is 14 h 15 min, what the app showed at that moment."""
+        push = _usb_at("10:56:41")
+
+        assert push["dsg_remain_time_min"] == 855
+        assert push["chg_dsg_state"] == "discharging"
+        assert push["chg_remain_time_min"] is None
+
+    def test_charging_push_carries_the_parked_discharge_value(self) -> None:
+        """While charging the unit parks the discharge time; the parser drops it."""
+        push = _usb_at("08:20:46")
+
+        assert push["chg_dsg_state"] == "charging"
+        assert push["dsg_remain_time_min"] is None
+
+    def test_full_read_while_charging_has_no_discharge_key(self) -> None:
+        """A full read drops the discharge time: the coordinator must clear it."""
+        full = _usb_at("08:21:23")
+
+        assert full["chg_dsg_state"] == "charging"
+        assert "dsg_remain_time_min" not in full
+
+    def test_second_usb_a_port_stays_off(self) -> None:
+        """The unit has one USB-A port and the field reads 0 in every full read."""
+        keys = {d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)}
+
+        assert "usb_qc2_w" not in keys
+        assert "usb_qc2_w" in excluded_keys_for_serial(D511_SN)
+        assert keys >= _USB_PORT_KEYS
+
+    def test_state_and_discharge_time_sensors_are_created(self) -> None:
+        keys = {d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)}
+
+        assert {"dsg_remain_time_min", "chg_dsg_state"} <= keys
+
+
 class TestReadOnlyEntitySet:
-    def test_exactly_the_34_sensors(self) -> None:
+    def test_exactly_the_40_sensors(self) -> None:
         keys = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)]
 
-        assert len(keys) == 34
+        assert len(keys) == 40
         assert set(keys) == _ALLOWED
         assert DELTA3_ULTRA_SENSOR_KEYS == _ALLOWED
         assert DELTA3_ULTRA_PORT_PRIORITY_READ_KEYS == _PORT_PRIORITY_READ
 
     def test_created_sensors(self) -> None:
-        """34 readings plus the two cutoffs read back from their numbers."""
+        """40 readings plus the two cutoffs read back from their numbers."""
         created = [d.key for d in filter_defs_for_serial(DELTA3_SENSORS, D511_SN)] + [
             d.key for d in _sensor_readback()
         ]
 
-        assert len(created) == len(set(created)) == 36
+        assert len(created) == len(set(created)) == 42
         assert set(created) == _ALLOWED | _CUTOFF_READBACK
 
     def test_cutoff_readbacks_are_read_only_settings(self) -> None:
@@ -434,7 +521,7 @@ class TestReadOnlyEntitySet:
         binaries = len(filter_defs_for_serial(DELTA3_BINARY_SENSORS, D511_SN)) + len(
             readback_binary_defs_for_serial(DELTA3_SWITCHES, D511_SN)
         )
-        assert (count, binaries) == (36, 4)
+        assert (count, binaries) == (42, 4)
         readme = (_ROOT / "README.md").read_text(encoding="utf-8")
         row = next(
             line

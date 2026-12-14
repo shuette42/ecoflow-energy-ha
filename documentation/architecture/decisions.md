@@ -1262,7 +1262,7 @@ The MRO row is the behaviour-neutrality claim, taken from the interpreter rather
 
 **Decision 7 as it stands on `main`.** The deferral of `E501` and `ruff format` held for one day. PR #366 ran the formatter over the integration and the tests, PR #367 enforced the line length and rewrapped what the formatter leaves alone, both merged 2026-09-08 before v1.20.0. The configuration now reads `line-length = 88`, `ignore = []`, and the Lint job runs `ruff format --check` beside `ruff check`. The check exists for a measured reason: within hours of the reflow landing, three files arrived unformatted on a pull request and nothing said so. The title of this decision, "minus line length", describes the shape at decision time; the full set, line length included, is what gates the repository since PR #367. Rejected alternative 8 was rejected for timing, and the timing changed.
 
-**`target-version` is `py312`, the oldest runtime the integration ships to, not the CI interpreter.** PR #374 set it, with the reason in the file: the setting tells the formatter which syntax it may emit, and a target of 3.14 lets it write unparenthesized `except A, B:` clauses that parse on no older Python, while the HACS minimum of Home Assistant 2025.1.0 runs on 3.12 and 3.13. The type checker's `python_version` is `"3.14"`, the interpreter it runs on, which is a different question with a different answer.
+**`target-version` is `py312`, the oldest runtime the integration ships to, not the CI interpreter.** PR #374 set it, with the reason in the file: the setting tells the formatter which syntax it may emit, and a target of 3.14 lets it write unparenthesized `except A, B:` clauses that parse on no older Python, while the HACS minimum of Home Assistant 2025.1.0 runs on 3.12 and 3.13. The type checker's `python_version` is `"3.14"`, the interpreter it runs on, which is a different question with a different answer. Since 2026-12-09 the target is `py313` and the minimum is Home Assistant 2025.6.0 (ADR-041).
 
 **Four numbers moved on implementation.** The declaration test's floor is `MIN_DECLARATIONS_CHECKED = 75`, not 60. The per-module override for the generated protobuf module lists both module names, `ecoflow_energy.ecoflow.proto.ecocharge_pb2` and `custom_components.ecoflow_energy.ecoflow.proto.ecocharge_pb2`, deliberately: mypy computes the short name when pointed at `custom_components/` and the long name when it reaches the same file through a test that imports it by that path, and an override naming only one is silently inactive for the other run. So decision 6's "never `custom_components.ecoflow_energy.*`" reads today as "both, because the tests reach the same file under the longer name"; the positive-control discipline it describes is unchanged. The idiom sits in twelve mixin files (eight coordinator mixins, four flow mixins), not thirteen; thirteen counted the final coordinator class in the error inventory. And the pins are `ruff==0.16.6` and `mypy==2.3.1`, with `disallow_untyped_defs = true` on for the integration and an `empty-body` override for the declaration module; the file is the source for the current strictness.
 
@@ -1807,6 +1807,16 @@ No issue asks for independence from the cloud; #419 asks for mode reading and co
 ADR-031 amends item 2 (read-only) and item 4 (one short connection per poll). Items 2 and 4 describe the read path as built for the first stage. The writable mode, the three registers it may write and the connection it uses where Home Assistant provides a shared Modbus connection are in ADR-031.
 
 
+### Addendum 2026-12-10: setup also checks item 3 against cloud entries
+
+Item 3 says two entries can never carry the same serial. Until v1.30.0 the setup steps for the cloud modes checked this against Local entries only, so a Standard and an Enhanced entry could list one device. Home Assistant then ignored the second set of entities. Setup now refuses a serial that any other entry holds. Configure still checks Local entries only. An entry that already shares a device with another cloud entry keeps saving, so existing installations are not blocked. It also means that a device another cloud entry holds can still be added in Configure.
+
+
+### Addendum 2026-12-10: the "not answering" warning waits two minutes past unavailability
+
+Item 6 turns entities unavailable after five failed polls in a row and logged a warning on that transition. On a three-phase PowerOcean observed over the shared Modbus connection (where timed-out polls take longer than the ~10 s of item 6), brief device resets recover on their own after about a minute (16 to 17 seconds past poll 5), leaving a warning for a hiccup the owner cannot act on. Availability stays unchanged at five failed polls so stale power values do not linger and active Modbus control still stops. The "not answering" warning now waits 120 seconds of continuous silence past the unavailability transition, and recovery logs at info level only when a poll warning fired during that outage (debug otherwise). Serial mismatches still warn once on their first occurrence, rejected Modbus reads warn once from poll 5 onwards (including when they arrive after earlier timeouts), and either answer pauses the silence clock until the device goes silent again.
+
+
 ---
 
 ## ADR-031: A Local (Modbus/TCP) PowerOcean entry may write Backup Reserve and Indicator Brightness and run the Modbus control heartbeat behind one switch that always starts off; on Home Assistant 2026.9 or newer it uses Home Assistant's shared Modbus connection, older versions keep the integration's own client; the connection type is detected once and never switched
@@ -2169,3 +2179,48 @@ Separately, the quota section of a diagnostics download carries the unit's own a
 **Alternatives considered:**
 1. Remove the keys on expiry. Rejected: the old value comes back from restore.
 2. Mark the entities unavailable. Rejected: availability stays a device-level statement.
+
+## ADR-041: The minimum Home Assistant release is the oldest one whose protobuf loads the generated code
+
+**Status:** Accepted.
+**Date:** 2026-12-09
+
+**Context:** `hacs.json` declared 2025.1.0. The generated protobuf module needs protobuf 6.31.0 or newer. Home Assistant ships that from 2025.6.0 on; 2025.1 to 2025.5 ship 5.29.2, where the module refuses to load and Enhanced Mode cannot decode device reports, for example from PowerOcean and Delta 3. 2025.1 and 2025.2 also ship paho-mqtt 1.6.1 without the callback API the MQTT client needs.
+
+**Decision:** The minimum is 2025.6.0 for all modes. `tests/test_minimum_home_assistant.py` records the pins of that release and fails when the generated code needs more than it ships.
+
+**Trade-offs:**
+- (+) The declared minimum is one the whole integration works on
+- (+) Regenerating the protobuf code with a newer compiler cannot raise the real minimum unnoticed
+- (-) Standard Mode and Local mode lose support on 2025.3 to 2025.5
+- (-) HACS 2.0.5 still shows the update below the minimum and may install it from a stored minimum
+
+**Alternatives considered:**
+1. Generate the code with protobuf 5 - rejected: Home Assistant 2026.11 and newer ship protobuf 7, and generated code is only guaranteed for its own and the next major version
+2. A lower minimum for Standard Mode and Local mode - rejected: `hacs.json` knows one value, and modes are chosen after the install
+
+**Consequences:** Raising the minimum means changing `hacs.json` and the recorded pins together.
+
+## ADR-042: A system setting of linked Stream units is offered on the main unit only, which writes to itself
+
+**Status:** Accepted.
+**Date:** 2026-12-10
+
+**Context:** Linked Stream units share some settings, such as the two charge limits. In every recording of the app writing them, the unit that reported itself as main took the write, and the other units followed through their own reports. A Stream Ultra (`BK11`) and a Stream Ultra X (`BK61`) report the role in field 990. The main unit moves: in one installation a unit went from `secondary` to `not_leading` to `main` within one night. A Stream AC Pro (`BK31`) already offers these numbers on every unit since 1.17.0, and an owner reported that a write to any one of four linked units changed all four.
+
+**Decision:** For the Stream Ultra and Ultra X, a system setting is offered on the unit that reports `main` and written to that unit itself. Any other role, an unknown value or no report yet means unavailable, and a direct call is refused. The entity is created once the unit has reported `main` (or at load, when its unique id is already registered) and is never removed because of a role. Its unique id belongs to the unit, never to the role. One predicate, `stream_is_main`, answers for every such setting. The Max Charge SoC and Min Discharge SoC numbers of the Ultra and Ultra X are the first (50 - 100 % and 0 - 30 %). The scheduled task switches and the Work Mode select of the Stream Ultra follow the same rule (1.30.0). Per-unit settings (LED, AC outlets) stay on every unit. **Exception:** the AC Pro numbers keep their own role-blind path and their own range, so no shipped control is taken away.
+
+**Trade-offs:**
+- (+) No write crosses from one device to another, and two systems in one account cannot be mixed up
+- (+) No group lookup, no lock of a foreign unit
+- (-) After the main unit changes, another entity is the usable one, and a unit that was never main has none yet. An automation lists the number of every unit by entity ID; Home Assistant skips the missing and unavailable ones and logs them
+- (-) The two limits are kept over a lost connection while the role is not. This rests on the recordings, in which every report with the role also carries both limits
+- (-) The AC Pro keeps a different rule from the Ultra and Ultra X
+
+**Alternatives considered:**
+1. Offer the control on every unit and route the write to the main unit - rejected: needs a group lookup, a lock on another unit and two unsolved races for one convenience
+2. Fix the control to one model - rejected: the main unit moves
+
+**Consequences:** The rule holds for the Ultra and Ultra X on the evidence of one installation. It is reviewed if a recording shows a unit that is not main taking one of these writes and the system following it, or a role report without the two limits.
+
+Remove the numbers again, for one model and all its units, if a write from Home Assistant on a unit that reported `main` falls back within five minutes of the unit's acknowledgement without a change in the app, or changes a setting it did not name (apart from the known lift of Backup Reserve by three points), or another unit ends on a different limit than the main. Never remove by role.

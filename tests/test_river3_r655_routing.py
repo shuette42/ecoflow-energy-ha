@@ -259,9 +259,10 @@ class TestAcOutputAndUsbRun:
         """8 h 20 discharging and 10 h 34 with AC off, as in the app.
 
         Once charging, the only frame that carries the state reads 10 min. The
-        1 min the app showed arrives in a partial frame without the state,
-        which the parser leaves alone by design (a partial push keeps the
-        previous value), so the sensor catches up on the next full frame.
+        1 min the app showed arrives in a partial frame without the state.
+        The parser alone leaves that frame unread, which this test pins; the
+        coordinator reads it by the direction last reported, so the sensor
+        shows 1 min as the app does (`TestDelta3BareRemainingTimes`).
         """
         dsg = [v for _, v in self._series("dsg_remain_time_min") if v is not None]
         chg = [v for _, v in self._series("chg_remain_time_min") if v is not None]

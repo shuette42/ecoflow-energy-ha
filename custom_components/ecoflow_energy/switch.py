@@ -68,16 +68,18 @@ from .const import (
     supports_stream_ac5000_controls,
     supports_stream_feed_in_control,
     supports_stream_outlet_switches,
+    supports_stream_task_controls,
 )
-from .coordinator import DeviceValueNotReported, EcoFlowDeviceCoordinator
+from .coordinator import (
+    DeviceValueNotReported,
+    EcoFlowDeviceCoordinator,
+    StreamNotMainUnit,
+    StreamOnceTaskDatePassed,
+)
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
-from .ecoflow.delta3_commands import (
-    build_port_priority_command,
-)
 from .ecoflow.delta3_commands import (
     build_switch_command as build_delta3_switch_command,
 )
-from .ecoflow.parsers.delta3_proto import port_priority_keys
 from .ecoflow.parsers.smartplug import build_plug_switch_payload
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
@@ -85,10 +87,13 @@ from .entity import (
     as_known_int,
     raise_set_failed,
     raise_set_gone,
+    raise_set_not_main_unit,
     raise_set_not_ready,
+    raise_set_once_task_date_passed,
     raise_set_rejected,
     raise_set_unsupported,
     reading_reported,
+    stream_is_main,
     wallbox_control_withheld,
 )
 
@@ -172,6 +177,18 @@ async def async_setup_entry(
             entities.extend(
                 _watch_for_stream_tasks(entry, coordinator, async_add_entities)
             )
+        elif (
+            coordinator.device_type == DEVICE_TYPE_STREAM
+            and supports_stream_task_controls(coordinator.device_sn)
+            and coordinator.enhanced_mode
+        ):
+            # A system setting of a linked Stream system: created on the
+            # unit that reports `main`, then kept (#738).
+            entities.extend(
+                _watch_for_stream_tasks(
+                    entry, coordinator, async_add_entities, main_only=True
+                )
+            )
 
     async_add_entities(entities)
 
@@ -213,8 +230,9 @@ def _watch_for_stream_tasks(
     config_entry: ConfigEntry,
     coordinator: EcoFlowDeviceCoordinator,
     async_add_entities: AddEntitiesCallback,
+    main_only: bool = False,
 ) -> list[SwitchEntity]:
-    """Keep the STREAM AC 5000 task switches equal to the decoded task list.
+    """Keep the Stream task switches equal to the decoded task list.
 
     Returns the switches for the tasks listed now and keeps watching the list.
     A (number, kind) it has not seen gets a switch, also one added in the app
@@ -224,6 +242,11 @@ def _watch_for_stream_tasks(
     power swap, so a kept switch per number would pile up without limit (#804).
     A list that is unknown (never arrived, or withdrawn because it did not
     decode) changes nothing.
+
+    With `main_only` (Stream Ultra, #738) a task gets its switch only while
+    the unit reports `main`, or when its switch is already registered from an
+    earlier load. The role never removes a switch: on another role it reads
+    unavailable, and only a task that leaves the list takes it away.
     """
     created: set[tuple[int, str]] = set()
     listed_before: set[tuple[int, str]] | None = None
@@ -262,6 +285,18 @@ def _watch_for_stream_tasks(
                 listed_before = listed
                 _remove_gone_switches(listed)
         fresh = [key for key in _stream_task_ids(coordinator) if key not in created]
+        if main_only and not stream_is_main(coordinator):
+            registry = er.async_get(coordinator.hass)
+            fresh = [
+                (slot, kind)
+                for slot, kind in fresh
+                if registry.async_get_entity_id(
+                    "switch",
+                    DOMAIN,
+                    f"{coordinator.device_sn}_scheduled_task_{slot}_{kind}_enabled",
+                )
+                is not None
+            ]
         created.update(fresh)
         return [
             EcoFlowStreamTaskSwitch(coordinator, slot, kind) for slot, kind in fresh
@@ -587,6 +622,29 @@ class EcoFlowSwitch(
             self._apply_optimistic(turn_on)
             return
 
+        if (
+            self.coordinator.device_type == DEVICE_TYPE_DELTA3
+            and (stem := self._port_priority_stem()) is not None
+        ):
+            # Flag and cutoff share one wire item, so the coordinator reads the
+            # cutoff and sends both under its config lock, then seeds the flag:
+            # a slider move before the device echoes the flag back must not
+            # read the stale one and revert this switch.
+            try:
+                ok = await self.coordinator.async_set_delta3_port_priority(
+                    stem, limited=turn_on
+                )
+            except DeviceValueNotReported:
+                _LOGGER.debug(
+                    "Port priority write for %s skipped - no cutoff reported yet",
+                    self.entity_id,
+                )
+                raise_set_not_ready(self.entity_id)
+            if not ok:
+                raise_set_failed(self.entity_id)
+            self._apply_optimistic(turn_on)
+            return
+
         command = self._build_command(turn_on)
         if command is None:
             raise_set_unsupported(self.entity_id)
@@ -597,18 +655,6 @@ class EcoFlowSwitch(
             ok = await self.coordinator.async_send_set_command(command)
         if not ok:
             raise_set_failed(self.entity_id)
-        if self._port_priority_stem() is not None:
-            # The cutoff number reads this flag from the shared store when it
-            # builds its own write, because the wire item carries both halves.
-            # Seed the store with the flag just sent - until the device echoes
-            # it back, a slider move would otherwise read the stale flag and
-            # silently revert this switch. The number path seeds its cutoff
-            # the same way (see `_apply_optimistic_number`); the next 968
-            # read-back overwrites the seed with device truth either way.
-            state_key = self._definition.state_key
-            self.coordinator.set_device_value(state_key, turn_on)
-            if self.coordinator.data is not None:
-                self.coordinator.data[state_key] = turn_on
         self._apply_optimistic(turn_on)
 
     # Same NoReturn gap as number.py's _async_set_stream_value:
@@ -672,35 +718,9 @@ class EcoFlowSwitch(
             return key[len("port_priority_") : -len("_switch")]
         return None
 
-    def _build_port_priority_command(
-        self, stem: str, turn_on: bool
-    ) -> dict[str, Any] | None:
-        """Build a port priority write, carrying the port's current cutoff.
-
-        The wire item holds the flag and the cutoff together, so the cutoff has
-        to travel even when only the flag changed. It comes from the last
-        read-back rather than from a default: inventing one here would silently
-        move a threshold the user set in the app. Until the device has reported
-        the cutoff the write is refused as not-ready rather than as
-        unsupported: it is a window of at most one status frame, not a device
-        limitation.
-        """
-        _, cutoff_key = port_priority_keys(stem)
-        cutoff = (self.coordinator.data or {}).get(cutoff_key)
-        if not isinstance(cutoff, (int, float)) or isinstance(cutoff, bool):
-            _LOGGER.debug(
-                "Port priority write for %s skipped - no cutoff reported yet",
-                self.entity_id,
-            )
-            raise_set_not_ready(self.entity_id)
-        return build_port_priority_command(stem, turn_on, int(cutoff))
-
     def _build_command(self, turn_on: bool) -> dict[str, Any] | None:
         """Build a SET command from legacy or declarative templates."""
         if self.coordinator.device_type == DEVICE_TYPE_DELTA3:
-            stem = self._port_priority_stem()
-            if stem is not None:
-                return self._build_port_priority_command(stem, turn_on)
             return build_delta3_switch_command(self._definition.key, turn_on)
 
         if self.coordinator.device_type == DEVICE_TYPE_DELTA:
@@ -756,7 +776,7 @@ class EcoFlowStreamTaskSwitch(
     CoordinatorEntity[EcoFlowDeviceCoordinator],
     SwitchEntity,
 ):
-    """One STREAM AC 5000 schedule task, switched on or off by number and kind (#681).
+    """One Stream schedule task, switched on or off by number and kind (#681, #738).
 
     The task is the entry with this number and kind in `scheduled_tasks`, the
     list the Scheduled Tasks sensor shows. For the kind's settable task the
@@ -766,6 +786,10 @@ class EcoFlowStreamTaskSwitch(
     without this number and kind removes the switch
     (`_watch_for_stream_tasks`); the unavailable state only covers the moment
     until that removal lands.
+
+    On a Stream Ultra (#738) the task list is a system setting: the switch is
+    available only while the unit reports `main`, and the write goes through
+    the shared role check.
     """
 
     _attr_has_entity_name = True
@@ -809,7 +833,13 @@ class EcoFlowStreamTaskSwitch(
         """Return True while the device is reachable and lists this task."""
         if not (self.coordinator.device_available and super().available):
             return False
+        if self._is_stream_system_task() and not stream_is_main(self.coordinator):
+            return False
         return self._task() is not None
+
+    def _is_stream_system_task(self) -> bool:
+        """Whether this is a Stream Ultra task, a main-unit system setting."""
+        return self.coordinator.device_type == DEVICE_TYPE_STREAM
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -861,9 +891,18 @@ class EcoFlowStreamTaskSwitch(
     async def _send_command(self, turn_on: bool) -> None:
         """Send the task's update entry; apply the optimistic lock only on success."""
         try:
-            ok = await self.coordinator.async_set_stream_ac5000_task_enabled(
-                self._slot, self._kind, turn_on
-            )
+            if self._is_stream_system_task():
+                ok = await self.coordinator.async_set_stream_task_enabled(
+                    self._slot, self._kind, turn_on
+                )
+            else:
+                ok = await self.coordinator.async_set_stream_ac5000_task_enabled(
+                    self._slot, self._kind, turn_on
+                )
+        except StreamNotMainUnit:
+            raise_set_not_main_unit(self.entity_id)
+        except StreamOnceTaskDatePassed as err:
+            raise_set_once_task_date_passed(self.entity_id, err.task_date)
         except DeviceValueNotReported:
             if self._task() is not None or not isinstance(
                 (self.coordinator.data or {}).get("scheduled_tasks"), list

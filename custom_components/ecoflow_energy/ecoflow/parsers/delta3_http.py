@@ -155,6 +155,43 @@ def _extract_list(quota_data: dict, outer: str, inner: str) -> list[Any] | None:
     return None
 
 
+def delta3_state_code(label: str | None) -> int | None:
+    """Return the raw state int of a charge/discharge option label, if known."""
+    for code, name in _DELTA3_CHG_DSG_MAP.items():
+        if name == label:
+            return code
+    return None
+
+
+def delta3_remain_times(quota_data: dict, state: int | None) -> dict[str, Any]:
+    """Return the remaining-time sensor values for the direction `state` names.
+
+    One loop for both routes: the complete quota (the state is in the same
+    message) and a push that carries a time without a state, which the
+    coordinator resolves against the last direction the unit reported on the
+    same connection (#791). Without a state nothing is emitted, so a caller
+    that has none keeps whatever it already had.
+    """
+    result: dict[str, Any] = {}
+    if state is None:
+        return result
+    for http_key, (sensor_key, valid_states) in _DELTA3_REMAIN_TIME_FIELDS.items():
+        if http_key not in quota_data:
+            continue
+        if state not in valid_states:
+            # Clear instead of skipping: leaving the previous value in
+            # place would strand a stale runtime across a state change.
+            result[sensor_key] = None
+            continue
+        v = _safe_float(quota_data[http_key])
+        if v is not None:
+            minutes = int(round(v))
+            result[sensor_key] = (
+                None if minutes == _DELTA3_REMAIN_TIME_PLACEHOLDER else minutes
+            )
+    return result
+
+
 def parse_delta3_http_quota(quota_data: dict) -> dict[str, Any]:
     """Parse a Delta 3 Max Plus GET /quota/all response into flat sensor keys.
 
@@ -187,21 +224,7 @@ def parse_delta3_http_quota(quota_data: dict) -> dict[str, Any]:
     # Remaining times: only meaningful for the direction currently active.
     # When the state is absent (partial push) nothing is emitted, so the
     # coordinator keeps whatever it already had.
-    if state is not None:
-        for http_key, (sensor_key, valid_states) in _DELTA3_REMAIN_TIME_FIELDS.items():
-            if http_key not in quota_data:
-                continue
-            if state not in valid_states:
-                # Clear instead of skipping: leaving the previous value in
-                # place would strand a stale runtime across a state change.
-                result[sensor_key] = None
-                continue
-            v = _safe_float(quota_data[http_key])
-            if v is not None:
-                minutes = int(round(v))
-                result[sensor_key] = (
-                    None if minutes == _DELTA3_REMAIN_TIME_PLACEHOLDER else minutes
-                )
+    result.update(delta3_remain_times(quota_data, state))
 
     # Output flow states: off = 0 or 4, on = anything else (NOT a boolean).
     for http_key, sensor_key in _DELTA3_FLOW_FIELD_MAP.items():

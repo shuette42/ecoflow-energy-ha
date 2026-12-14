@@ -169,6 +169,11 @@ class EcoFlowMQTTClient:
         # cycle reset in _should_attempt_reconnect() sets it back to 0 in the
         # middle of an outage, which would re-arm the warning.
         self._outage_warned = False
+        # Same for a broker that keeps refusing the certificate: each refusal
+        # starts a credential refresh, and the next dial is refused again until
+        # the broker takes the new certificate. One warning, then debug, until
+        # a connect succeeds. Written by the paho thread only.
+        self._auth_refusal_warned = False
         self._outage_failures = 0
         self._last_counter_reset_time: float = 0
         self._counter_reset_interval = DEFAULT_COUNTER_RESET_INTERVAL
@@ -450,6 +455,7 @@ class EcoFlowMQTTClient:
                     self._outage_failures,
                 )
             self._outage_warned = False
+            self._auth_refusal_warned = False
             self._outage_failures = 0
 
             # WSS: send initial data requests on (re)connect.
@@ -511,11 +517,12 @@ class EcoFlowMQTTClient:
             auth_failure = rc_val in (4, 5, 134, 135)
             if auth_failure:
                 self._log_issue(
-                    "warning",
+                    "debug" if self._auth_refusal_warned else "warning",
                     "MQTT connect failed: rc=%s (%s) - scheduling credential refresh",
                     rc_val,
                     reason,
                 )
+                self._auth_refusal_warned = True
             else:
                 self._log_issue(
                     "error", "MQTT connect failed: rc=%s (%s)", rc_val, reason

@@ -6,9 +6,8 @@ value 0, and only in Enhanced Mode.
 
 from __future__ import annotations
 
-import time
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -124,8 +123,13 @@ def _check_stale(
     client.is_connected.return_value = connected
     client.reconnect_attempts = 0
     coordinator._mqtt_client = client
-    coordinator._last_mqtt_ts = time.monotonic() - age_s
-    coordinator._check_stale()
+    now = 200_000.0
+    with patch(
+        "custom_components.ecoflow_energy.coordinator.time.monotonic",
+        return_value=now,
+    ):
+        coordinator._last_mqtt_ts = now - age_s
+        coordinator._check_stale()
     assert coordinator._stale_check_unsub is not None
     coordinator._stale_check_unsub.cancel()
 

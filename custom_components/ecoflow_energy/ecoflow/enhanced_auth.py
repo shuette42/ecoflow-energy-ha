@@ -24,6 +24,7 @@ except ImportError:  # cryptography < 43.0
     from cryptography.hazmat.primitives.ciphers.modes import CFB
 
 from .const import IOT_API_BASE
+from .iot_api import read_answer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +41,8 @@ _AUTH_BASE_URLS = [
 
 
 class EnhancedAuthUnreachable(Exception):
-    """No EcoFlow endpoint answered at all (DNS, connection or timeout).
+    """No EcoFlow endpoint gave a usable answer (DNS, connection, timeout,
+    429, 5xx, code 8521, or a body that is not what the service sends).
 
     Distinct from a refusal: the credentials were never judged, so the caller
     retries later instead of asking the user to sign in again (#531).
@@ -69,7 +71,7 @@ async def enhanced_login(
 
     Raises:
         EnhancedAuthUnreachable: only with ``raise_if_unreachable`` and only
-            when no endpoint answered at all.
+            when no endpoint gave a usable answer (no refusal among them).
     """
     payload = {
         "email": email,
@@ -79,34 +81,38 @@ async def enhanced_login(
     }
 
     last_error = ""
-    answered = False
+    refused = False
     for base_url in _AUTH_BASE_URLS:
         url = f"{base_url.rstrip('/')}{_AUTH_LOGIN_PATH}"
         try:
             timeout = aiohttp.ClientTimeout(total=10)
             async with session.post(url, json=payload, timeout=timeout) as resp:
-                body = await resp.json()
-                answered = True
+                body = await read_answer(resp)
                 if str(body.get("code")) != "0":
+                    # One refusing host is enough: a code says the credentials
+                    # were judged, whatever the other region answers.
+                    refused = refused or body.get("code") is not None
                     last_error = f"code={body.get('code')} msg={body.get('message')}"
                     _LOGGER.debug("Login attempt %s: %s", base_url, last_error)
                     continue
-                data = body.get("data", {})
-                token = data.get("token", "")
-                user = data.get("user", {})
-                user_id = str(user.get("userId", ""))
+                data = body.get("data")
+                user = data.get("user") if isinstance(data, dict) else None
+                if not isinstance(data, dict) or not isinstance(user, dict):
+                    raise ValueError("answer without user data")
+                token = data.get("token")
+                user_id = str(user.get("userId") or "")
                 if not token or not user_id:
                     last_error = "missing token or userId in response"
                     _LOGGER.debug("Login attempt %s: %s", base_url, last_error)
                     continue
                 _LOGGER.debug("Enhanced login OK via %s", base_url)
                 return {"token": token, "user_id": user_id, "base_url": base_url}
-        except (aiohttp.ClientError, TimeoutError) as exc:
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             last_error = _describe(exc)
             _LOGGER.debug("Login attempt %s failed: %s", base_url, last_error)
             continue
 
-    if raise_if_unreachable and not answered:
+    if raise_if_unreachable and not refused:
         raise EnhancedAuthUnreachable(last_error)
     _LOGGER.warning("Enhanced login failed on all endpoints: %s", last_error)
     return None
@@ -128,15 +134,15 @@ async def get_enhanced_credentials(
 
     Raises:
         EnhancedAuthUnreachable: only with ``raise_if_unreachable`` and only
-            when the endpoint did not answer at all.
+            when the endpoint gave no usable answer.
     """
     url = f"{base_url.rstrip('/')}{_ENHANCED_CERT_PATH}"
     headers = {"Authorization": f"Bearer {token}"}
     try:
         timeout = aiohttp.ClientTimeout(total=10)
         async with session.get(url, headers=headers, timeout=timeout) as resp:
-            body = await resp.json()
-            if str(body.get("code")) != "0":
+            body = await read_answer(resp)
+            if body.get("code") is not None and str(body.get("code")) != "0":
                 _LOGGER.warning(
                     "Enhanced certification failed: code=%s msg=%s",
                     body.get("code"),
@@ -145,10 +151,16 @@ async def get_enhanced_credentials(
                 return None
             encrypted_data = body.get("data")
             if not encrypted_data or not isinstance(encrypted_data, str):
-                _LOGGER.warning("Enhanced certification: empty or invalid response")
-                return None
-            return _decrypt_certification(token, encrypted_data)
-    except (aiohttp.ClientError, TimeoutError) as exc:
+                raise ValueError("answer without credentials")
+            creds = _decrypt_certification(token, encrypted_data)
+            if (
+                not isinstance(creds, dict)
+                or not (creds.get("certificateAccount") or creds.get("userName"))
+                or not (creds.get("certificatePassword") or creds.get("password"))
+            ):
+                raise ValueError("answer without usable credentials")
+            return creds
+    except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
         if raise_if_unreachable:
             raise EnhancedAuthUnreachable(_describe(exc)) from exc
         _LOGGER.warning("Enhanced certification request failed: %s", _describe(exc))
@@ -182,7 +194,7 @@ def _decrypt_certification(token: str, encrypted_data: str) -> dict[str, Any] | 
 
         return json.loads(plaintext)
     except (ValueError, json.JSONDecodeError) as exc:
-        _LOGGER.warning("Enhanced certification decryption failed: %s", exc)
+        _LOGGER.debug("Enhanced certification decryption failed: %s", exc)
         return None
 
 

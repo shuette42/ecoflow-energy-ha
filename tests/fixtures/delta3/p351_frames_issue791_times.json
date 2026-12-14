@@ -1,0 +1,19 @@
+{
+  "note": "EcoFlow DELTA 3 Plus (P351) frames from issue #791, diagnostics download of 2026-12-06 (account sign-in, Enhanced Mode), taken unchanged from devices[].raw_frames.frames, only the unit tag is added; serial text was masked by the download. Order: a status push with the discharge state and the discharge time 1073 min (10:56:03), then, 33 s later, a push that carries only the discharge time 1097 min and no state (10:56:36).",
+  "frames": [
+    {
+      "ts_iso": "2026-12-06T10:56:03.167224+00:00",
+      "topic": "property",
+      "size": 437,
+      "hex": "0ab2030a8c03a9a1bca1a1a1a184a1a139e08921a0eca1a1a1a1f4a1a1a1a1fca1a1a1a1c4a1a1a1a1c9a5d1a5d9a521a0a529a0bf31a00da339a0d901a0bf69a0a129a3a50ca3a1a1a1a149a3ad51a3af59a3ad0ca2a1a1a1a114a2a1a1a1a114a5a1a1a1a141a6a14ba681aba7a9a0b1a0b9a9aba7a9a0b1a2b9ababa7a9a3b1a0b9a9aba7a9a3b1a2b9ab09a90da313a9ace4d4d3ced1c48ef9f9f9f9f9f919a9a041a9a153a9a159a9a121a8ab29a8a131a8a139a8a061a8a369a8a154a8a1a1956311aaa139ada129ac11a839ac9309aca17baca131afa134ae48e038e351ae10a959ae5ec531b1b239b1b501b1bb09b1bb14b123e038e341b110a949b15ec551b1fb59b1ab21b0ab29b0f831b0a069b0a071b0a049b0a151b0a16cb3a1a1a1a161b7a96cb7a1a1a1a179b7a159b7af24b6a1a139606bb9a151b8a911bba119bba161bba16cbba1a1a1a171bba179bba141bba159bba123bab3abb1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a12bbaa131baa039baa101baa009baa111baa131bda149bdfb39bca101bca109bca129eea110021820200128013001380340fe014815508c0370a187e50578819e01800103880101",
+      "unit": "U0"
+    },
+    {
+      "ts_iso": "2026-12-06T10:56:36.215339+00:00",
+      "topic": "property",
+      "size": 63,
+      "hex": "0a3d0a191633339372c63a333377f1c33cfa3bd323fa3bb624333393f21002182020013001380340fe0148155019580170b388e50578819e01800103880101",
+      "unit": "U0"
+    }
+  ]
+}

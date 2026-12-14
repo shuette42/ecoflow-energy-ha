@@ -426,6 +426,28 @@ def test_a_window_past_the_end_of_day_is_refused():
         build_power(watts=1300, time_table=[bad_window])
 
 
+def test_a_window_ending_at_24_00_is_echoed_unchanged():
+    """#844: the unit reports 0 | 1440 << 16 for an app-created 00:00-24:00.
+
+    Not a captured write: the value is the one the unit's own list carries.
+    The frame is compared with the one for 00:00-23:59, so only the window
+    varint may differ.
+    """
+    built = pdata_of(build_power(watts=1300, time_table=[94371840]))
+    in_day = pdata_of(build_power(watts=1300, time_table=[1439 << 16]))
+
+    sub_info = _bytes_field(_decode_fields(built), 8)
+    assert _bytes_field(_decode_fields(sub_info), 3) == bytes.fromhex("8080802d")
+    assert built == in_day.replace(bytes.fromhex("8080fc2c"), bytes.fromhex("8080802d"))
+
+
+def test_a_window_starting_at_24_00_is_refused():
+    """Only the end of a window may be 1440, as on the read path."""
+    bad_window = 1440 | (1440 << 16)
+    with pytest.raises(ValueError, match="time_table window"):
+        build_power(watts=1300, time_table=[bad_window])
+
+
 @pytest.mark.parametrize("index", [0, -1, SCHEDULE_MAX_INDEX + 1])
 def test_the_task_index_is_bounded(index):
     with pytest.raises(ValueError, match="task_index"):

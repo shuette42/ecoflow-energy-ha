@@ -52,13 +52,30 @@ class CredentialsMixin(_Base):
 
     def _on_mqtt_auth_error(self) -> None:
         """Handle MQTT AUTH error (rc=5) - schedule credential refresh."""
-        _LOGGER.warning(
+        # The client already warned once about the refusal, and the event log
+        # below keeps every one.
+        _LOGGER.debug(
             "MQTT AUTH error for %s - scheduling credential refresh", self.device_tag
         )
         self._log_event("reauth", "mqtt_auth_error")
         self.hass.loop.call_soon_threadsafe(
             self.hass.async_create_task,
             self._refresh_mqtt_credentials(),
+        )
+
+    def _note_refresh_no_answer(self, detail: str) -> None:
+        """Record a refresh that got no answer from EcoFlow, without a prompt.
+
+        Only a refusal (wrong password, revoked key) asks for a new sign-in.
+        With no answer at all the broker keeps refusing the old certificate,
+        and every refusal calls the refresh again, so no timer is needed.
+        """
+        self._log_event("credential_refresh_retry", detail)
+        _LOGGER.debug(
+            "MQTT credential refresh for %s got no answer (%s), retrying on "
+            "the next broker refusal",
+            self.device_tag,
+            detail,
         )
 
     async def _refresh_mqtt_credentials(self) -> None:
@@ -84,7 +101,13 @@ class CredentialsMixin(_Base):
                 return
 
             app_api = AppApiClient(session, email, password)
-            if not await app_api.login():
+            logged_in = await app_api.login()
+            if self._shutdown or self._mqtt_client is None:
+                return
+            if not logged_in:
+                if app_api.unreachable:
+                    self._note_refresh_no_answer("app-auth, no answer")
+                    return
                 _LOGGER.warning(
                     "App-auth credential refresh failed for %s - login failed",
                     self.device_tag,
@@ -93,6 +116,8 @@ class CredentialsMixin(_Base):
                 return
 
             creds = await app_api.get_mqtt_credentials()
+            if self._shutdown or self._mqtt_client is None:
+                return
             if creds is not None:
                 cert_account = creds.get("certificateAccount") or creds.get(
                     "userName", ""
@@ -107,6 +132,8 @@ class CredentialsMixin(_Base):
                 _LOGGER.debug(
                     "App-auth MQTT credentials refreshed for %s", self.device_tag
                 )
+            elif app_api.unreachable:
+                self._note_refresh_no_answer("app-auth, no answer")
             else:
                 self._log_event("credential_refresh_fail", "app-auth, no credentials")
                 _LOGGER.warning(
@@ -120,6 +147,8 @@ class CredentialsMixin(_Base):
             if self._iot_api is None:
                 return
             creds = await self._iot_api.refresh_credentials()
+            if self._shutdown or self._mqtt_client is None:
+                return
             if creds is not None:
                 self._mqtt_client.update_credentials(
                     creds.get("certificateAccount", ""),
@@ -129,6 +158,8 @@ class CredentialsMixin(_Base):
                 self._credential_obtained_ts = time.monotonic()
                 self._log_event("credential_refresh_ok", "developer-auth")
                 _LOGGER.debug("MQTT credentials refreshed for %s", self.device_tag)
+            elif self._iot_api.unreachable:
+                self._note_refresh_no_answer("developer-auth, no answer")
             else:
                 self._log_event("credential_refresh_fail", "developer-auth")
                 _LOGGER.warning(
@@ -200,7 +231,10 @@ class CredentialsMixin(_Base):
                 return
 
             app_api = AppApiClient(session, email, password)
-            if not await app_api.login():
+            logged_in = await app_api.login()
+            if self._shutdown or self._mqtt_client is None:
+                return
+            if not logged_in:
                 _LOGGER.debug(
                     "Proactive credential refresh: login failed for %s", self.device_tag
                 )
@@ -208,6 +242,8 @@ class CredentialsMixin(_Base):
                 return
 
             creds = await app_api.get_mqtt_credentials()
+            if self._shutdown or self._mqtt_client is None:
+                return
             if creds is not None:
                 cert_account = creds.get("certificateAccount") or creds.get(
                     "userName", ""
@@ -232,6 +268,8 @@ class CredentialsMixin(_Base):
             if self._iot_api is None:
                 return
             creds = await self._iot_api.refresh_credentials()
+            if self._shutdown or self._mqtt_client is None:
+                return
             if creds is not None:
                 cert_account = creds.get("certificateAccount", "")
                 cert_password = creds.get("certificatePassword", "")

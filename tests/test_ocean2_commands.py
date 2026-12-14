@@ -21,8 +21,11 @@ from typing import Any
 
 import pytest
 from ecoflow_energy.ecoflow.ocean2_commands import (
+    ACTION_POWER_SAVING,
+    ACTION_POWER_SAVING_PARAM,
     ACTION_STORM,
     build_ocean2_backup_reserve_payload,
+    build_ocean2_power_saving_payload,
     build_ocean2_storm_guard_payload,
     parse_ocean2_action_ack,
     parse_ocean2_property_ack,
@@ -371,3 +374,73 @@ class TestRe43RecordedReserveWrite:
         # The app request names a payload version the builder leaves out.
         assert app["payload_ver"] == 1
         assert "payload_ver" not in built
+
+
+# The payload of an owner's recorded app write that set power saving mode
+# Deep with the thresholds 700, 1500, 300, 600, 300 and 400 W: action 129,
+# its parameter message on field 59 (32 bytes, 38 with the leading `0a26`
+# of the posted fragment).
+POWER_SAVING_RECORDED = bytes.fromhex(
+    "088101da032008001500002f441d0080bb4425000096432d0000164435000096433d0000c843"
+)
+POWER_SAVING_THRESHOLDS = (700.0, 1500.0, 300.0, 600.0, 300.0, 400.0)
+
+
+class TestPowerSavingBuilder:
+    def test_rebuilds_the_recorded_payload_byte_for_byte(self) -> None:
+        """Mode 0 is an explicit `08 00`: the app sends the Deep mode as a zero."""
+        built = _header(
+            build_ocean2_power_saving_payload(
+                0, POWER_SAVING_THRESHOLDS, SERIAL, seq=10
+            )
+        )
+
+        assert bytes.fromhex(built["pdata"]) == POWER_SAVING_RECORDED
+        assert built["data_len"] == len(POWER_SAVING_RECORDED)
+        assert ACTION_POWER_SAVING == 129
+        assert ACTION_POWER_SAVING_PARAM == 59
+
+    def test_a_threshold_of_zero_is_still_written(self) -> None:
+        built = _header(
+            build_ocean2_power_saving_payload(
+                2, (0.0, 1500.0, 0.0, 0.0, 0.0, 0.0), SERIAL
+            )
+        )
+        pdata = bytes.fromhex(built["pdata"])
+
+        # Action, parameter tag and length, then mode 2 and six fixed32 values.
+        assert pdata[:3] == bytes.fromhex("088101")
+        assert pdata[6:8] == bytes.fromhex("0802")
+        assert pdata.count(b"\x15\x00\x00\x00\x00") == 1
+        assert pdata.count(b"\x25\x00\x00\x00\x00") == 1
+
+    def test_the_header_is_the_storm_guard_header_but_for_length_sequence_and_payload(
+        self,
+    ) -> None:
+        power = _header(
+            build_ocean2_power_saving_payload(
+                0, POWER_SAVING_THRESHOLDS, SERIAL, seq=77
+            )
+        )
+        storm = _header(build_ocean2_storm_guard_payload(True, SERIAL, seq=77))
+
+        for header in (power, storm):
+            for name in ("pdata", "data_len", "seq"):
+                header.pop(name)
+        assert power == storm
+
+    @pytest.mark.parametrize(
+        ("mode", "thresholds"),
+        [
+            (4, POWER_SAVING_THRESHOLDS),
+            (-1, POWER_SAVING_THRESHOLDS),
+            (0, POWER_SAVING_THRESHOLDS[:5]),
+            (0, (*POWER_SAVING_THRESHOLDS, 1.0)),
+            (0, (700.0, float("nan"), 300.0, 600.0, 300.0, 400.0)),
+            (0, (700.0, float("inf"), 300.0, 600.0, 300.0, 400.0)),
+            (0, (700.0, -1.0, 300.0, 600.0, 300.0, 400.0)),
+        ],
+    )
+    def test_bad_input_raises(self, mode: int, thresholds: tuple[float, ...]) -> None:
+        with pytest.raises(ValueError):
+            build_ocean2_power_saving_payload(mode, thresholds, SERIAL)

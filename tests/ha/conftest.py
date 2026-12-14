@@ -253,6 +253,8 @@ def mock_iot_api():
         instance.get_mqtt_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
         instance.get_device_list = AsyncMock(return_value=[MOCK_DELTA_DEVICE])
         instance.refresh_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
+        # A bare MagicMock attribute is truthy and would read as "no answer".
+        instance.unreachable = False
         yield instance
 
 
@@ -319,4 +321,6 @@ def mock_enhanced_auth():
         instance.login = AsyncMock(return_value=True)
         instance.user_id = "user123"
         instance.get_mqtt_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
+        # A bare MagicMock attribute is truthy and would read as "no answer".
+        instance.unreachable = False
         yield instance

@@ -30,6 +30,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -37,32 +38,42 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     DELTA3_SELECTS,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
+    DEVICE_TYPE_STREAM,
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_WAVE3,
     DOMAIN,
+    OCEAN2_SELECTS,
     POWEROCEAN_SELECTS,
     POWEROCEANLOCALONLY_SELECTS,
     POWERPULSE2_SELECTS,
+    STREAM_SELECTS,
     STREAMAC5000_SELECTS,
     WAVE3_SELECTS,
     EcoFlowSelectDef,
     filter_defs_for_serial,
     powerpulse_control_allowed,
+    supports_ocean2_power_saving,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
+    supports_stream_work_mode_control,
 )
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
+from .coordinator.set_commands import DeviceValueNotReported, StreamNotMainUnit
 from .ecoflow.delta3_commands import build_select_command as build_delta3_select_command
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
     EcoFlowWriteGateMixin,
     raise_set_failed,
+    raise_set_not_main_unit,
+    raise_set_not_ready,
     raise_set_rejected,
     raise_set_unsupported,
     reading_reported,
+    stream_is_main,
     wallbox_control_withheld,
 )
 
@@ -130,6 +141,7 @@ async def async_setup_entry(
             # itself has reported.
             continue
         pending: list[EcoFlowSelectDef] = []
+        registry = er.async_get(hass)
         for defn in defs:
             if defn.enhanced_only and not coordinator.enhanced_mode:
                 continue
@@ -137,6 +149,19 @@ async def async_setup_entry(
                 not reading_reported(coordinator, defn.state_key)
                 or wallbox_control_withheld(coordinator, defn.key)
             ):
+                pending.append(defn)
+                continue
+            if (
+                coordinator.device_type == DEVICE_TYPE_STREAM
+                and not stream_is_main(coordinator)
+                and registry.async_get_entity_id(
+                    "select", DOMAIN, f"{coordinator.device_sn}_{defn.key}"
+                )
+                is None
+            ):
+                # A system setting waits for the unit to report `main`. A unit
+                # that was main before keeps its entity across a reload, it is
+                # unavailable until the role is reported again (#738).
                 pending.append(defn)
                 continue
             entities.append(EcoFlowSelect(coordinator, defn))
@@ -166,8 +191,12 @@ def _watch_for_accessory(
         ready = [
             definition
             for definition in pending
-            if reading_reported(coordinator, definition.state_key)
-            and not wallbox_control_withheld(coordinator, definition.key)
+            if (
+                stream_is_main(coordinator)
+                if coordinator.device_type == DEVICE_TYPE_STREAM
+                else reading_reported(coordinator, definition.state_key)
+                and not wallbox_control_withheld(coordinator, definition.key)
+            )
         ]
         for definition in ready:
             pending.remove(definition)
@@ -220,6 +249,9 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
         """
         if not (self.coordinator.device_available and super().available):
             return False
+        if self.coordinator.device_type == DEVICE_TYPE_STREAM:
+            # A main-unit system setting (#738).
+            return stream_is_main(self.coordinator)
         if self.coordinator.device_type != DEVICE_TYPE_POWERPULSE2:
             return True
         sibling = self.coordinator.powerocean_sibling()
@@ -296,6 +328,24 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
                 await self.coordinator.async_set_powerpulse_charge_mode(option)
             return
 
+        if self.coordinator.device_type == DEVICE_TYPE_OCEAN2:
+            # Power saving mode (#771, RE11). Nothing is applied here: the
+            # coordinator returns only once the unit has reported the new
+            # mode, and that report is what moves the option. The whole
+            # record is re-sent from a fresh report inside the coordinator.
+            try:
+                ok = await self.coordinator.async_set_ocean2_power_saving(
+                    self._definition.key, option
+                )
+            except DeviceValueNotReported:
+                # No fresh report to take the other settings from: temporary.
+                raise_set_not_ready(self.entity_id)
+            except ValueError as err:
+                raise_set_rejected(self.entity_id, str(err))
+            if not ok:
+                raise_set_failed(self.entity_id)
+            return
+
         if self._definition.key == "ev_charge_mode":
             # PowerPulse 1 on a PowerOcean (#731): confirmed on the next
             # 209/8 report, which is what moves the option.
@@ -316,6 +366,20 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
             return
 
         if self._definition.key == "work_mode":
+            if self.coordinator.device_type == DEVICE_TYPE_STREAM:
+                # A system setting of a linked Stream system (#738): written
+                # from the unit that reports `main`, read back from 393.
+                try:
+                    ok = await self.coordinator.async_set_stream_work_mode(option)
+                except StreamNotMainUnit:
+                    raise_set_not_main_unit(self.entity_id)
+                except ValueError as err:
+                    raise_set_rejected(self.entity_id, str(err))
+                if not ok:
+                    raise_set_failed(self.entity_id)
+                self._apply_optimistic_select(option)
+                return
+
             if self.coordinator.device_type == DEVICE_TYPE_STREAM_AC5000:
                 # A different device family with its own modes, so it does not
                 # share the PowerOcean wire values.
@@ -427,10 +491,19 @@ def _get_select_defs(device_type: str, device_sn: str = "") -> list[EcoFlowSelec
         if not supports_stream_ac5000_controls(device_sn):
             return []
         return STREAMAC5000_SELECTS
+    if device_type == DEVICE_TYPE_STREAM:
+        if not supports_stream_work_mode_control(device_sn):
+            return []
+        return STREAM_SELECTS
     if device_type == DEVICE_TYPE_WAVE3:
         return WAVE3_SELECTS
     if device_type == DEVICE_TYPE_POWERPULSE2:
         return POWERPULSE2_SELECTS
+    if device_type == DEVICE_TYPE_OCEAN2:
+        # Only the model whose app write is on record (#771, OCEAN2_CONTROLS).
+        if not supports_ocean2_power_saving(device_sn):
+            return []
+        return OCEAN2_SELECTS
     return []
 
 

@@ -1787,6 +1787,7 @@
         "name": "Modalità di funzionamento",
         "state": {
           "self_powered": "Autoalimentata",
+          "ai_mode": "Modalità AI",
           "intelligent_plus": "Modalità intelligente+",
           "custom": "Personalizzata"
         }
@@ -3612,6 +3613,12 @@
       }
     },
     "number": {
+      "power_saving_entry_w": {
+        "name": "Soglia di ingresso nel risparmio energetico"
+      },
+      "power_saving_exit_w": {
+        "name": "Soglia di uscita dal risparmio energetico"
+      },
       "ac_charge_speed": {
         "name": "Velocità di carica AC"
       },
@@ -3929,6 +3936,14 @@
       }
     },
     "select": {
+      "power_saving_mode": {
+        "name": "Modalità di risparmio energetico",
+        "state": {
+          "deep": "Profondo",
+          "standard": "Standard",
+          "off": "Disattivato"
+        }
+      },
       "work_mode": {
         "name": "Modalità di funzionamento",
         "state": {
@@ -3936,7 +3951,8 @@
           "ai_schedule": "Programmazione AI",
           "self_powered": "Autoalimentata",
           "intelligent_plus": "Modalità intelligente+",
-          "custom": "Personalizzata"
+          "custom": "Personalizzata",
+          "ai_mode": "Modalità AI"
         }
       },
       "heating_rod_operating_mode": {
@@ -4149,6 +4165,12 @@
     "set_command_not_ready": {
       "message": "{entity} non può ancora essere impostato - il dispositivo non ha riportato la sua impostazione attuale. Riprova tra un momento."
     },
+    "set_command_not_main_unit": {
+      "message": "{entity} non è stato modificato - questa impostazione appartiene all'unità principale del sistema collegato, e questa unità al momento non si segnala come principale. Vedi Ruolo nel sistema collegato."
+    },
+    "set_command_once_task_date_passed": {
+      "message": "{entity} non è stato attivato - questa attività singola è datata {date}. Attivare un'attività singola con una data così lontana nel passato ha terminato l'attività sul dispositivo invece di eseguirla. Crea di nuovo l'attività nell'app EcoFlow."
+    },
     "set_command_surplus_unreported": {
       "message": "{entity} non può essere impostato: il dispositivo non ha riportato la soglia surplus solare, che viene inviata insieme. Finché non lo fa, modifica l'impostazione nell'app EcoFlow."
     },
@@ -4184,6 +4206,9 @@
     },
     "powerpulse_action_in_progress": {
       "message": "Un comando precedente è ancora in attesa della conferma della wallbox. Riprova quando sarà stato confermato."
+    },
+    "ocean2_power_saving_not_confirmed": {
+      "message": "L'Ocean 2 non ha segnalato la nuova impostazione di risparmio energetico entro il tempo consentito. Le entità mostrano ciò che segnala."
     },
     "powerpulse_action_not_confirmed": {
       "message": "La wallbox non ha riportato lo stato richiesto entro il tempo consentito. I suoi sensori mostrano ciò che riporta."

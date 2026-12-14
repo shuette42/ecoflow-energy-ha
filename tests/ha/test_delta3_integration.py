@@ -22,6 +22,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
     AUTH_METHOD_APP,
+    AUTH_METHOD_DEVELOPER,
     CONF_ACCESS_KEY,
     CONF_AUTH_METHOD,
     CONF_DEVICES,
@@ -36,8 +37,13 @@ from custom_components.ecoflow_energy.const import (
     MODE_STANDARD,
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
+from custom_components.ecoflow_energy.coordinator.mqtt_ingest import _APPLY_NOTES
 from custom_components.ecoflow_energy.ecoflow.cloud_mqtt import EcoFlowMQTTClient
+from custom_components.ecoflow_energy.ecoflow.parsers.delta3_proto import (
+    DELTA3_BARE_TIMES_KEY,
+)
 from custom_components.ecoflow_energy.ecoflow.proto.ecocharge_pb2 import (
+    Delta3CmsHeartbeat,
     Delta3DisplayProperty,
 )
 from custom_components.ecoflow_energy.sensor import (
@@ -423,11 +429,12 @@ _LIVE_KEYS = (
     "ac_charge_speed_switch",
     "ac_charge_adjust_power_w",
     "chg_remain_time_min",
+    "dsg_remain_time_min",
 )
 
 
 class TestDelta3UltraLiveReadings:
-    """Position, Adjust power and charge time hold only while reported (#791)."""
+    """Position, Adjust power, charge and discharge time follow reports (#791)."""
 
     D511 = "D511TEST00000001"
     OTHER = "D3M1TEST00000001"
@@ -517,9 +524,80 @@ class TestDelta3UltraLiveReadings:
 
         ultra._drop_connection_bound_on_disconnect()
 
-        assert tuple(ultra.data[key] for key in _LIVE_KEYS) == (None, None, None)
-        assert self._apply(ultra, {"cms_batt_soc": 50.0}) == (None, None, None)
-        assert self._apply(ultra, full) == ("adjust", 500, 153)
+        assert tuple(ultra.data[key] for key in _LIVE_KEYS) == (None,) * 4
+        assert self._apply(ultra, {"cms_batt_soc": 50.0}) == (None,) * 4
+        assert self._apply(ultra, full) == ("adjust", 500, 153, None)
+
+    async def test_a_disconnect_drops_the_discharge_time(self, ultra) -> None:
+        discharging = {"cms_chg_dsg_state": 1, "cms_dsg_rem_time": 855}
+
+        assert self._apply(ultra, discharging)[3] == 855
+        ultra._drop_connection_bound_on_disconnect()
+
+        assert ultra.data["dsg_remain_time_min"] is None
+        assert self._apply(ultra, {"cms_batt_soc": 50.0})[3] is None
+        assert self._apply(ultra, discharging)[3] == 855
+
+    async def test_other_delta3_units_keep_the_discharge_time(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = self._coordinator(hass, self.OTHER)
+        self._apply(coordinator, {"cms_chg_dsg_state": 1, "cms_dsg_rem_time": 855})
+
+        coordinator._drop_connection_bound_on_disconnect()
+
+        assert coordinator.data["dsg_remain_time_min"] == 855
+        await coordinator.async_shutdown()
+
+    @staticmethod
+    def _replay(coordinator: EcoFlowDeviceCoordinator, name: str, *clocks: str) -> None:
+        """Feed the recorded frames at these UTC clock times through the route."""
+        import json
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[1] / "fixtures" / "delta3" / name
+        frames = {f["ts_iso"][11:19]: f for f in json.loads(path.read_text())["frames"]}
+        sn = coordinator.device_sn
+        topics = {
+            "property": f"/app/device/property/{sn}",
+            "get_reply": f"/app/user123/{sn}/thing/property/get_reply",
+        }
+        for clock in clocks:
+            frame = frames[clock]
+            parsed = coordinator._parse_message(
+                topics[frame["topic"]], bytes.fromhex(frame["hex"])
+            )
+            assert parsed
+            coordinator._apply_data(parsed)
+
+    async def test_full_read_while_charging_clears_the_discharge_time(
+        self, ultra
+    ) -> None:
+        """Recorded: a push with 855 min, then a full read while charging.
+
+        The full read drops the discharge time and the parser has nothing to
+        clear it with, so without the coordinator the 14 h 15 min would stand
+        next to "charging". The two frames come from two recordings.
+        """
+        fixture = "d511_frames_issue791_usb.json"
+
+        self._replay(ultra, fixture, "10:56:41")
+        assert ultra.data["dsg_remain_time_min"] == 855
+
+        self._replay(ultra, fixture, "08:21:23")
+        assert ultra.data["chg_dsg_state"] == "charging"
+        assert ultra.data["dsg_remain_time_min"] is None
+
+    async def test_other_delta3_units_keep_the_discharge_time_when_charging(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = self._coordinator(hass, self.OTHER)
+        fixture = "d511_frames_issue791_usb.json"
+        self._replay(coordinator, fixture, "10:56:41", "08:21:23")
+
+        assert coordinator.data["chg_dsg_state"] == "charging"
+        assert coordinator.data["dsg_remain_time_min"] == 855
+        await coordinator.async_shutdown()
 
     @pytest.mark.parametrize(
         ("sn", "key", "stored", "shown"),
@@ -528,6 +606,8 @@ class TestDelta3UltraLiveReadings:
             (D511, "ac_charge_adjust_power_w", 500, None),
             (D511, "chg_remain_time_min", 153, None),
             (OTHER, "chg_remain_time_min", 153, 153),
+            (D511, "dsg_remain_time_min", 855, None),
+            (OTHER, "dsg_remain_time_min", 855, 855),
         ],
     )
     async def test_restart_restores_only_other_units(
@@ -643,21 +723,28 @@ class TestDelta3EnhancedModeRouting:
             for name in (
                 "d511_frames_issue791.json",
                 "d511_frames_issue791_speed.json",
+                "d511_frames_issue791_usb.json",
             )
             for frame in json.loads((fixtures / name).read_text())["frames"]
         ]
-        coordinator = self._coordinator(hass)
-        sn = MOCK_DELTA3_DEVICE["sn"]
+        # A D511 coordinator, so the replay runs through the D511 routing too.
+        coordinator = TestDelta3UltraLiveReadings._coordinator(
+            hass, TestDelta3UltraLiveReadings.D511
+        )
+        sn = coordinator.device_sn
         topics = {
             "property": f"/app/device/property/{sn}",
             "get_reply": f"/app/user123/{sn}/thing/property/get_reply",
         }
         filled: set[str] = set()
-        for frame in frames:
-            result = coordinator._parse_message(
-                topics[frame["topic"]], bytes.fromhex(frame["hex"])
-            )
-            filled |= {k for k, v in (result or {}).items() if v is not None}
+        try:
+            for frame in frames:
+                result = coordinator._parse_message(
+                    topics[frame["topic"]], bytes.fromhex(frame["hex"])
+                )
+                filled |= {k for k, v in (result or {}).items() if v is not None}
+        finally:
+            await coordinator.async_shutdown()
 
         energy_source = {e: p for p, e in DELTA3_POWER_TO_ENERGY.items()}
         needed = {energy_source.get(k, k) for k in DELTA3_ULTRA_SENSOR_KEYS}
@@ -1106,3 +1193,315 @@ class TestDelta3UsbSwitch:
         )
         for key in ("ac_out_switch", "ac2_out_switch", "dc_12v_out_switch"):
             assert registry.async_get_entity_id("switch", DOMAIN, f"{sn}_{key}"), key
+
+
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "delta3"
+
+
+def _recorded(name: str) -> list[dict]:
+    return json.loads((_FIXTURES / name).read_text())["frames"]
+
+
+class TestDelta3BareRemainingTimes:
+    """A time pushed without a state follows the last reported direction (#791).
+
+    The unit sends only what changed, so a missing state means "unchanged".
+    """
+
+    R655 = "R655TEST00000001"
+    P351 = "P351TEST00000001"
+    D511 = "D511TEST00000001"
+
+    @staticmethod
+    def _coordinator(hass: HomeAssistant, sn: str) -> EcoFlowDeviceCoordinator:
+        coordinator, _ = TestDelta3UltraChargingSpeed._coordinator(hass, sn)
+        return coordinator
+
+    @staticmethod
+    def _replay(coordinator: EcoFlowDeviceCoordinator, frame: dict) -> None:
+        """Send one recorded frame through the production route."""
+        sn = coordinator.device_sn
+        topic = (
+            f"/app/user123/{sn}/thing/property/get_reply"
+            if frame["topic"] == "get_reply"
+            else f"/app/device/property/{sn}"
+        )
+        parsed = coordinator._parse_message(topic, bytes.fromhex(frame["hex"]))
+        assert parsed
+        coordinator._apply_data(parsed)
+
+    @staticmethod
+    def _times(coordinator: EcoFlowDeviceCoordinator) -> tuple:
+        return (
+            coordinator.data.get("chg_remain_time_min"),
+            coordinator.data.get("dsg_remain_time_min"),
+        )
+
+    @pytest.fixture
+    async def r655(self, hass: HomeAssistant):
+        coordinator = self._coordinator(hass, self.R655)
+        yield coordinator
+        await coordinator.async_shutdown()
+
+    @pytest.fixture
+    async def d511(self, hass: HomeAssistant):
+        coordinator = self._coordinator(hass, self.D511)
+        yield coordinator
+        await coordinator.async_shutdown()
+
+    async def test_time_only_push_follows_the_reported_direction(self, r655) -> None:
+        """RIVER 3, charging: 10 min with the state, then 1 min without it."""
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+
+        self._replay(r655, frames[40])
+        assert self._times(r655)[0] == 10
+        self._replay(r655, frames[43])
+        assert self._times(r655)[0] == 1
+
+    async def test_first_estimate_is_shown_and_then_corrected(self, d511) -> None:
+        """D511: 3237 min arrives with its state, the next push says 37.
+
+        Both frames are real, the order is put together from two recordings:
+        the 08:20:46 push of 2026-12-09 and the 17:03:27 push of 2026-11-30.
+        """
+        usb = _recorded("d511_frames_issue791_usb.json")
+        earlier = _recorded("d511_frames_issue791.json")
+
+        self._replay(d511, usb[6])
+        assert self._times(d511)[0] == 3237
+        self._replay(d511, earlier[7])
+        assert self._times(d511)[0] == 37
+
+    async def test_discharge_time_follows_time_only_pushes(self, hass) -> None:
+        """DELTA 3 Plus, discharging: 1073 min with the state, 1097 min without."""
+        coordinator = self._coordinator(hass, self.P351)
+        try:
+            frames = _recorded("p351_frames_issue791_times.json")
+            self._replay(coordinator, frames[0])
+            assert self._times(coordinator)[1] == 1073
+            self._replay(coordinator, frames[1])
+            assert self._times(coordinator)[1] == 1097
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_time_only_push_without_a_direction_is_dropped(self, r655) -> None:
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+
+        self._replay(r655, frames[43])
+        assert self._times(r655) == (None, None)
+
+    async def test_time_only_push_after_a_disconnect_is_dropped(self, d511) -> None:
+        """The direction belongs to one connection: a new one starts without it."""
+        usb = _recorded("d511_frames_issue791_usb.json")
+        earlier = _recorded("d511_frames_issue791.json")
+
+        self._replay(d511, usb[6])
+        assert self._times(d511)[0] == 3237
+        d511._drop_connection_bound_values()
+        self._replay(d511, earlier[7])
+        assert self._times(d511) == (None, None)
+
+    async def test_time_of_the_other_direction_is_not_shown(self, r655) -> None:
+        """RIVER 3 discharging: a bare 539 is the charge time and stays unknown."""
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+
+        self._replay(r655, frames[37])
+        assert r655.data["chg_dsg_state"] == "discharging"
+        assert self._times(r655)[0] is None
+        self._replay(r655, frames[39])
+        assert self._times(r655)[0] is None
+
+    async def test_full_read_without_a_state_does_not_take_the_time(self, r655) -> None:
+        """Only the pushed status frame carries the note, not the full read.
+
+        The full read below is built, not recorded: the status frame of an
+        answer, with a charge time and no state, and a battery heartbeat.
+        """
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+        self._replay(r655, frames[40])
+        sn = r655.device_sn
+        cms = Delta3CmsHeartbeat()
+        cms.v1p0.lcd_show_soc = 51
+        payload = TestDelta3EnhancedModeRouting._frame(
+            254, 21, Delta3DisplayProperty(cms_chg_rem_time=5).SerializeToString()
+        ) + TestDelta3EnhancedModeRouting._frame(32, 2, cms.SerializeToString())
+
+        parsed = r655._parse_message(
+            f"/app/user123/{sn}/thing/property/get_reply", payload
+        )
+        assert not parsed or DELTA3_BARE_TIMES_KEY not in parsed
+        if parsed:
+            r655._apply_data(parsed)
+        assert self._times(r655)[0] == 10
+
+    async def test_note_never_reaches_the_store_or_a_captured_frame(self, r655) -> None:
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+        self._replay(r655, frames[40])
+        sn = r655.device_sn
+        parsed = r655._parse_message(
+            f"/app/device/property/{sn}", bytes.fromhex(frames[43]["hex"])
+        )
+        assert parsed
+        assert DELTA3_BARE_TIMES_KEY in parsed
+        assert DELTA3_BARE_TIMES_KEY in _APPLY_NOTES
+
+        r655._apply_data(parsed)
+        assert DELTA3_BARE_TIMES_KEY not in r655.data
+        assert DELTA3_BARE_TIMES_KEY not in r655._device_data
+
+    async def test_later_steps_never_see_the_note(self, d511) -> None:
+        """The note is resolved before the D511 clearing and the later steps."""
+        usb = _recorded("d511_frames_issue791_usb.json")
+        earlier = _recorded("d511_frames_issue791.json")
+        self._replay(d511, usb[6])
+        seen: list[dict] = []
+        original = d511._resolve_schedule_armed
+
+        def spy(parsed: dict) -> None:
+            seen.append(dict(parsed))
+            original(parsed)
+
+        with patch.object(d511, "_resolve_schedule_armed", side_effect=spy):
+            self._replay(d511, earlier[7])
+
+        assert len(seen) == 1
+        assert DELTA3_BARE_TIMES_KEY not in seen[0]
+        assert seen[0]["chg_remain_time_min"] == 37
+
+    @staticmethod
+    def _standard_coordinator(hass: HomeAssistant, sn: str) -> EcoFlowDeviceCoordinator:
+        """A real Standard Mode coordinator: developer keys, TCP, no direction."""
+        device = {**MOCK_DELTA3_DEVICE, "sn": sn}
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_DEVELOPER,
+                CONF_MODE: MODE_STANDARD,
+                CONF_ACCESS_KEY: "test_ak",
+                CONF_SECRET_KEY: "test_sk",
+                CONF_DEVICES: [device],
+            },
+            unique_id="test_ak",
+        )
+        entry.add_to_hass(hass)
+        return EcoFlowDeviceCoordinator(hass, entry, device)
+
+    async def test_standard_mode_binary_push_without_state_is_unchanged(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A Standard Mode client also gets the binary push, and takes no note."""
+        coordinator = self._standard_coordinator(hass, self.R655)
+        try:
+            assert coordinator.enhanced_mode is False
+            frames = _recorded("r655_frames_issue296_ac_usb.json")
+            sn = coordinator.device_sn
+            topic = f"/app/device/property/{sn}"
+
+            first = coordinator._parse_message(topic, bytes.fromhex(frames[40]["hex"]))
+            assert first
+            coordinator._apply_data(first)
+            assert self._times(coordinator)[0] == 10
+
+            bare = coordinator._parse_message(topic, bytes.fromhex(frames[43]["hex"]))
+            assert not bare or DELTA3_BARE_TIMES_KEY not in bare
+            if bare:
+                coordinator._apply_data(bare)
+            assert self._times(coordinator)[0] == 10
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_standard_mode_json_push_without_state_is_unchanged(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The JSON `/quota` push has no direction: a time without a state stays out."""
+        coordinator = self._standard_coordinator(hass, self.R655)
+        try:
+            topic = f"/open/test_ak/{coordinator.device_sn}/quota"
+
+            def push(params: dict) -> dict | None:
+                return coordinator._parse_message(
+                    topic, json.dumps({"cmdId": 1, "param": params}).encode()
+                )
+
+            first = push({"cmsChgDsgState": 2, "cmsChgRemTime": 10})
+            assert first
+            coordinator._apply_data(first)
+            assert self._times(coordinator)[0] == 10
+
+            bare = push({"cmsChgRemTime": 1})
+            assert not bare or DELTA3_BARE_TIMES_KEY not in bare
+            if bare:
+                coordinator._apply_data(bare)
+            assert self._times(coordinator)[0] == 10
+        finally:
+            await coordinator.async_shutdown()
+
+    async def test_unknown_state_ends_the_direction(self, r655) -> None:
+        """A reported state the parser does not know is not "unchanged"."""
+        frames = _recorded("r655_frames_issue296_ac_usb.json")
+        self._replay(r655, frames[40])
+        assert r655._delta3_direction == "charging"
+        assert self._times(r655)[0] == 10
+
+        unknown = TestDelta3EnhancedModeRouting._frame(
+            254,
+            21,
+            Delta3DisplayProperty(
+                cms_chg_dsg_state=7, cms_chg_rem_time=539
+            ).SerializeToString(),
+        )
+        parsed = r655._parse_message(f"/app/device/property/{r655.device_sn}", unknown)
+        assert parsed
+        assert "chg_dsg_state" not in parsed
+        r655._apply_data(parsed)
+        assert r655._delta3_direction is None
+        shown = self._times(r655)[0]
+
+        self._replay(r655, frames[43])
+        assert self._times(r655)[0] == shown
+        assert self._times(r655)[0] != 1
+
+    async def test_time_only_push_while_available_calls_no_listener(self, r655) -> None:
+        """No direction, device available: no listener call, last-seen renewed.
+
+        The frame is built, not recorded: a status push of one charge time and
+        nothing else, which is what leaves no key to apply once the time is
+        held back.
+        """
+        calls: list[int] = []
+        r655.async_add_listener(lambda: calls.append(1))
+        r655._last_mqtt_ts = 0.0
+        assert r655.device_available
+
+        self._apply_time_only(r655)
+
+        assert calls == []
+        assert r655._last_mqtt_ts > 0.0
+        assert r655.device_available
+        assert "chg_remain_time_min" not in r655._device_data
+
+    async def test_first_time_only_push_after_unavailable_tells_listeners(
+        self, r655
+    ) -> None:
+        """The frame that brings the device back must reach the entities."""
+        calls: list[int] = []
+        r655.async_add_listener(lambda: calls.append(1))
+        r655._device_available = False
+
+        self._apply_time_only(r655)
+
+        assert r655.device_available
+        assert calls == [1]
+
+    @classmethod
+    def _apply_time_only(cls, coordinator: EcoFlowDeviceCoordinator) -> None:
+        """Push a built status frame with a charge time and nothing else."""
+        payload = TestDelta3EnhancedModeRouting._frame(
+            254, 21, Delta3DisplayProperty(cms_chg_rem_time=5).SerializeToString()
+        )
+        parsed = coordinator._parse_message(
+            f"/app/device/property/{coordinator.device_sn}", payload
+        )
+        assert parsed == {DELTA3_BARE_TIMES_KEY: {"cmsChgRemTime": 5}}
+        coordinator._apply_data(parsed)

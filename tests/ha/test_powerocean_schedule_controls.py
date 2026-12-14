@@ -407,6 +407,49 @@ class TestTheNumber:
 
         assert coordinator.device_data["schedule_1_power_w"] == 1000
 
+    @pytest.mark.parametrize("reported", [1200, 1500])
+    async def test_failed_power_write_keeps_the_report(
+        self, hass: HomeAssistant, reported: int
+    ) -> None:
+        """The app changes the power while the write is on its way and the
+        write then fails. The unit's report is newer than anything this write
+        knew, so it stays. 1500 is also what was asked for: a guard that
+        compares the store with the request would put the old 1000 back."""
+        coordinator, _, numbers, _ = await _setup(hass, LIST_ARMED_1000W)
+        number = _prepare(_by_key(numbers, "schedule_1_power_w"), hass)
+
+        async def publish_fails(payload: bytes, *, label: str) -> bool:
+            coordinator._apply_data({"schedule_1_power_w": reported})
+            return False
+
+        coordinator.async_send_proto_set_command = publish_fails  # type: ignore[assignment]
+
+        with pytest.raises(HomeAssistantError):
+            await number.async_set_native_value(1500)
+
+        assert coordinator.device_data["schedule_1_power_w"] == reported
+
+    async def test_power_is_stored_after_the_publish(self, hass: HomeAssistant) -> None:
+        """Nothing is seeded before the send, so a failed write has nothing to
+        undo, and the value is stored once the publish succeeded even if the
+        old report landed in between."""
+        coordinator, _, _, _ = await _setup(hass, LIST_ARMED_1000W)
+        seen_during_publish: list[Any] = []
+
+        async def publish_succeeds(payload: bytes, *, label: str) -> bool:
+            seen_during_publish.append(coordinator.device_data["schedule_1_power_w"])
+            coordinator._apply_data({"schedule_1_power_w": 1000})
+            return True
+
+        coordinator.async_send_proto_set_command = publish_succeeds  # type: ignore[assignment]
+
+        assert await coordinator.async_set_powerocean_schedule_power(
+            "schedule", 1, 1500
+        )
+
+        assert seen_during_publish == [1000]
+        assert coordinator.device_data["schedule_1_power_w"] == 1500
+
     async def test_the_range_is_the_one_the_app_offers(
         self, hass: HomeAssistant
     ) -> None:

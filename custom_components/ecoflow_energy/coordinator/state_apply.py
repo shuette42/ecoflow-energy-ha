@@ -23,11 +23,17 @@ from ..const import (
     POWEROCEAN_SCHEDULE_ARMED_LATCH_S,
     POWERPULSE2_CHARGE_ACTION_CONFIRMED,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
+    REPORTED_VALUE_TOLERANCE,
     STREAM_OWN_UNIT_ENTRY_HOLD_S,
     is_delta3_ultra,
     remaining_time_is_battery_only,
 )
 from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
+from ..ecoflow.parsers.delta3_http import delta3_remain_times, delta3_state_code
+from ..ecoflow.parsers.delta3_proto import (
+    DELTA3_BARE_TIMES_KEY,
+    DELTA3_STATE_REPORTED,
+)
 from ..ecoflow.parsers.powerocean_proto import (
     EMS_CHANGE_DEV_SOC_KEY,
     HEATING_ROD_BARE_SHARE_REPORT_KEY,
@@ -107,6 +113,38 @@ class StateApplyMixin(_Base):
 
     # Set in the coordinator's __init__ (#707).
     _heatpump_report_ts: float | None
+    # The charge/discharge state the unit last reported on this connection,
+    # None before the first one and after a disconnect (#791).
+    _delta3_direction: str | None
+
+    def _resolve_delta3_bare_times(self, parsed: dict[str, Any]) -> bool:
+        """Read a time that came without a state by the last reported direction (#791).
+
+        A pushed status frame carries only what changed, so a missing state
+        means "unchanged". The direction is the one the unit last reported on
+        this connection (`_delta3_direction`, reset on disconnect); the store's
+        own `chg_dsg_state` survives a disconnect and is not used. A reported
+        state the parser does not know (it omits such a label) ends the
+        direction: the note then carries `DELTA3_STATE_REPORTED`, and a time
+        that follows is not read by the state before it. Without a known
+        direction the times are dropped. Runs on the event loop: the parse
+        runs on the MQTT thread and can overtake the state of the frame
+        before it. Returns True when a note was present.
+        """
+        state = parsed.get("chg_dsg_state")
+        known = isinstance(state, str) and delta3_state_code(state) is not None
+        if known:
+            self._delta3_direction = state
+        note = parsed.pop(DELTA3_BARE_TIMES_KEY, None)
+        if note is None:
+            return False
+        if note.get(DELTA3_STATE_REPORTED) and not known:
+            self._delta3_direction = None
+        times = {k: v for k, v in note.items() if k != DELTA3_STATE_REPORTED}
+        parsed.update(
+            delta3_remain_times(times, delta3_state_code(self._delta3_direction))
+        )
+        return True
 
     def _resolve_heatpump_clock(self, parsed: dict[str, Any], now: float) -> bool:
         """Keep a PowerHeat's readings tied to its own report (#707).
@@ -617,7 +655,7 @@ class StateApplyMixin(_Base):
                 return
             if (
                 isinstance(value, (int, float))
-                and abs(value - record.expected_value) < 0.05
+                and abs(value - record.expected_value) < REPORTED_VALUE_TOLERANCE
             ):
                 record.future.set_result(value)
             return
@@ -876,6 +914,8 @@ class StateApplyMixin(_Base):
         now = time.monotonic()
         if own_connection and TASK_ECHO_KEY in parsed:
             self._stream_charge_report_at = now
+        # Read before the head below marks the device available (#791).
+        was_available = self._device_available
         if own_connection:
             self._last_mqtt_ts = now
             self._device_available = True
@@ -903,6 +943,15 @@ class StateApplyMixin(_Base):
             # A bare heating rod share report while the rod's power is unknown
             # or above 0 W carries nothing to apply: no listener call, no
             # snapshot (#700).
+            return
+        if self._resolve_delta3_bare_times(parsed) and not parsed:
+            # A time with no direction to read it by carries nothing (#791).
+            # While the device was available nobody needs telling. A first
+            # sign of life after an unavailable period is different: the head
+            # above has set it available, so the health check will not
+            # announce the recovery, and the entities must hear it here.
+            if own_connection and not was_available:
+                self.async_update_listeners()
             return
         # Track the arrival of a fresh EmsParamChangeReport so the auto-sync
         # below can distinguish a real app-side change from a stale frame
@@ -936,6 +985,14 @@ class StateApplyMixin(_Base):
             "discharging",
         ):
             parsed.setdefault("chg_remain_time_min", None)
+        # The mirror case: a full read drops the discharge time, so a report
+        # that says "charging" without one would leave the old time standing
+        # next to it.
+        if (
+            is_delta3_ultra(self.device_sn)
+            and parsed.get("chg_dsg_state") == "charging"
+        ):
+            parsed.setdefault("dsg_remain_time_min", None)
         self._resolve_schedule_armed(parsed)
         self._resolve_wallbox_charge_mode(parsed, now)
         self._resolve_pending_write(parsed)

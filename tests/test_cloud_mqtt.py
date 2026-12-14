@@ -763,6 +763,46 @@ class TestAuthErrorHandler:
         handler.assert_called_once()
         assert client.connected is False
 
+    def test_repeated_broker_refusals_warn_once_until_a_connect(self, caplog):
+        """The broker refusing the certificate again and again is one warning.
+
+        Every refusal starts a credential refresh and the next dial is refused
+        again, so a log line per refusal would repeat until the broker takes
+        the new certificate. The warning is armed again only by a successful
+        connect. The path under test is the paho callback itself.
+        """
+        handler = MagicMock()
+        client = _make_client(auth_error_handler=handler, subscribe_data=False)
+        mock_paho = MagicMock()
+        client.client = mock_paho
+
+        def refusals():
+            return [
+                r for r in caplog.records if "MQTT connect failed" in r.getMessage()
+            ]
+
+        with caplog.at_level(logging.DEBUG):
+            for rc in (5, 5, 4):
+                client._on_connect(mock_paho, None, None, rc)
+
+            assert [r.levelno for r in refusals()] == [
+                logging.WARNING,
+                logging.DEBUG,
+                logging.DEBUG,
+            ]
+            # Every refusal still starts the credential refresh.
+            assert handler.call_count == 3
+
+            client._on_connect(mock_paho, None, None, 0)
+            caplog.clear()
+            client._on_connect(mock_paho, None, None, 5)
+            client._on_connect(mock_paho, None, None, 5)
+
+            assert [r.levelno for r in refusals()] == [
+                logging.WARNING,
+                logging.DEBUG,
+            ]
+
     def test_auth_error_handler_not_called_on_other_rc(self):
         """Non-auth error codes do NOT call auth_error_handler."""
         handler = MagicMock()

@@ -1,0 +1,251 @@
+blueprint:
+  name: Ready before the storm
+  author: shuette42
+  domain: automation
+  source_url: https://github.com/shuette42/ecoflow-energy-ha/blob/main/blueprints/automation/ecoflow_energy/ready_before_the_storm.yaml
+  homeassistant:
+    min_version: 2025.6.0
+  description: >-
+    Looks at your weather forecast every hour. If a storm is coming, it raises
+    the backup reserve of your EcoFlow battery and switches on Storm Guard.
+    When the forecast clears, it lowers the reserve again.
+
+
+    **Backup reserve, devices it fits (Enhanced Mode):** PowerOcean, Ocean 2
+    (RE11, RE41, RE43) and Stream AC Pro (BK31). It also fits a three-phase
+    PowerOcean on the Local connection.
+
+
+    **Storm Guard, devices it fits (Enhanced Mode):** Ocean 2 (RE11 and RE41).
+
+
+    **Devices it does not fit:** DELTA 3 and DELTA 3 Max Plus, STREAM AC 5000,
+    the other Stream models, and a device in Standard Mode. Leave a field
+    empty if your device has no such control. You can use the reserve alone,
+    Storm Guard alone, or both.
+
+
+    **How it behaves:**
+
+    - The reserve is raised only if it is lower than the storm level. It is
+    lowered to the normal level only if it still equals the storm level. So a
+    reserve you set by hand to exactly the storm level is lowered too. After a
+    storm the reserve goes to the normal level, not back to an earlier value
+    you had set below the storm level. Any other value you set by hand is left
+    alone.
+
+    - Storm Guard is switched off again only if you turn on the option below.
+    By default it stays on after the storm.
+
+    - Nothing is changed while the forecast is empty. A control that is
+    unavailable is left alone.
+
+    - On a PowerOcean the integration sends the reserve together with the
+    Solar Surplus Threshold, and refuses the write if it cannot.
+  input:
+    weather_entity:
+      name: Weather
+      description: The weather entity that gives you a forecast.
+      selector:
+        entity:
+          filter:
+            - domain: weather
+    forecast_type:
+      name: Forecast type
+      description: Daily, hourly or twice a day. Your weather service must offer it.
+      default: daily
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - value: daily
+              label: Daily
+            - value: hourly
+              label: Hourly
+            - value: twice_daily
+              label: Twice a day
+    forecast_entries:
+      name: How many forecast entries to look at
+      description: >-
+        The first entries of the forecast are checked. With a daily forecast,
+        2 means today and tomorrow. With an hourly forecast, 2 means the next
+        two hours.
+      default: 2
+      selector:
+        number:
+          mode: box
+          min: 1
+          max: 48
+          step: 1
+    storm_conditions:
+      name: What counts as a storm
+      description: A forecast entry with one of these conditions counts as a storm.
+      default:
+        - lightning
+        - lightning-rainy
+        - exceptional
+      selector:
+        select:
+          multiple: true
+          custom_value: false
+          mode: dropdown
+          options:
+            - value: lightning
+              label: Thunderstorm
+            - value: lightning-rainy
+              label: Thunderstorm with rain
+            - value: exceptional
+              label: Exceptional weather
+            - value: hail
+              label: Hail
+            - value: pouring
+              label: Pouring rain
+            - value: windy
+              label: Windy
+            - value: windy-variant
+              label: Windy and cloudy
+            - value: snowy
+              label: Snow
+            - value: snowy-rainy
+              label: Snow and rain
+            - value: rainy
+              label: Rain
+            - value: fog
+              label: Fog
+    backup_reserve:
+      name: Backup reserve (optional)
+      description: The number Backup Reserve of your EcoFlow device.
+      default: []
+      selector:
+        entity:
+          filter:
+            - integration: ecoflow_energy
+              domain: number
+    reserve_before_storm:
+      name: Reserve before a storm
+      description: The backup reserve to set when a storm is in the forecast.
+      default: 80
+      selector:
+        number:
+          mode: box
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    reserve_normal:
+      name: Normal reserve
+      description: The backup reserve to set again when the forecast clears.
+      default: 10
+      selector:
+        number:
+          mode: box
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    storm_guard:
+      name: Storm Guard (optional)
+      description: The switch Storm Guard of your Ocean 2.
+      default: []
+      selector:
+        entity:
+          filter:
+            - integration: ecoflow_energy
+              domain: switch
+    storm_guard_off_again:
+      name: Switch Storm Guard off again
+      description: >-
+        Switch Storm Guard off when the forecast clears. Leave it off if you
+        keep Storm Guard on by hand.
+      default: false
+      selector:
+        boolean:
+mode: single
+max_exceeded: silent
+variables:
+  weather_entity: !input weather_entity
+  entries_to_check: !input forecast_entries
+  storm_conditions: !input storm_conditions
+  reserve_entity: !input backup_reserve
+  storm_level: !input reserve_before_storm
+  normal_level: !input reserve_normal
+  guard_entity: !input storm_guard
+  guard_off_again: !input storm_guard_off_again
+triggers:
+  - trigger: time_pattern
+    minutes: "5"
+  - trigger: homeassistant
+    event: start
+conditions:
+  - condition: template
+    value_template: "{{ has_value(weather_entity) }}"
+actions:
+  - action: weather.get_forecasts
+    target:
+      entity_id: !input weather_entity
+    data:
+      type: !input forecast_type
+    response_variable: forecast_response
+    continue_on_error: true
+  - variables:
+      entries: >-
+        {{ ((forecast_response[weather_entity].forecast
+             if forecast_response is defined
+                and forecast_response[weather_entity] is defined
+             else []) or [])[:entries_to_check | int(2)] }}
+      storm: >-
+        {{ entries | selectattr('condition', 'in', storm_conditions)
+           | list | length > 0 }}
+      reserve_ok: >-
+        {{ (reserve_entity or '') | length > 0
+           and has_value(reserve_entity) }}
+      guard_ok: >-
+        {{ (guard_entity or '') | length > 0 and has_value(guard_entity) }}
+  - condition: template
+    value_template: "{{ entries | length > 0 }}"
+  - choose:
+      - alias: A storm is coming
+        conditions:
+          - condition: template
+            value_template: "{{ storm }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ reserve_ok
+                     and states(reserve_entity) | float(storm_level | float(0) + 1)
+                         < storm_level | float(0) }}
+            then:
+              - action: number.set_value
+                target:
+                  entity_id: !input backup_reserve
+                data:
+                  value: "{{ storm_level }}"
+          - if:
+              - condition: template
+                value_template: "{{ guard_ok and is_state(guard_entity, 'off') }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: !input storm_guard
+    default:
+      - if:
+          - condition: template
+            value_template: >-
+              {{ reserve_ok
+                 and states(reserve_entity) | float(-1) == storm_level | float(0) }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: !input backup_reserve
+            data:
+              value: "{{ normal_level }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ guard_ok and guard_off_again
+                 and is_state(guard_entity, 'on') }}
+        then:
+          - action: switch.turn_off
+            target:
+              entity_id: !input storm_guard
