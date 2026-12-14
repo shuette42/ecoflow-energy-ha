@@ -39,7 +39,7 @@ Switch an outlet or set your backup reserve, depending on your device. The table
 | Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only) |
 | STREAM AC 5000, STREAM 5000 | Enhanced | Work mode, scheduled charge and discharge power, charge limits, backup reserve, backup socket, grid power limits, a switch for each task the unit reports |
 | WAVE 3 | Enhanced | Power, mode, target temperature, fan, humidity, display and light, also as a Home Assistant climate entity |
-| Ocean 2 (`RE11`) | Enhanced | Backup reserve, Storm Guard, power saving mode with its entry and exit thresholds |
+| Ocean 2 (`RE11`) | Enhanced | Backup reserve, Storm Guard |
 | Ocean 2 (`RE41`, `RE43`) | Enhanced | Backup reserve, and Storm Guard on the `RE41` |
 
 Enhanced means you sign in with your EcoFlow account, Standard uses free developer keys, Local needs no account (see "Which connection do I need?" below). Local control was measured on one unit. While Modbus Control is on, the EcoFlow app is locked.
