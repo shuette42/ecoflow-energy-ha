@@ -11,7 +11,7 @@ Standard, Enhanced and Local compared, with the serial prefixes that need the ac
 | **Devices** | All except the Enhanced-only serials (`J327`, `J32D`, `J32E`, `R371`, `R372`, `R373`, `R374`, `HJ3C`, `D511`, `BK01`, `BK21`, `ES81`, `ES21`, `ES22`, `HZ31`, `S02F`, `AC71`, `C371`, `C374`, `C376`, `RE11`, `RE17`, `RE41`, `RE42`, `RE43`, `HR61`, `HR51`, `Y711`, `HD31`, `R655`, `R631`, `R635`). `R611` is untested in Standard Mode | All supported devices | Three-phase PowerOcean only |
 | **Update rate** | ~30 s HTTP polling (+ MQTT push for Delta/Smart Plug) | ~2-4 s real-time via WSS MQTT | ~2 s polling |
 | **Delta 2 Max / Smart Plug controls** | All switches and numbers | All switches and numbers | Not applicable |
-| **Delta 3 controls** | Switches and most numbers; the screen and idle shutdowns and the AC charge power need Enhanced Mode | All switches, numbers and selects | Not applicable |
+| **Delta 3 controls** | Switches and most numbers. The screen and idle shutdowns and the AC charge power need Enhanced Mode | All switches, numbers and selects | Not applicable |
 | **PowerOcean data freshness** | Refreshes reliably only while the EcoFlow app or portal is open | Continuous, the device pushes on its own | Continuous, read straight from the inverter |
 | **PowerOcean controls** | Read-only sensors only | Full energy strategy controls (Backup Reserve, Solar Surplus Threshold, Work Mode) | Backup Reserve and Indicator Brightness, plus a Modbus Control switch that locks the EcoFlow app while on. With it on: Battery Mode (Automatic, Hold, Charge, Discharge) and Battery Power Setpoint |
 | **Stream AC Pro controls** | Not available | Max Charge SoC, Min Discharge SoC, LED Brightness, Backup Reserve and AC outlet switches | Not applicable |

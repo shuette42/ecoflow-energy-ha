@@ -5,8 +5,8 @@
 
 | | |
 |:---|:---|
-| Data source | MQTT push, with HTTP polling as the fallback in Standard Mode; a 2 second Modbus poll in Local |
-| Sign-in | Standard Mode uses the Developer Portal access and secret key; Enhanced Mode signs in with the EcoFlow account; Local needs none |
+| Data source | MQTT push, with HTTP polling as the fallback in Standard Mode, and a 2 second Modbus poll in Local |
+| Sign-in | Standard Mode uses the Developer Portal access and secret key, Enhanced Mode signs in with the EcoFlow account, Local needs none |
 | Reconnect | Four-tier backoff that keeps retrying instead of giving up |
 | Fallback | Switches to HTTP polling when the MQTT stream goes stale (Standard Mode) |
 | Stream health | Three states, live, stale and offline, published as a diagnostic sensor |
