@@ -255,7 +255,8 @@ def parse_ocean2_action_ack(
     command, is masked (see ``_ack_pdata``), or answers a different
     ``action_id`` than the one asked about; ``True`` for ``cmd_ok = 1``;
     ``False`` for ``cmd_ok = 0`` or no ``cmd_ok`` at all. ``seq`` restricts
-    the answer to the request that carried that sequence number.
+    the answer to the request that carried that sequence number; a reply
+    that carries no sequence number is still accepted, as before.
     """
     pdata = _ack_pdata(payload, CMD_ID_ACTION_CMD, seq)
     if pdata is None or _read_varint_field(pdata, ACTION_ID_FIELD) != action_id:
