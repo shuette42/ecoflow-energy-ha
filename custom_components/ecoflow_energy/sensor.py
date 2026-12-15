@@ -379,8 +379,18 @@ class EcoFlowSensor(
         return self.coordinator.device_available and super().available
 
     async def async_added_to_hass(self) -> None:
-        """Restore last known value when entity is added."""
+        """Restore the last known value, then seed the value sentinel.
+
+        The sentinel records what Home Assistant writes on add, which is
+        ``native_value`` after the restore, not the restored value itself:
+        live data may already be present and differ from it.
+        """
         await super().async_added_to_hass()
+        await self._restore_last_value()
+        self._last_written_value = self.native_value
+
+    async def _restore_last_value(self) -> None:
+        """Restore last known value when entity is added."""
         if not self._definition.restore or (
             self._definition.key
             in prefix_connection_bound_keys(self.coordinator.device_sn)
@@ -408,7 +418,6 @@ class EcoFlowSensor(
             if not isinstance(restored, (str, int, float, datetime)):
                 return
             self._restored_value = restored
-            self._last_written_value = restored
             # Seed the energy integrator so a lost or corrupt state file
             # does not reset totals to zero. A restored value above the
             # stored total is taken at once (ADR-010 addendum A1); a stale
@@ -498,6 +507,8 @@ class EcoFlowFaultCodesSensor(EcoFlowSensor):
         """Load the names in the language Home Assistant runs in."""
         await super().async_added_to_hass()
         self._names = await async_load_fault_names(self.hass)
+        # The value depends on the names; seed again now they are loaded.
+        self._last_written_value = self.native_value
 
     def _codes(self) -> list[int] | None:
         data = self.coordinator.data
