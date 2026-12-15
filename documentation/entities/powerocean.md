@@ -465,3 +465,22 @@ EMS LED Brightness sets the brightness of the PowerOcean's LED, from 10 to 100 %
 - Enhanced Mode (~3s updates) unlocks every control (69 numbers on an `HJ31`, 68 on every other model, 67 switches, 3 selects) and faster data
 - Standard Mode (~30s polling) provides the sensors the Developer API reports. Some readings need Enhanced Mode, for example the schedules, the wallbox, the parallel pair and several diagnostics.
 - Local (Modbus/TCP, three-phase only) refreshes every 2 seconds, needs no account, and creates the shared sensors and Local-only entities listed above.
+
+## Overview
+
+3-phase grid monitoring (voltage, current, power per phase) · MPPT per-string tracking (up to 4 strings, device-dependent) · **Multi-battery-pack support** (up to 6 BP5000 packs - per-pack SoC, power, SoH, cycles, temperatures, lifetime energy) · Battery diagnostics (cell temps & voltages, MOSFET temps) · EMS state, work mode, feed mode, grid status, power factor · System diagnostics (fault codes, connectivity status, capacity limits)
+
+**PowerOcean Plus** (`R371`, `R372`, `R373`, `R374`, `HJ3C`) are the higher-power 3-phase hybrid units. They use the same entity set as a standard PowerOcean and are supported in Enhanced Mode. Beyond a standard unit they report per-phase **reactive power** (var) and **apparent power** (VA), and drive **MPPT strings 3 and 4**. These entities ship disabled by default so that standard units are not left with permanently empty sensors, so enable the ones you need after adding a Plus device. Field coverage is based on diagnostics from live Plus hardware; if your unit reports a value that no entity picks up, the raw data is available via **Download Diagnostics**.
+
+## Enhanced Mode controls
+
+Verified against the official EcoFlow app.
+
+- **Backup Reserve** (`number`, 0-100%) - minimum SoC the system keeps in reserve. Same slider as "Backup-Reserve" in the EcoFlow app.
+- **Solar Surplus Threshold** (`number`, 0-100%) - SoC above which surplus solar is routed to controllable devices. Same slider as "Prioritize controllable devices (Beta)" in the app.
+- **Work Mode** (`select`) - Self-use ("Eigenstromversorgung") or AI Schedule ("Intelligenter Modus"). TOU and Backup modes are deferred (require additional sub-parameters).
+- **Schedules** (`switch` and `number` per schedule) - turn a charge or feed-to-grid schedule you created in the EcoFlow app on and off, and set its power. They appear only for the schedules your system reports. Creating and deleting a schedule stays in the app. See [PowerOcean entities](powerocean.md#scheduled-charge-tasks-accessory-enhanced-mode).
+
+The integration enforces the app's `backup_reserve <= solar_surplus_threshold` constraint automatically.
+
+**Note:** All credentials (API keys or email/password) are stored in Home Assistant's encrypted configuration storage (`.storage/core.config_entries`). This is standard Home Assistant behavior.

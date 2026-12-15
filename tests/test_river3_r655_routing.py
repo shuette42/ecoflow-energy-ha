@@ -374,7 +374,9 @@ class TestReadOnlyEntitySet:
         binary = len(readback_binary_defs_for_serial(DELTA3_SWITCHES, R655_SN))
         root = Path(__file__).resolve().parents[1]
 
-        readme = (root / "README.md").read_text(encoding="utf-8")
+        readme = (root / "documentation" / "supported-devices.md").read_text(
+            encoding="utf-8"
+        )
         row = next(
             line for line in readme.splitlines() if line.startswith("| **RIVER 3** |")
         )
@@ -392,7 +394,9 @@ class TestReadOnlyEntitySet:
         binary = len(readback_binary_defs_for_serial(DELTA3_SWITCHES, R631_SN))
         root = Path(__file__).resolve().parents[1]
 
-        readme = (root / "README.md").read_text(encoding="utf-8")
+        readme = (root / "documentation" / "supported-devices.md").read_text(
+            encoding="utf-8"
+        )
         row = next(
             line
             for line in readme.splitlines()
@@ -413,7 +417,9 @@ class TestReadOnlyEntitySet:
         binary = len(readback_binary_defs_for_serial(DELTA3_SWITCHES, R635_SN))
         root = Path(__file__).resolve().parents[1]
 
-        readme = (root / "README.md").read_text(encoding="utf-8")
+        readme = (root / "documentation" / "supported-devices.md").read_text(
+            encoding="utf-8"
+        )
         row = next(
             line
             for line in readme.splitlines()

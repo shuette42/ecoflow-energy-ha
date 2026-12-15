@@ -93,7 +93,7 @@ connection: the Developer API lists them but rejects every quota request for
 their serial with error `1006`. To see it, add the device to a Standard Mode
 entry: the Home Assistant log for the integration then reports `1006` for that
 serial and the entities stay unavailable (the "Connection" note under the
-[device table in README.md](../README.md#supported-devices) says the same).
+[device table in supported-devices.md](supported-devices.md) says the same).
 Such a device is Enhanced only, like the WAVE 3, and its type goes into
 `ENHANCED_ONLY_DEVICE_TYPES` in `const.py` (around line 364) so a Standard Mode
 entry never offers it. A device that answers the quota request can be supported
@@ -116,8 +116,8 @@ All paths are under `custom_components/ecoflow_energy/` unless they start with
 | 7 | `sensor.py`, `binary_sensor.py` | One branch each in the dispatcher returning your block, for the platforms the device has | `sensor.py` around 366, `binary_sensor.py` around 191 |
 | 8 | `strings.json` and every file under `translations/` (en, de, fr, it, nl, pl) | An entry per entity key in each, and state translations for every enum option. Copy the English text into the languages you do not speak and say so in the PR | 104 lines in each of `strings.json`, `en.json` and `de.json` (#358, before the other four languages existed) |
 | 9 | `tests/` | Fixture, parser test, entity test, prefix test, device picker test (table in the test section) | `tests/test_wave3_parser.py`, `tests/ha/test_wave3_entities.py` |
-| 10 | `documentation/entities/<device>.md`, `documentation/README.md`, `README.md`, `CHANGELOG.md` | The entity page, one line in each index, one changelog entry | `documentation/entities/wave-3.md` |
-| 11 | `coordinator/availability.py` | Only if the device pushes less often than every 35 s: its own stale and unavailable thresholds, plus a row in the README availability table (see step 10) | `WAVE3_STALE_THRESHOLD_S`, `WAVE3_SOFT_UNAVAILABLE_S`, PR #361 |
+| 10 | `documentation/entities/<device>.md`, `documentation/README.md`, `documentation/supported-devices.md`, `CHANGELOG.md` | The entity page, one line in each index, one changelog entry | `documentation/entities/wave-3.md` |
+| 11 | `coordinator/availability.py` | Only if the device pushes less often than every 35 s: its own stale and unavailable thresholds, plus a row in the availability table of that guide (see step 10) | `WAVE3_STALE_THRESHOLD_S`, `WAVE3_SOFT_UNAVAILABLE_S`, PR #361 |
 
 **Step 2, the parser.** The WAVE 3 parser's module docstring is the model: which
 messages the device sends, how often, and which fields each carries. It reuses
@@ -174,12 +174,12 @@ nothing. A missing key fails the test.
 `documentation/entities/wave-3.md` as the template: title, one sentence on what
 the device is, the totals line, which mode it needs and why, what the device
 sends by itself and how often. Then the entity tables. The counts in that totals
-line, in `documentation/README.md` and in the `README.md` table are per device,
-so keep all three in step, and the `README.md` row has an Energy Dashboard
+line, in `documentation/README.md` and in the `documentation/supported-devices.md` table are per device,
+so keep all three in step, and the supported-devices row has an Energy Dashboard
 column counting the sensors made for it (the note under that table says so).
 The push cadence you just wrote down decides availability: by default a device
 counts as stale after 35 s, degraded after 5 min and unavailable after 10 min
-([README.md, "When the Connection Drops"](../README.md#when-the-connection-drops),
+([how-it-works.md, "When the Connection Drops"](guides/how-it-works.md#when-the-connection-drops),
 with a per-device table). A device that pushes less often than every 35 s needs
 its own thresholds (step 11) and a row in that table.
 
@@ -198,7 +198,7 @@ hardware. The WAVE 3 controls PR touched these on top:
 | `const.py` | `<FAMILY>_SWITCHES`, `<FAMILY>_NUMBERS`, `<FAMILY>_SELECTS` blocks | Around 6791, 6805, 6876 |
 | `switch.py`, `number.py`, `select.py` | A dispatcher branch each (around 467, 783, 281) and a write branch each in `async_turn_on`, `async_set_native_value`, `async_select_option` (around 270, 440, 203) | All six `DEVICE_TYPE_WAVE3` branches |
 | `__init__.py` | Only when the controls replace entities the read-only PR created under the same keys: a retired-keys table per serial pattern (around 241 to 263) removes the old registry entries once. `tests/ha/test_powerstream_registry_cleanup.py` is its test | `_AC71_RETIRED_KEYS_BY_DOMAIN` |
-| Translations, entity page, `documentation/README.md`, `README.md`, `CHANGELOG.md` | The new keys with state translations for every select option, and the count lines, which change when controls arrive | Same files as the read-only PR |
+| Translations, entity page, `documentation/README.md`, `documentation/supported-devices.md`, `CHANGELOG.md` | The new keys with state translations for every select option, and the count lines, which change when controls arrive | Same files as the read-only PR |
 | `tests/` | Builder test against the recorded app frames, control tests with read-back, the hold test in the entity test, a reply fixture, and the counts in `tests/test_const.py` and `tests/test_<family>_parser.py` | `tests/test_wave3_commands.py`, `tests/ha/test_wave3_controls.py`, `tests/ha/test_wave3_entities.py`, `tests/fixtures/wave3/ac71_set_reply_20260907.json` |
 
 **The wire field and the shared builder.** Decoding the recorded app write with
@@ -259,12 +259,12 @@ maintainer sets it when the change is scheduled for a release.
 - [ ] `coordinator/mqtt_ingest.py` - parser routing, both sites in `_parse_message`
 - [ ] `coordinator/core.py` - energy-from-power table selection
 - [ ] `coordinator/state_apply.py` - only if state-derived values exist
-- [ ] `coordinator/availability.py` - only if the device pushes less often than every 35 s, with the README table row
+- [ ] `coordinator/availability.py` - only if the device pushes less often than every 35 s, with the row in the availability table of `guides/how-it-works.md`
 - [ ] `const.py` - display name, `ENHANCED_ONLY_DEVICE_TYPES` if `1006`, `<FAMILY>_SENSORS`, `<FAMILY>_BINARY_SENSORS` if the device has any (`WAVE3_SENSORS`, `WAVE3_BINARY_SENSORS`)
 - [ ] `sensor.py`, `binary_sensor.py` - one dispatcher branch each, for the platforms the device has
 - [ ] `strings.json` and the six files under `translations/` - every key, every enum state
 - [ ] `tests/ha/test_<family>_entities.py`, `tests/test_const.py`, `tests/ha/test_config_flow.py` - counts and values, prefix case in `TestDeviceTypeRouting`, picker (`test_wave3_entities.py`)
-- [ ] `documentation/entities/<device>.md`, `documentation/README.md`, `README.md`, `CHANGELOG.md` - entity page, one line each with counts in step, one entry under Added (`wave-3.md`)
+- [ ] `documentation/entities/<device>.md`, `documentation/README.md`, `documentation/supported-devices.md`, `CHANGELOG.md` - entity page, one line each with counts in step, one entry under Added (`wave-3.md`)
 - [ ] Gate commands green, full suite green
 - [ ] PR description states raw value and app display for every scaled field, and how the mode was determined
 
@@ -278,7 +278,7 @@ Controls, second PR:
 - [ ] `const.py` - `<FAMILY>_SWITCHES`, `<FAMILY>_NUMBERS`, `<FAMILY>_SELECTS`
 - [ ] `switch.py`, `number.py`, `select.py` - dispatcher and write branches
 - [ ] `__init__.py` - retired keys, only when replacing entities, with `tests/ha/test_powerstream_registry_cleanup.py`
-- [ ] Translations, entity page, `documentation/README.md`, `README.md`, `CHANGELOG.md` - the count lines change
+- [ ] Translations, entity page, `documentation/README.md`, `documentation/supported-devices.md`, `CHANGELOG.md` - the count lines change
 - [ ] `tests/ha/test_<family>_controls.py`, `tests/ha/test_<family>_entities.py` - send, reply, read-back, the hold (`test_wave3_controls.py`, `test_wave3_entities.py`)
 - [ ] `tests/test_const.py`, `tests/test_<family>_parser.py` - the counts that change
 - [ ] PR description states how each control was confirmed on hardware
