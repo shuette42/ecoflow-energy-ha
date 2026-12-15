@@ -223,7 +223,7 @@ These sensors are pre-configured for the HA Energy Dashboard (`total_increasing`
 
 ## Sensors - PowerHeat Heat Pump (accessory, Enhanced Mode)
 
-Created once a PowerOcean Plus reports a PowerHeat heat pump, in Enhanced Mode only. The readings travel on the PowerOcean's real-time stream, about once a second, and were confirmed on one PowerOcean Plus against the EcoFlow app. They are diagnostic entities on the PowerOcean device and enabled by default. When no heat pump report arrives for two minutes, every reading turns unknown until the next report. There are no controls and no energy counter: for the heat pump's consumption, add Home Assistant's Integral helper on PowerHeat Power.
+Created once a PowerOcean Plus reports a PowerHeat heat pump, in Enhanced Mode only. The readings travel on the PowerOcean's real-time stream, about once a second, and were confirmed on one PowerOcean Plus against the EcoFlow app, and an owner of a second PowerOcean Plus reports the temperature and power sensors working. They are diagnostic entities on the PowerOcean device and enabled by default. When no heat pump report arrives for two minutes, every reading turns unknown until the next report. There are no controls and no energy counter: for the heat pump's consumption, add Home Assistant's Integral helper on PowerHeat Power.
 
 | Entity | Description | Default |
 |---|---|---|
