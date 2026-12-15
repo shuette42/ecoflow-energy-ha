@@ -483,9 +483,11 @@ class MqttIngestMixin(_Base):
             # A protobuf write or reply is never parsed, so it would be
             # thinned among the app's periodic writes of its type and the one
             # rare write of a session lost (#835). The field numbers it
-            # carries are its readings: a field the type has not carried
-            # before makes the frame novel and keeps it. Derived before the
-            # lock for the same reason as the key: it walks the payload.
+            # carries, and the small values of those fields, are its
+            # readings: a field the type has not carried before, or a value
+            # of it the type has not carried before, makes the frame novel
+            # and keeps it. Derived before the lock for the same reason as
+            # the key: it walks the payload.
             if not readings and entry["format"] == "proto":
                 readings = write_frame_readings(entry["topic"], payload)
             with self._raw_frames_lock:
