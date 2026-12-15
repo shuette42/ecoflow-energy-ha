@@ -1554,8 +1554,11 @@ def _is_write_key(key: str) -> bool:
     return key.split(":", 1)[0] in _WRITE_CLASSES
 
 
-def _top_level_field_numbers(blob: bytes) -> list[int]:
-    """Field numbers of the top level of one message, by wire type only.
+def _top_level_fields(blob: bytes) -> list[tuple[int, int | None]]:
+    """Field numbers of the top level of one message, with plain varint values.
+
+    The value is the field's varint when its wire type is a varint and None
+    for every other wire type, which a presence reading cannot compare.
 
     Stops at the first field it cannot read and keeps what it read, like the
     other walks in this module. Nothing about a field is interpreted: the
@@ -1563,7 +1566,7 @@ def _top_level_field_numbers(blob: bytes) -> list[int]:
     """
     from .proto.decoder import _read_varint
 
-    numbers: list[int] = []
+    fields: list[tuple[int, int | None]] = []
     mv = memoryview(blob)
     end = len(mv)
     i = 0
@@ -1574,9 +1577,10 @@ def _top_level_field_numbers(blob: bytes) -> list[int]:
         number, wire_type = key >> 3, key & 0x07
         if number == 0:
             break
+        varint: int | None = None
         if wire_type == 0:
-            value, i = _read_varint(mv, i)
-            if value is None:
+            varint, i = _read_varint(mv, i)
+            if varint is None:
                 break
         elif wire_type == _WIRE_TYPE_LENGTH_DELIMITED:
             length, i = _read_varint(mv, i)
@@ -1593,11 +1597,11 @@ def _top_level_field_numbers(blob: bytes) -> list[int]:
         # the message is cut off, and its number is not a reading.
         if i > end:
             break
-        numbers.append(number)
-    return numbers
+        fields.append((number, varint))
+    return fields
 
 
-def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool]:
+def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool | int]:
     """Names the fields a write or a reply carries, for the novelty test.
 
     A write is never parsed, so the buffer sees no readings for it and keeps
@@ -1609,10 +1613,15 @@ def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool]:
 
     The name is `field:<cmd_func>/<cmd_id>:<number>`, with a prefix of its own
     so it never collides with a parser name or an `unknown:` name. The value
-    is the constant `True` and not the field's value, on purpose: a periodic
-    write whose value moves (a timestamp, a counter) would claim a slot on
-    each move and push the rare frame out again. Presence bounds the slots by
-    the set of field numbers a type uses, which is small and finite.
+    is the field's own varint when it is at most `_WRITE_VALUE_MAX`, and the
+    constant `True` for every other field. A setting (a percent, a wattage, a
+    mode) sits far below the bound, so the second Backup Reserve write of a
+    session, on the field the first one used, still reads as something new
+    (#835). A timestamp or an id sits above it, and a counter below it turns
+    presence-only once `_note_novelty` has seen `_WRITE_VALUES_MAX` values of
+    it, so a periodic write whose value moves does not claim a slot on each
+    move and push the rare frame out again. The slots stay bounded by the
+    field numbers a type uses and eight values of each.
 
     A header that declares the XOR mask is read under it, because masked
     bytes walk to random field numbers and every frame would then look novel.
@@ -1627,7 +1636,7 @@ def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool]:
         return {}
     try:
         headers, payload_span = _walk_headers(payload)
-        readings: dict[str, bool] = {}
+        readings: dict[str, bool | int] = {}
         for fields in headers:
             func, ident = fields.get("cmd_func"), fields.get("cmd_id")
             if func is None or ident is None:
@@ -1643,8 +1652,11 @@ def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool]:
                 if not isinstance(seq, int):
                     continue
                 blob = _xor(blob, seq & 0xFF)
-            for number in _top_level_field_numbers(blob):
-                readings[f"field:{func}/{ident}:{number}"] = True
+            for number, varint in _top_level_fields(blob):
+                small = varint is not None and varint <= _WRITE_VALUE_MAX
+                readings[f"{_WRITE_FIELD_PREFIX}{func}/{ident}:{number}"] = (
+                    varint if small and varint is not None else True
+                )
         return readings
     except Exception:  # noqa: BLE001
         return {}
@@ -1824,6 +1836,8 @@ class _Bucket:
         "samples",
         "seen",
         "slot_s",
+        "values_seen",
+        "write",
     )
 
     def __init__(self) -> None:
@@ -1840,6 +1854,14 @@ class _Bucket:
         # does not catch the case this exists for.
         self.keys_seen: dict[str, tuple[Any, int]] = {}
         self.novel: list[tuple[int, dict[str, Any]]] = []
+        # The values a write field has carried, for the value rule of
+        # `_write_field_is_new`: a set of at most `_WRITE_VALUES_MAX`, or None
+        # once the field has moved past that and counts by presence only.
+        # Held in memory beside `keys_seen` and never exported.
+        self.values_seen: dict[str, set[int] | None] = {}
+        # Whether this bucket holds a write or a reply, which gets a larger
+        # novel cap than telemetry (`_NOVEL_PER_WRITE_KEY_MAX`).
+        self.write = False
 
     def items(self) -> list[tuple[int, dict[str, Any]]]:
         """Return every frame kept for this type, without repeating one.
@@ -1978,6 +2000,7 @@ class TypedFrameBuffer:
                 self._note_dropped(key)
                 return
             bucket = self._buckets[key] = _Bucket()
+            bucket.write = _is_write_key(key)
             bucket.first_ts = _entry_ts(entry)
         bucket.seen += 1
         self._seq += 1
@@ -2116,6 +2139,11 @@ class TypedFrameBuffer:
         novel = False
         for name, value in readings.items():
             key = str(name)
+            if key.startswith(_WRITE_FIELD_PREFIX):
+                # A write's own rule, see `_write_field_is_new`.
+                if self._write_field_is_new(bucket, key, value):
+                    novel = True
+                continue
             previous = bucket.keys_seen.get(key)
             if previous is None:
                 if len(bucket.keys_seen) >= _KEYS_SEEN_MAX:
@@ -2133,8 +2161,45 @@ class TypedFrameBuffer:
         if not novel:
             return
         bucket.novel.append(item)
-        if len(bucket.novel) > self._novel_max:
+        cap = (
+            max(self._novel_max, _NOVEL_PER_WRITE_KEY_MAX)
+            if bucket.write
+            else self._novel_max
+        )
+        if len(bucket.novel) > cap:
             del bucket.novel[0]
+
+    @staticmethod
+    def _write_field_is_new(bucket: _Bucket, key: str, value: Any) -> bool:
+        """Whether one field of a write said something new for its type.
+
+        A first appearance is new, as it always was. After that a value the
+        field has not carried before is new too, which is what keeps the
+        second Backup Reserve write of a session (#835): same field as the
+        first, a different value. A field that has shown
+        `_WRITE_VALUES_MAX` distinct values is a counter or a clock and
+        counts by presence only from then on, so a periodic write cannot
+        claim a slot on every frame. `True` stands for a value that is not
+        compared (a timestamp, an id, a length-delimited field).
+
+        Two cases are not new on purpose: a value that comes back (18, 15,
+        18 keeps the first two) and a field first seen small and later above
+        the bound. The frame that first carried each is already kept.
+        """
+        compared = isinstance(value, int) and not isinstance(value, bool)
+        if key not in bucket.values_seen:
+            if len(bucket.values_seen) >= _KEYS_SEEN_MAX:
+                return False
+            bucket.values_seen[key] = {value} if compared else None
+            return True
+        seen = bucket.values_seen[key]
+        if seen is None or not compared or value in seen:
+            return False
+        if len(seen) >= _WRITE_VALUES_MAX:
+            bucket.values_seen[key] = None
+            return False
+        seen.add(value)
+        return True
 
     def _sample(self, bucket: _Bucket, item: tuple[int, dict[str, Any]]) -> None:
         """Offer one frame to the thinned history of its type."""
@@ -2237,9 +2302,30 @@ _MIN_SLOT_S = 0.001
 # therefore keys_max * (per_key_max + 4) frames rather than
 # keys_max * per_key_max: 280 rather than 200 for 20 types at depth 10.
 # The write reserve raises the type count the same way, beside the budget
-# rather than inside it: (keys_max + WRITE_CLASS_RESERVE) * (per_key_max + 4),
-# 392 rather than 280 at 20 types, depth 10 and the default reserve of 8.
+# rather than inside it, and its buckets keep up to eight novel frames
+# (`_NOVEL_PER_WRITE_KEY_MAX`): keys_max * (per_key_max + 4)
+# + WRITE_CLASS_RESERVE * (per_key_max + 8), 424 rather than 280 at 20 types,
+# depth 10 and the default reserve of 8.
 _NOVEL_PER_KEY_MAX = 4
+
+# The same cap for a write or a reply. Four changes of one setting plus the
+# mode and plan writes recorded on the same message type would push each
+# other out at four. Write frames are small and write types few, so four
+# more frames per type is the whole cost (#835).
+_NOVEL_PER_WRITE_KEY_MAX = 8
+
+# Largest varint a write field reports as its value. A percent, a wattage or
+# a mode sits far below it; a Unix timestamp in seconds or milliseconds and a
+# linked-group id sit far above it and are read by presence only from the
+# first frame.
+_WRITE_VALUE_MAX = 0xFFFFFF
+
+# Distinct values of one write field a type remembers. A field that shows
+# more is a counter and counts by presence only for the rest of the recording.
+_WRITE_VALUES_MAX = 8
+
+# Prefix of the reading names `write_frame_readings` builds.
+_WRITE_FIELD_PREFIX = "field:"
 
 # How many frames a reading must hold one value before a change to it is
 # worth a slot. Telemetry moves on nearly every frame and never reaches this;

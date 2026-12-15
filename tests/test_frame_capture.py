@@ -4762,7 +4762,8 @@ class TestLinkedGroupIdMasking:
         assert _group_id_value(_unmask_pdata(decode_header_message(out)[0][0])) == 0
 
 
-_WRITE_NAMES = {"field:254/17:6": True, "field:254/17:102": True}
+# Field 6 is a Unix timestamp above the value bound, so it reads by presence.
+_WRITE_NAMES = {"field:254/17:6": True, "field:254/17:102": 13}
 
 
 def _write_pdata() -> bytes:
@@ -4824,4 +4825,132 @@ class TestWriteFrameReadings:
         )
         assert buffer.stats()["per_key"]["set:proto/254.17"]["novel"] == 1
         exported = json.dumps([buffer.frames(), buffer.stats()])
+        assert "field:" not in exported
+
+
+_WRITE_KEY = "set:proto/254.17"
+
+
+def _timed_write(
+    ts: int, setting: int | None = None, counter: int | None = None
+) -> bytes:
+    """A `254/17` write: a moving timestamp, an optional counter and setting.
+
+    Shaped like the periodic writes a Stream Ultra X sends (timestamp in
+    field 6) with the setting the app moves in field 102. Built here because
+    the recorded download of #753 is not part of the repository.
+    """
+    pdata = encode_field_varint(6, ts)
+    if counter is not None:
+        pdata += encode_field_varint(7, counter)
+    if setting is not None:
+        pdata += encode_field_varint(102, setting)
+    return _header(254, 17, pdata)
+
+
+def _add_write(buffer: TypedFrameBuffer, offset: float, frame: bytes) -> None:
+    buffer.add(
+        _WRITE_KEY,
+        _entry(offset, hex=frame.hex(), write=True),
+        readings=write_frame_readings("set", frame),
+    )
+
+
+def _novel_frames(buffer: TypedFrameBuffer) -> list[bytes]:
+    bucket = buffer._buckets[_WRITE_KEY]
+    return [bytes.fromhex(entry["hex"]) for _seq, entry in bucket.novel]
+
+
+class TestWriteValueNovelty:
+    """A write on a field the type already used is kept when its value is new (#835)."""
+
+    def _periodic(self, buffer: TypedFrameBuffer, count: int) -> None:
+        for n in range(count):
+            _add_write(
+                buffer, n * 5.0, _timed_write(1_785_000_000 + n * 300, counter=n)
+            )
+
+    def test_the_second_setting_write_is_kept(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        self._periodic(buffer, 50)
+        first = _timed_write(1_785_020_000, setting=18)
+        second = _timed_write(1_785_020_300, setting=15)
+        _add_write(buffer, 260.0, first)
+        self._periodic(buffer, 5)
+        _add_write(buffer, 300.0, second)
+        self._periodic(buffer, 20)
+        kept = _novel_frames(buffer)
+        assert first in kept
+        assert second in kept
+
+    def test_the_same_value_again_is_not_kept(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        _add_write(buffer, 0.0, _timed_write(1_785_020_000, setting=18))
+        before = len(_novel_frames(buffer))
+        _add_write(buffer, 5.0, _timed_write(1_785_020_300, setting=18))
+        assert len(_novel_frames(buffer)) == before
+
+    def test_a_moving_counter_stops_claiming_slots(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        self._periodic(buffer, 8)
+        after_eight = len(_novel_frames(buffer))
+        self._periodic(buffer, 100)
+        # The control: the counter did claim novelty while it counted up to
+        # the bound, and the cap holds it at eight frames.
+        assert 1 < after_eight <= 8
+        assert len(_novel_frames(buffer)) <= 8
+        bucket = buffer._buckets[_WRITE_KEY]
+        assert bucket.values_seen["field:254/17:7"] is None
+        before = list(bucket.novel)
+        self._periodic(buffer, 20)
+        assert list(buffer._buckets[_WRITE_KEY].novel) == before
+
+    def test_the_ninth_value_of_a_field_is_not_kept(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        # Eight counter values are all new; the ninth is the first past the
+        # bound and must not claim a slot (the control is the eighth, kept).
+        for n in range(8):
+            _add_write(buffer, n * 5.0, _timed_write(1_785_000_000 + n, counter=n))
+        bucket = buffer._buckets[_WRITE_KEY]
+        assert bucket.values_seen["field:254/17:7"] == set(range(8))
+        before = list(bucket.novel)
+        ninth = _timed_write(1_785_000_100, counter=8)
+        _add_write(buffer, 100.0, ninth)
+        assert list(bucket.novel) == before
+        assert ninth not in _novel_frames(buffer)
+        assert bucket.values_seen["field:254/17:7"] is None
+
+    def test_a_timestamp_above_the_bound_never_counts_by_value(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        for n in range(30):
+            _add_write(buffer, n * 5.0, _timed_write(1_785_000_000 + n))
+        bucket = buffer._buckets[_WRITE_KEY]
+        assert bucket.values_seen["field:254/17:6"] is None
+        assert len(bucket.novel) == 1
+
+    def test_a_write_type_keeps_up_to_eight_novel_frames(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        for n, setting in enumerate(range(10, 18)):
+            _add_write(
+                buffer, n * 5.0, _timed_write(1_785_000_000 + n, setting=setting)
+            )
+        assert len(_novel_frames(buffer)) == 8
+
+    def test_telemetry_keeps_its_cap_of_four(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        for n in range(8):
+            buffer.add(
+                "property:proto/254.21",
+                _entry(n * 5.0, hex=f"{n:02x}"),
+                readings={f"name{n}": 1},
+            )
+        bucket = buffer._buckets["property:proto/254.21"]
+        assert not bucket.write
+        assert len(bucket.novel) == 4
+
+    def test_values_never_reach_the_export(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        _add_write(buffer, 0.0, _timed_write(1_785_020_000, setting=18))
+        exported = json.dumps([buffer.frames(), buffer.stats()])
+        assert "values_seen" not in exported
         assert "field:" not in exported
