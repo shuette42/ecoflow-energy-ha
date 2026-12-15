@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Smart Home Panel 2.
 
-**Totals:** 9 panel sensors, plus 2 sensors per circuit (up to 12) and 1 sensor per storage channel (up to 3)
+**Totals:** 9 panel sensors, plus 2 sensors and 1 binary sensor per circuit (up to 12) and 1 sensor per storage channel (up to 3)
 
 The panel reports through the account connection, so it needs **Enhanced Mode**. The only data on record came over that connection, and Standard Mode does not offer the device.
 
@@ -49,6 +49,29 @@ The circuit's name from the EcoFlow app follows its number in the entity name, f
 | Entity | Unit |
 |:---|:---:|
 | Circuit N Current | A |
+
+## Binary Sensors - Circuits (up to 12)
+
+One per circuit, created once the panel reports the circuit's name and state. All are read-only.
+
+On and off are the panel's own relay state. On does not prove that the circuit has power, for example when a breaker further down the line has tripped.
+
+A change can take about 5 minutes to show, because the state has only been seen in the full report that the integration requests at that interval. A circuit shows unknown when the panel reports neither on nor off, for example during an emergency stop. So far only on has been recorded from a panel, so an off reading has not been seen on one yet.
+
+| Entity | Category | Default | Description |
+|:---|:---:|:---:|:---|
+| Circuit 1 On | - | enabled | Whether the panel reports circuit 1 as on |
+| Circuit 2 On | - | enabled | Whether the panel reports circuit 2 as on |
+| Circuit 3 On | - | enabled | Whether the panel reports circuit 3 as on |
+| Circuit 4 On | - | enabled | Whether the panel reports circuit 4 as on |
+| Circuit 5 On | - | enabled | Whether the panel reports circuit 5 as on |
+| Circuit 6 On | - | enabled | Whether the panel reports circuit 6 as on |
+| Circuit 7 On | - | enabled | Whether the panel reports circuit 7 as on |
+| Circuit 8 On | - | enabled | Whether the panel reports circuit 8 as on |
+| Circuit 9 On | - | enabled | Whether the panel reports circuit 9 as on |
+| Circuit 10 On | - | enabled | Whether the panel reports circuit 10 as on |
+| Circuit 11 On | - | enabled | Whether the panel reports circuit 11 as on |
+| Circuit 12 On | - | enabled | Whether the panel reports circuit 12 as on |
 
 ## Sensors - Storage Channels (up to 3)
 

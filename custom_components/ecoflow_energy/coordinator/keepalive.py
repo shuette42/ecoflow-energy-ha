@@ -113,8 +113,9 @@ class KeepaliveMixin(_Base):
                         self._mqtt_client.send_get_all,
                     )
             # Smart Home Panel 2 (#754): the battery block (SOC, remaining
-            # energy, storage-channel SOC) only comes in a full get_reply and
-            # power pushes keep the stale re-send from firing. The connect
+            # energy, storage-channel SOC) and the circuit state only come in a
+            # full get_reply and power pushes keep the stale re-send from
+            # firing. The connect
             # request already fetched it, so the first poll only starts the
             # clock; after that ask at most once per SHP2_BATTERY_REFRESH_S.
             elif self.device_type == DEVICE_TYPE_SMART_HOME_PANEL_2:

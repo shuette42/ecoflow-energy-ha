@@ -19,9 +19,16 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from homeassistant.const import STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockEntityPlatform,
+)
 
+from custom_components.ecoflow_energy.binary_sensor import (
+    async_setup_entry as binary_sensor_setup,
+)
 from custom_components.ecoflow_energy.const import (
     AUTH_METHOD_APP,
     CONF_AUTH_METHOD,
@@ -34,6 +41,7 @@ from custom_components.ecoflow_energy.const import (
     DOMAIN,
     MODE_ENHANCED,
     SMARTHOMEPANEL2_SENSORS,
+    SMARTPANEL40_BINARY_SENSORS,
     SMARTPANEL40_SENSORS,
     get_device_type,
 )
@@ -391,3 +399,89 @@ def test_the_label_drops_only_the_default_name_of_its_own_slot(
     assert label_placeholders(coordinator, label, "circuit_1_name") == {
         "label": expected
     }
+
+
+async def test_a_full_state_creates_twelve_circuit_states_that_survive_a_delta(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    coordinator = EcoFlowDeviceCoordinator(hass, entry, PANEL_DEVICE)
+    _feed(coordinator, FULL_STATE)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {PANEL_DEVICE["sn"]: coordinator}
+    created: list[Any] = []
+
+    await binary_sensor_setup(hass, entry, add_entities_collector(created))
+    entities = {entity._definition.key: entity for entity in created}
+
+    assert set(entities) == {f"circuit_{n}_on" for n in range(1, 13)}
+    for n in range(1, 13):
+        entity = entities[f"circuit_{n}_on"]
+        assert entity.unique_id == f"{PANEL_DEVICE['sn']}_circuit_{n}_on"
+        assert entity.translation_key == "circuit_on"
+        assert entity._attr_translation_placeholders == {"label": str(n)}
+        assert entity.entity_registry_enabled_default is True
+
+    platform = MockEntityPlatform(hass, domain="binary_sensor", platform_name=DOMAIN)
+    platform.config_entry = entry
+    await platform.async_add_entities(created)
+
+    def states() -> dict[str, str]:
+        out: dict[str, str] = {}
+        for key, entity in entities.items():
+            state = hass.states.get(entity.entity_id)
+            assert state is not None, key
+            out[key] = state.state
+        return out
+
+    assert states() == dict.fromkeys(entities, STATE_ON)
+
+    # The first update after the add takes a state back: circuit 2's block
+    # (81.1.91) without a value. It must not stay shown as on. An earlier
+    # update with an unchanged value would hide an unseeded write gate.
+    _feed_synthetic(coordinator, 32, _ld(81, _ld(1, _ld(91, b""))))
+    await hass.async_block_till_done()
+
+    expected = dict.fromkeys(entities, STATE_ON) | {"circuit_2_on": STATE_UNKNOWN}
+    assert states() == expected
+
+    _feed(coordinator, GRID_VOLTAGE_PUSH)
+    await hass.async_block_till_done()
+
+    assert states() == expected
+    await platform.async_reset()
+
+
+def test_the_smart_panel_40_circuit_states_are_unchanged() -> None:
+    # Frozen as they stood before the Smart Home Panel 2 shared their builder.
+    assert [
+        (
+            d.key,
+            d.name,
+            d.device_class,
+            d.icon,
+            d.entity_category,
+            d.disabled_by_default,
+            d.enhanced_only,
+            d.accessory,
+            d.translation_key,
+            d.label,
+            d.label_key,
+        )
+        for d in SMARTPANEL40_BINARY_SENSORS
+    ] == [
+        (
+            f"circuit_{n}_on",
+            f"Circuit {n} On",
+            "power",
+            "mdi:electric-switch",
+            None,
+            False,
+            True,
+            True,
+            "circuit_on",
+            str(n),
+            f"circuit_{n}_name",
+        )
+        for n in range(1, 41)
+    ]

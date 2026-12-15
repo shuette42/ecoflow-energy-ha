@@ -23,6 +23,7 @@ from .const import (
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
+    DEVICE_TYPE_SMART_HOME_PANEL_2,
     DEVICE_TYPE_SMART_METER,
     DEVICE_TYPE_SMART_PANEL_40,
     DEVICE_TYPE_SMARTPLUG,
@@ -33,6 +34,7 @@ from .const import (
     POWEROCEAN_BINARY_SENSORS,
     POWEROCEANLOCALONLY_BINARY_SENSORS,
     POWERPULSE2_BINARY_SENSORS,
+    SMARTHOMEPANEL2_BINARY_SENSORS,
     SMARTMETER_BINARY_SENSORS,
     SMARTPANEL40_BINARY_SENSORS,
     SMARTPLUG_BINARY_SENSORS,
@@ -173,6 +175,15 @@ class EcoFlowBinarySensor(
         """Return True if entity is available."""
         return self.coordinator.device_available and super().available
 
+    async def async_added_to_hass(self) -> None:
+        """Seed the value sentinel with the state HA writes on add.
+
+        Without it, a sensor that is on when added and then turns unknown
+        compares equal to the unseeded None and keeps showing on.
+        """
+        await super().async_added_to_hass()
+        self._last_written_value = self.is_on
+
     @property
     def device_info(self) -> DeviceInfo:
         """Return device info from coordinator."""
@@ -223,4 +234,6 @@ def _get_binary_sensor_defs(
         return POWERPULSE2_BINARY_SENSORS
     if device_type == DEVICE_TYPE_SMART_PANEL_40:
         return SMARTPANEL40_BINARY_SENSORS
+    if device_type == DEVICE_TYPE_SMART_HOME_PANEL_2:
+        return SMARTHOMEPANEL2_BINARY_SENSORS
     return []
