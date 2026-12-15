@@ -675,6 +675,14 @@ class TestPowerSetpoints:
             WHOLE_DAY_CHARGE, scheduled_charge_task_slot=2, scheduled_task_slot_max=2
         )
         coordinator = _coordinator(hass, enhanced_config_entry, data=data)
+        client = MagicMock()
+        coordinator._mqtt_client = client
+
+        async def send_without_group_guard(_payload: bytes, *, label: str) -> bool:
+            assert not coordinator._stream_charge_writes
+            return True
+
+        _sender(coordinator).side_effect = send_without_group_guard
         entity = _number(coordinator, "scheduled_discharge_power_w")
 
         await entity.async_set_native_value(300)
@@ -685,6 +693,9 @@ class TestPowerSetpoints:
         assert bytes([0x08, 3, 0x10, 2]) in _pdata_of(sent[0])
         # operation 1 (add) at the next free number
         assert bytes([0x08, 1, 0x10, 3]) in _pdata_of(sent[1])
+        assert coordinator.data["scheduled_charge_soc_target"] == 80
+        assert not coordinator._stream_charge_writes
+        client.send_get_all.assert_not_called()
 
     async def test_a_parked_charge_task_from_a_real_frame_is_removed_first(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
