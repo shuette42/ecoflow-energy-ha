@@ -175,6 +175,15 @@ class EcoFlowBinarySensor(
         """Return True if entity is available."""
         return self.coordinator.device_available and super().available
 
+    async def async_added_to_hass(self) -> None:
+        """Seed the value sentinel with the state HA writes on add.
+
+        Without it, a sensor that is on when added and then turns unknown
+        compares equal to the unseeded None and keeps showing on.
+        """
+        await super().async_added_to_hass()
+        self._last_written_value = self.is_on
+
     @property
     def device_info(self) -> DeviceInfo:
         """Return device info from coordinator."""

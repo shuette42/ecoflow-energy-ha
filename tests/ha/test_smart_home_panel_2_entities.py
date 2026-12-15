@@ -19,8 +19,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from homeassistant.const import STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockEntityPlatform,
+)
 
 from custom_components.ecoflow_energy.binary_sensor import (
     async_setup_entry as binary_sensor_setup,
@@ -417,11 +421,35 @@ async def test_a_full_state_creates_twelve_circuit_states_that_survive_a_delta(
         assert entity.translation_key == "circuit_on"
         assert entity._attr_translation_placeholders == {"label": str(n)}
         assert entity.entity_registry_enabled_default is True
-        assert entity.is_on is True
+
+    platform = MockEntityPlatform(hass, domain="binary_sensor", platform_name=DOMAIN)
+    platform.config_entry = entry
+    await platform.async_add_entities(created)
+
+    def states() -> dict[str, str]:
+        out: dict[str, str] = {}
+        for key, entity in entities.items():
+            state = hass.states.get(entity.entity_id)
+            assert state is not None, key
+            out[key] = state.state
+        return out
+
+    assert states() == dict.fromkeys(entities, STATE_ON)
+
+    # The first update after the add takes a state back: circuit 2's block
+    # (81.1.91) without a value. It must not stay shown as on. An earlier
+    # update with an unchanged value would hide an unseeded write gate.
+    _feed_synthetic(coordinator, 32, _ld(81, _ld(1, _ld(91, b""))))
+    await hass.async_block_till_done()
+
+    expected = dict.fromkeys(entities, STATE_ON) | {"circuit_2_on": STATE_UNKNOWN}
+    assert states() == expected
 
     _feed(coordinator, GRID_VOLTAGE_PUSH)
+    await hass.async_block_till_done()
 
-    assert all(entity.is_on is True for entity in entities.values())
+    assert states() == expected
+    await platform.async_reset()
 
 
 def test_the_smart_panel_40_circuit_states_are_unchanged() -> None:

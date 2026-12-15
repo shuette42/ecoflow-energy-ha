@@ -52,7 +52,7 @@ The circuit's name from the EcoFlow app follows its number in the entity name, f
 
 ## Binary Sensors - Circuits (up to 12)
 
-One per circuit, created once the panel reports the circuit's state. All are read-only.
+One per circuit, created once the panel reports the circuit's name and state. All are read-only.
 
 On and off are the panel's own relay state. On does not prove that the circuit has power, for example when a breaker further down the line has tripped.
 
