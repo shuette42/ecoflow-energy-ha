@@ -67,6 +67,7 @@ from .conftest import (
     MOCK_POWEROCEAN_DEVICE,
     MOCK_SMARTPLUG_DEVICE,
     MOCK_STREAM_DEVICE,
+    posts_from_this_thread,
 )
 from .device_info_fields import ABSENT, device_info_field
 
@@ -961,7 +962,7 @@ class TestMessageParsing:
         topic = "/open/cert/SN001/quota"
         payload = json.dumps({"typeCode": "pdStatus", "params": {"soc": 85}}).encode()
 
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
+        with posts_from_this_thread(coordinator.hass) as mock_csf:
             coordinator._on_mqtt_message(topic, payload)
             # Delta MQTT data should reach _apply_data (not blocked by gate)
             mock_csf.assert_called_once()
@@ -992,7 +993,7 @@ class TestMessageParsing:
         payload = json.dumps({"typeCode": "pdStatus", "params": {"soc": 85}}).encode()
 
         coordinator._shutdown = True
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
+        with posts_from_this_thread(coordinator.hass) as mock_csf:
             coordinator._on_mqtt_message(topic, payload)
             mock_csf.assert_not_called()
 
@@ -1018,7 +1019,7 @@ class TestMessageParsing:
 
         with (
             patch.object(coordinator.hass.loop, "is_closed", return_value=True),
-            patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf,
+            posts_from_this_thread(coordinator.hass) as mock_csf,
         ):
             coordinator._on_mqtt_message(topic, payload)
             mock_csf.assert_not_called()
@@ -1043,15 +1044,13 @@ class TestMessageParsing:
         topic = "/open/cert/SN001/quota"
         payload = json.dumps({"typeCode": "pdStatus", "params": {"soc": 85}}).encode()
 
-        with patch.object(
-            coordinator.hass.loop,
-            "call_soon_threadsafe",
-            side_effect=RuntimeError("Event loop is closed"),
-        ):
+        with posts_from_this_thread(coordinator.hass) as post:
+            post.side_effect = RuntimeError("Event loop is closed")
             # Must not raise: the caller is cloud_mqtt's message handler, and
             # an exception there is what produced the warning in the first
             # place.
             coordinator._on_mqtt_message(topic, payload)
+            post.assert_called_once()
 
     async def test_smartplug_mqtt_data_processed(
         self,
@@ -1076,7 +1075,7 @@ class TestMessageParsing:
             }
         ).encode()
 
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
+        with posts_from_this_thread(coordinator.hass) as mock_csf:
             coordinator._on_mqtt_message(topic, payload)
             # Smart Plug MQTT data should reach _apply_data (not blocked by gate)
             mock_csf.assert_called_once()
@@ -1104,7 +1103,7 @@ class TestMessageParsing:
             }
         ).encode()
 
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
+        with posts_from_this_thread(coordinator.hass) as mock_csf:
             coordinator._on_mqtt_message(topic, payload)
             mock_csf.assert_called_once()
             args = mock_csf.call_args[0]
@@ -8074,7 +8073,7 @@ class TestDeveloperCredentialRefresh:
         coordinator._iot_api.refresh_credentials = AsyncMock(
             return_value={
                 "certificateAccount": "old-account",
-                "certificatePassword": "rotated-password",
+                "certificatePassword": "test_rotated_password",
                 "url": "mqtt-a.ecoflow.com",
                 "port": 8085,
                 "protocol": "mqtts",
@@ -8135,7 +8134,7 @@ class TestDeveloperCredentialRefresh:
         coordinator._iot_api.refresh_credentials = AsyncMock(
             return_value={
                 "certificateAccount": "old-account",
-                "certificatePassword": "rotated-password",
+                "certificatePassword": "test_rotated_password",
             }
         )
 
@@ -8151,7 +8150,7 @@ class TestDeveloperCredentialRefresh:
         assert isinstance(coordinator._mqtt_client, MagicMock)
         coordinator._mqtt_client.update_credentials.assert_called_once_with(
             "old-account",
-            "rotated-password",
+            "test_rotated_password",
         )
         assert coordinator._credential_obtained_ts == 6000.0
         assert coordinator.event_log[-1]["type"] == "credential_proactive_ok"
@@ -9046,7 +9045,7 @@ class TestStreamQuotaRouting:
             {"params": {"powGetPvSum": 819, "cycles": 12, "amp": 0}}
         ).encode()
 
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as mock_csf:
+        with posts_from_this_thread(coordinator.hass) as mock_csf:
             coordinator._on_mqtt_message("/open/cert/SN001/quota", payload)
         posted = mock_csf.call_args[0][1]
         coordinator._apply_data(posted)

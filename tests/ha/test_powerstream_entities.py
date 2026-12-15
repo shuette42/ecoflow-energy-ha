@@ -33,7 +33,7 @@ from custom_components.ecoflow_energy.const import (
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
 from custom_components.ecoflow_energy.sensor import async_setup_entry as sensor_setup
 
-from .conftest import add_entities_collector
+from .conftest import add_entities_collector, posts_from_this_thread
 
 CAPTURE = (
     Path(__file__).parent.parent / "fixtures" / "powerstream" / "hw51_quota_masked.json"
@@ -180,7 +180,7 @@ class TestTheStandardModePush:
             {"param": {"20_1.invOutputWatts": 1090, "20_1.batSoc": 87}}
         ).encode()
 
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as dispatch:
+        with posts_from_this_thread(coordinator.hass) as dispatch:
             coordinator._on_mqtt_message(
                 "/open/test_account/HW51TEST00000001/quota", payload
             )
@@ -197,7 +197,7 @@ class TestTheStandardModePush:
     ) -> None:
         payload = json.dumps({"param": {"20_1.somethingNew": 1}}).encode()
 
-        with patch.object(coordinator.hass.loop, "call_soon_threadsafe") as dispatch:
+        with posts_from_this_thread(coordinator.hass) as dispatch:
             coordinator._on_mqtt_message(
                 "/open/test_account/HW51TEST00000001/quota", payload
             )

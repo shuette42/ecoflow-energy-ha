@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -44,7 +44,7 @@ from custom_components.ecoflow_energy.switch import (
     async_setup_entry as switch_setup,
 )
 
-from .conftest import add_entities_collector
+from .conftest import add_entities_collector, posts_from_this_thread
 
 OUTLET_KEYS = {"ac_outlet_1_switch", "ac_outlet_2_switch"}
 FIXTURE = (
@@ -210,7 +210,7 @@ class TestReadBack:
 
         seen: list[bool | None] = []
         for label in ("readback_outlet_1_on", "readback_outlet_1_off"):
-            with patch.object(hass.loop, "call_soon_threadsafe") as post:
+            with posts_from_this_thread(hass) as post:
                 coordinator._on_mqtt_message(topic, frames[label])
             post.assert_called_once()
             callback, *args = post.call_args.args
@@ -246,7 +246,7 @@ class TestBk61ReadBack:
     @staticmethod
     def _ingest(hass: HomeAssistant, coordinator: Any, frame: bytes) -> None:
         topic = f"/app/device/property/{coordinator.device_sn}"
-        with patch.object(hass.loop, "call_soon_threadsafe") as post:
+        with posts_from_this_thread(hass) as post:
             coordinator._on_mqtt_message(topic, frame)
         post.assert_called_once()
         callback, *args = post.call_args.args
@@ -322,7 +322,7 @@ class TestBk12ReadBack:
 
         seen: list[tuple[bool | None, bool | None]] = []
         for label in ("push_outlet_2_on", "push_outlet_1_on"):
-            with patch.object(hass.loop, "call_soon_threadsafe") as post:
+            with posts_from_this_thread(hass) as post:
                 coordinator._on_mqtt_message(topic, frames[label])
             post.assert_called_once()
             callback, *args = post.call_args.args

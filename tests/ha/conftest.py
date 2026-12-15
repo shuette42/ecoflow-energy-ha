@@ -7,10 +7,11 @@ a real (in-memory) Home Assistant instance via the ``hass`` fixture.
 from __future__ import annotations
 
 import threading
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -31,6 +32,26 @@ def add_entities_collector(target: list[Any]) -> AddEntitiesCallback:
         target.extend(new_entities)
 
     return _add
+
+
+@contextmanager
+def posts_from_this_thread(hass: HomeAssistant) -> Iterator[MagicMock]:
+    """Record the loop posts of the calling thread, run all others for real.
+
+    An executor job that finishes while the loop is patched reports back through
+    ``call_soon_threadsafe`` too, and is not a post of the code under test.
+    """
+    real = hass.loop.call_soon_threadsafe
+    caller = threading.get_ident()
+    post = MagicMock()
+
+    def dispatch(*args: Any, **kwargs: Any) -> Any:
+        if threading.get_ident() == caller:
+            return post(*args, **kwargs)
+        return real(*args, **kwargs)
+
+    with patch.object(hass.loop, "call_soon_threadsafe", new=dispatch):
+        yield post
 
 
 @pytest.fixture
