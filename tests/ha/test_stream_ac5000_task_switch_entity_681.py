@@ -424,6 +424,10 @@ class TestPress:
         switch = _one(created, 2)
         if not list_known:
             coordinator.data["scheduled_tasks"] = None
+        elif translation_key == "set_command_gone":
+            coordinator.data["scheduled_tasks"] = _without_task2("task2_off")[
+                "scheduled_tasks"
+            ]
         mock = (
             AsyncMock(return_value=outcome)
             if isinstance(outcome, bool)

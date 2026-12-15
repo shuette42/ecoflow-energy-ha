@@ -48,6 +48,7 @@ from ..ecoflow.parsers.powerpulse_proto import (
 )
 from ..ecoflow.parsers.stream_ac5000_proto import (
     SOLAR_CLAMP_POWER_KEY,
+    TASK_ECHO_KEY,
     UNIT_POWER_BY_SN_KEY,
     UNIT_PV_BY_SN_KEY,
     UNIT_PV_ENTRY_SOC_KEY,
@@ -911,6 +912,8 @@ class StateApplyMixin(_Base):
         from .core import DeviceSnapshot
 
         now = time.monotonic()
+        if own_connection and TASK_ECHO_KEY in parsed:
+            self._stream_charge_report_at = now
         # Read before the head below marks the device available (#791).
         was_available = self._device_available
         if own_connection:

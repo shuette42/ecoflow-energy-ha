@@ -73,6 +73,7 @@ from math import isfinite
 from typing import Any
 
 from ..proto.decoder import decode_header_message
+from ..stream_ac5000_commands import MAX_TASK_POWER_W, ChargeTaskMember
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -591,8 +592,14 @@ _TASK_ZERO_FILL_PATHS: tuple[str, ...] = (
 # entry per unit, and decoded flat the last one wins. On the #401 frames that
 # was the neighbour's, so unit 0166 published 0085's four strings and its
 # total, and 0085, whose own connection carries the block empty, got none.
+_TASK_LIST_PATH = "40"
+_TASK_CHARGE_MEMBER_PATH = "40.1.8.3"
 _REPEATED_GROUPS: dict[tuple[int, int], dict[str, str]] = {
-    (254, 39): {"38.1": "_pack_blocks", "40.1": "_task_blocks", "50.1": "_pv_blocks"},
+    (254, 39): {
+        "38.1": "_pack_blocks",
+        _TASK_LIST_PATH: "_task_lists",
+        "50.1": "_pv_blocks",
+    },
 }
 
 # kind -> the container that carries that kind's power. What a task does is
@@ -612,16 +619,6 @@ _TASK_BLOCKS: tuple[tuple[str, str], ...] = (
     ("charge", "40.1.8"),
     ("discharge", "40.1.9"),
 )
-
-# (parent group, the child that carries its content, marker key) per command.
-# A declared group arriving with no bytes is the device stating the collection
-# is empty, which a group that never arrives does not: most 254/39 frames are
-# deltas that carry no `f40` at all even while tasks exist (20 task blocks in
-# 748 payloads across the ramp capture). Only the empty container may clear a
-# readback; keying off absence would flap on nearly every frame.
-_EMPTY_GROUP_CLEARS: dict[tuple[int, int], tuple[tuple[str, str, str], ...]] = {
-    (254, 39): (("40", "40.1", "_task_list_empty"),),
-}
 
 # Work mode as written and read back on config field 25. Values outside this
 # table decode to None so an unknown mode can never reach an enum sensor as a
@@ -827,13 +824,18 @@ def _walk(
             continue
 
         if isinstance(child, dict):
-            # Declared as a group but arriving as a scalar: a layout
-            # difference, not something to guess at.
-            if wire_type != 2:
-                continue
             path = f"{prefix}{field_num}"
-            seen_groups.add(path)
             collect = repeated.get(path)
+            if wire_type != 2:
+                # Keep invalid schedule occurrences so a partial list or
+                # membership cannot look complete to a write consumer.
+                if collect is not None and path in (
+                    _TASK_LIST_PATH,
+                    _TASK_CHARGE_MEMBER_PATH,
+                ):
+                    result.setdefault(collect, []).append(None)
+                continue
+            seen_groups.add(path)
             if collect is not None:
                 result.setdefault(collect, []).append(raw)
                 continue
@@ -841,13 +843,45 @@ def _walk(
             continue
 
         sensor_key, scalar_type, scale = child
+        if sensor_key == "_task_charge_source_raw":
+            # Only an omitted source means Solar only. Keep an invalid
+            # occurrence unknown even if another copy decodes as a varint.
+            if wire_type != 0:
+                result[sensor_key] = None
+            if result.get(sensor_key, 0) is None:
+                continue
         value = _decode_scalar(wire_type, raw, scalar_type)
         if value is None:
             continue
         result[sensor_key] = value * scale if scale != 1 else value
 
 
-def _decode_task(block: bytes) -> dict[str, Any]:
+def _decode_charge_member(block: bytes) -> ChargeTaskMember | None:
+    """Decode one charge member without borrowing values from its neighbours."""
+    serial = None
+    soc = None
+    power = 0  # The device omits this field at 0 W.
+    seen = set()
+    for field, wire_type, value in _iter_fields(block):
+        if field not in (1, 2, 3):
+            continue
+        if field in seen or wire_type != (2 if field == 1 else 0):
+            return None
+        seen.add(field)
+        if field == 1:
+            serial = _serial_text(value)
+        elif field == 2:
+            soc, _ = _read_varint(memoryview(value), 0)
+        else:
+            power, _ = _read_varint(memoryview(value), 0)
+    if serial is None or soc is None or not 0 <= soc <= 100:
+        return None
+    if not 0 <= power <= MAX_TASK_POWER_W:
+        return None
+    return ChargeTaskMember(serial, soc, power)
+
+
+def _decode_task(block: bytes, device_sn: str | None) -> dict[str, Any]:
     """Decode one `40.1` task block on its own.
 
     Its own result and its own set of seen groups: a power container in one
@@ -864,7 +898,59 @@ def _decode_task(block: bytes) -> dict[str, Any]:
     task: dict[str, Any] = {}
     seen: set[str] = {"40.1"}
     try:
-        _walk(block, _TASK_TREE, task, seen, _TASK_PREFIX)
+        _walk(
+            block,
+            _TASK_TREE,
+            task,
+            seen,
+            _TASK_PREFIX,
+            repeated={_TASK_CHARGE_MEMBER_PATH: "_charge_blocks"},
+        )
+        occurrences = task.pop("_charge_blocks", [])
+        blocks = [raw for raw in occurrences if raw is not None]
+        if "40.1.8" in seen and (not blocks or len(blocks) != len(occurrences)):
+            task["_charge_members"] = ()
+        if len(blocks) == 1:
+            _walk(
+                blocks[0], _TASK_TREE[8][3], task, seen, f"{_TASK_CHARGE_MEMBER_PATH}."
+            )
+            member = _decode_charge_member(blocks[0])
+            member_serial = (
+                member.serial
+                if member is not None
+                else next(
+                    (
+                        _serial_text(raw)
+                        for field, wire_type, raw in _iter_fields(blocks[0])
+                        if (field, wire_type) == (1, 2)
+                    ),
+                    None,
+                )
+            )
+            if member is None:
+                task["_charge_members"] = ()
+            if device_sn is not None and member_serial not in (None, device_sn):
+                # This task names another unit. A local write must never
+                # replace that unit's block with ours.
+                task["_charge_members"] = ()
+                task.pop("_task_charge_soc_target", None)
+                task.pop("_task_charge_power_w", None)
+                seen.discard(_TASK_CHARGE_MEMBER_PATH)
+        elif len(blocks) > 1:
+            members = tuple(_decode_charge_member(raw) for raw in blocks)
+            valid_members = tuple(member for member in members if member is not None)
+            task["_charge_members"] = ()
+            if len({member.serial for member in valid_members}) == len(occurrences):
+                task["_charge_members"] = valid_members
+                own = next(
+                    (member for member in valid_members if member.serial == device_sn),
+                    None,
+                )
+                if own is not None:
+                    task["_task_charge_soc_target"] = own.soc_target
+                    task["_task_charge_power_w"] = own.power_w
+            # A grouped task without a matching member has no local setpoint.
+            seen.discard(_TASK_CHARGE_MEMBER_PATH)
     except (IndexError, ValueError):
         return {}
     for group, defaults in _TASK_ZERO_FILL_KEYS.items():
@@ -1028,7 +1114,10 @@ def _task_entry(task: dict[str, Any], kind: str) -> dict[str, Any]:
     power = task.get(f"_task_{kind}_power_w")
     if kind == "charge":
         grid = _task_is_settable(task, kind)
-        entry["source"] = "grid" if grid else "solar_only"
+        source = None
+        if task.get("_task_charge_source_raw") is not None:
+            source = "grid" if grid else "solar_only"
+        entry["source"] = source
         entry["power_w"] = power if grid and isinstance(power, int) else None
         soc_target = task.get("_task_charge_soc_target")
         entry["soc_target"] = soc_target if isinstance(soc_target, int) else None
@@ -1050,16 +1139,41 @@ def _task_echo(task: dict[str, Any]) -> dict[str, Any]:
     time_mode = task.get("_task_time_mode_raw")
     time_param = task.get("_task_time_param_raw")
     window_raw = task.get("_task_window_raw")
-    return {
+    echo = {
         "time_mode": time_mode if isinstance(time_mode, int) else None,
         "time_param": time_param if isinstance(time_param, int) else 0,
         "start_min": window_raw & 0xFFFF if isinstance(window_raw, int) else None,
         "end_min": (window_raw >> 16) & 0xFFFF if isinstance(window_raw, int) else None,
         "charge_source": task.get("_task_charge_source_raw"),
     }
+    if "_charge_members" in task:
+        echo["charge_members"] = task["_charge_members"]
+    return echo
 
 
-def _finalize_task(result: dict[str, Any]) -> None:
+def _task_blocks(task_lists: list[bytes | None]) -> list[bytes] | None:
+    """Return all task blocks, or None if the reported list is unreadable."""
+    blocks: list[bytes] = []
+    for raw in task_lists:
+        if raw is None:
+            return None
+        if not raw:
+            continue
+        try:
+            entries = [
+                (wire_type, value)
+                for field, wire_type, value in _iter_fields(raw)
+                if field == 1
+            ]
+        except (IndexError, ValueError):
+            return None
+        if not entries or any(wire_type != 2 for wire_type, _ in entries):
+            return None
+        blocks.extend(value for _, value in entries)
+    return blocks
+
+
+def _finalize_task(result: dict[str, Any], device_sn: str | None) -> None:
     """Turn one task list readback into the keys the control side writes back.
 
     `f40` is the device's task list and each `40.1` inside it is one task. The
@@ -1091,16 +1205,15 @@ def _finalize_task(result: dict[str, Any]) -> None:
     them back into the task it updates, so a power write keeps the owner's
     window and on/off state.
     """
-    task_list_empty = result.pop("_task_list_empty", False)
-    blocks = result.pop("_task_blocks", None) or ()
-
-    if not blocks and not task_list_empty:
+    task_lists = result.pop("_task_lists", None)
+    if task_lists is None:
         # No `f40` in this frame. Most `254/39` frames are deltas that carry
         # none even while tasks stand, so absence says nothing at all and the
         # coordinator merge keeps whatever the setpoints held.
         return
 
-    tasks = [_decode_task(block) for block in blocks]
+    blocks = _task_blocks(task_lists)
+    tasks = [_decode_task(block, device_sn) for block in blocks or ()]
     # A block that does not decode, or that carries neither power container,
     # leaves the frame unable to say what the list holds. No setpoint is
     # published or cleared from it: one corrupt block would otherwise wipe a
@@ -1108,7 +1221,7 @@ def _finalize_task(result: dict[str, Any]) -> None:
     # because the merged ones from the last good list may no longer be true,
     # and a write acting on them could add a task next to one it cannot see.
     # Writes then refuse as "not ready" until a list decodes in full.
-    if any(not task.get("_task_kinds") for task in tasks):
+    if blocks is None or any(not task.get("_task_kinds") for task in tasks):
         for key in _TASK_COUNT_KEYS:
             result[key] = None
         result[TASK_LIST_KEY] = None
@@ -1181,7 +1294,7 @@ def _finalize_task(result: dict[str, Any]) -> None:
             result[f"{prefix}end_min"] = (window_raw >> 16) & 0xFFFF
 
 
-def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
+def _finalize(parsed: dict[str, Any], device_sn: str | None) -> dict[str, Any]:
     """Normalize units and derive the convenience values entities read."""
     result = dict(parsed)
 
@@ -1318,7 +1431,7 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
             out += float(batt_to_socket)
         result["batt_w"] = into - out
 
-    _finalize_task(result)
+    _finalize_task(result, device_sn)
 
     batt_w = result.get("batt_w")
     if isinstance(batt_w, (int, float)):
@@ -1520,7 +1633,9 @@ def _pdata_candidates(header: dict[str, Any]) -> list[bytes]:
     return [bytes(value ^ xor_key for value in pdata), pdata]
 
 
-def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
+def parse_stream_ac5000_message(
+    payload: bytes, *, device_sn: str | None = None
+) -> dict[str, Any] | None:
     """Parse a STREAM AC 5000 protobuf frame into flat sensor keys."""
     try:
         headers, _ = decode_header_message(payload)
@@ -1557,9 +1672,15 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
                         continue
                     for key, zero in defaults:
                         decoded.setdefault(key, zero)
-                for parent, child, marker in _EMPTY_GROUP_CLEARS.get(cmd_key, ()):
-                    if parent in seen_groups and child not in seen_groups:
-                        decoded[marker] = True
+                task_lists = decoded.get("_task_lists")
+                if (
+                    task_lists is not None
+                    and "_task_lists" in merged
+                    and all(raw == b"" for raw in task_lists)
+                ):
+                    # An empty copy in a bundle does not replace a task
+                    # report from another header.
+                    del decoded["_task_lists"]
                 pv_blocks = decoded.pop("_pv_blocks", None)
                 if pv_blocks:
                     by_serial: dict[str, dict[str, Any]] = {}
@@ -1600,5 +1721,5 @@ def parse_stream_ac5000_message(payload: bytes) -> dict[str, Any] | None:
     if not merged:
         return None
 
-    finalized = _finalize(merged)
+    finalized = _finalize(merged, device_sn)
     return finalized or None
