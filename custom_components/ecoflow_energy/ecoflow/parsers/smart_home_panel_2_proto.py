@@ -26,6 +26,8 @@ Mapping (paths are `cmd_id.field.subfield`):
 - 12.32 80.(79+n).8 `storage_ch{n}_soc_pct`, gated (see below)
 - 12.32 82.3 `grid_voltage_v`
 - 12.32 81.1.(29+n).4 the circuit label, as `circuit_{n}_name`
+- 12.32 81.1.(89+n).1 the circuit's relay state, as `circuit_{n}_on`: 1 on,
+  0 off, anything else or absent unknown. Only on (1) is in the frames on file
 
 The packed arrays are length-delimited runs of little-endian float32, not
 varints, so they are collected as raw bytes through the walker's `repeated`
@@ -69,6 +71,7 @@ from .stream_ac5000_proto import (
     _TYPE_FLOAT,
     _TYPE_INT,
     _compile,
+    _decode_scalar,
     _iter_fields,
     _walk,
 )
@@ -166,6 +169,9 @@ _HALL_FIELD = 81
 _HALL_CIRCUITS_FIELD = 1
 _CIRCUIT_INFO_BASE_FIELD = 29
 _CIRCUIT_NAME_FIELD = 4
+#: `81.1.(89+n).1`: the relay state of circuit n, 1 = on, 0 = off.
+_CIRCUIT_STA_BASE_FIELD = 89
+_CIRCUIT_LOAD_STA_FIELD = 1
 
 
 def _clean(value: float, decimals: int) -> float | None:
@@ -217,12 +223,29 @@ def _parse_time(pdata: bytes) -> dict[str, Any]:
     return out
 
 
-def _circuit_names(pdata: bytes) -> dict[str, Any]:
-    """Read the circuit labels (81.1.30 ... 81.1.41, sub-field 4).
+def _circuit_on(block: bytes) -> bool | None:
+    """Read one circuit's state block (81.1.(89+n)).
 
-    Same convention as the Smart Panel 40: a circuit block with no name
-    publishes `""`, and an undecodable byte becomes U+FFFD instead of
-    dropping the label.
+    1 is on and 0 is off. Every other value (emergency stop, unknown) and a
+    block without the value give None: the panel sends its zeros explicitly,
+    so an absent value is not off.
+    """
+    load_sta: float | None = None
+    for sub_num, sub_wire, sub_raw in _iter_fields(block):
+        if sub_num == _CIRCUIT_LOAD_STA_FIELD and sub_wire == 0:
+            load_sta = _decode_scalar(0, sub_raw, _TYPE_INT)
+    if load_sta == 1:
+        return True
+    return False if load_sta == 0 else None
+
+
+def _decode_circuits(pdata: bytes) -> dict[str, Any]:
+    """Read the circuit labels and states from 81.1.
+
+    Labels sit on 81.1.30 ... 81.1.41, sub-field 4, under the same convention
+    as the Smart Panel 40: a circuit block with no name publishes `""`, and an
+    undecodable byte becomes U+FFFD instead of dropping the label. States sit
+    on 81.1.90 ... 81.1.101 (see `_circuit_on`).
     """
     out: dict[str, Any] = {}
     for field_num, wire_type, raw in _iter_fields(pdata):
@@ -232,8 +255,14 @@ def _circuit_names(pdata: bytes) -> dict[str, Any]:
             if hall_num != _HALL_CIRCUITS_FIELD or hall_wire != 2:
                 continue
             for info_num, info_wire, info_raw in _iter_fields(hall_raw):
+                if info_wire != 2:
+                    continue
+                n = info_num - _CIRCUIT_STA_BASE_FIELD
+                if 1 <= n <= CIRCUIT_COUNT:
+                    out[f"circuit_{n}_on"] = _circuit_on(info_raw)
+                    continue
                 n = info_num - _CIRCUIT_INFO_BASE_FIELD
-                if info_wire != 2 or not 1 <= n <= CIRCUIT_COUNT:
+                if not 1 <= n <= CIRCUIT_COUNT:
                     continue
                 # Every circuit block that is present publishes a name, empty
                 # when the owner left it blank: the circuit's entities wait
@@ -299,7 +328,7 @@ def _parse_push(pdata: bytes) -> dict[str, Any]:
             if key in walked:
                 out[key] = None
 
-    out.update(_circuit_names(pdata))
+    out.update(_decode_circuits(pdata))
     return out
 
 

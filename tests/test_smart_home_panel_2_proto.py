@@ -52,7 +52,7 @@ _FULL_KEYS = {
 } | {
     f"circuit_{n}_{suffix}"
     for n in _CIRCUITS
-    for suffix in ("power_w", "current_a", "name")
+    for suffix in ("power_w", "current_a", "name", "on")
 }
 
 
@@ -372,3 +372,38 @@ def test_the_parser_stops_at_twelve_circuits_and_two_grid_legs() -> None:
         for suffix in ("power_w", "current_a")
     } | {"grid_l1_current_a", "grid_l2_current_a"}
     assert data["circuit_12_power_w"] == 12.0
+
+
+def test_the_full_state_reports_every_circuit_on_and_a_delta_none() -> None:
+    data = _parse(21)
+    assert all(data[f"circuit_{n}_on"] is True for n in _CIRCUITS)
+
+    for i in (_GRID_VOLTAGE_ONLY[0], _BATTERY_ONLY_PUSH):
+        assert not [key for key in _parse(i) if key.endswith("_on")], f"frame {i}"
+
+
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        (_vint(1, 1), True),
+        (_vint(1, 0), False),
+        # Emergency stop, unknown and an unlisted value are never shown as off.
+        (_vint(1, 2), None),
+        (_vint(1, 4), None),
+        (_vint(1, 7), None),
+        # A block without the state retracts it: absent is not off.
+        (_vint(2, 1), None),
+        (b"", None),
+    ],
+)
+def test_a_circuit_is_on_off_or_unknown(block: bytes, expected: bool | None) -> None:
+    # 81.1.91 is circuit 2.
+    data = _push(_ld(81, _ld(1, _ld(91, block))))
+    assert data is not None
+    assert set(data) == {"circuit_2_on"}
+    assert data["circuit_2_on"] is expected
+
+
+def test_state_blocks_outside_the_twelve_circuits_are_not_read() -> None:
+    blocks = _ld(89, _vint(1, 1)) + _ld(102, _vint(1, 1))
+    assert _push(_ld(81, _ld(1, blocks))) is None

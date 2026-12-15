@@ -572,10 +572,11 @@ SMARTPLUG_GET_ALL_KEEPALIVE_S = (
 # `get_reply` carries the signed `f50.1.4`, and without a request of our own
 # the next one came when somebody opened the EcoFlow app - hours later.
 STREAM_AC5000_UNSIGNED_GET_ALL_S = 60.0
-# Smart Home Panel 2 battery block (#754). SOC, remaining energy and the
-# storage-channel SOC arrive only in a full get_reply, and property pushes are
-# deltas. Power pushes keep the stale re-send from firing, so the battery
-# values froze until the app was opened. Ask for a full state this often.
+# Smart Home Panel 2 battery block and circuit state (#754, #464). SOC,
+# remaining energy, the storage-channel SOC and each circuit's on/off state
+# were only seen in a full get_reply, and property pushes are deltas. Power
+# pushes keep the stale re-send from firing, so the battery values froze until
+# the app was opened. Ask for a full state this often.
 SHP2_BATTERY_REFRESH_S = 300.0
 # DELTA 3 Ultra Plus (#791). The AC charging speed switch, its slider value,
 # the charge limits and the port priority settings arrive in a full-read answer
@@ -10344,21 +10345,27 @@ def _build_panel_circuit_sensors(
 for _circuit in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1):
     SMARTPANEL40_SENSORS.extend(_build_panel_circuit_sensors(_circuit))
 
-# Whether each circuit's breaker is closed, as the panel reports it. State
-# only: switching a circuit needs a write path with read-back, which does not
-# exist yet.
-SMARTPANEL40_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
-    EcoFlowBinarySensorDef(
-        f"circuit_{_circuit}_on",
-        f"Circuit {_circuit} On",
+
+def _panel_circuit_on_def(circuit: int) -> EcoFlowBinarySensorDef:
+    """One panel circuit's on/off state (Smart Panel 40, Smart Home Panel 2)."""
+    return EcoFlowBinarySensorDef(
+        f"circuit_{circuit}_on",
+        f"Circuit {circuit} On",
         "power",
         "mdi:electric-switch",
         enhanced_only=True,
         accessory=True,
         translation_key="circuit_on",
-        label=str(_circuit),
-        label_key=f"circuit_{_circuit}_name",
+        label=str(circuit),
+        label_key=f"circuit_{circuit}_name",
     )
+
+
+# Whether each circuit's breaker is closed, as the panel reports it. State
+# only: switching a circuit needs a write path with read-back, which does not
+# exist yet.
+SMARTPANEL40_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
+    _panel_circuit_on_def(_circuit)
     for _circuit in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1)
 ]
 
@@ -10980,6 +10987,12 @@ for _circuit in range(1, SMARTHOMEPANEL2_CIRCUIT_COUNT + 1):
     )
 for _channel in range(1, SMARTHOMEPANEL2_STORAGE_CHANNEL_COUNT + 1):
     SMARTHOMEPANEL2_SENSORS.extend(_build_smart_home_panel_2_storage_sensors(_channel))
+
+# Each circuit's relay state as the panel reports it, read-only.
+SMARTHOMEPANEL2_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
+    _panel_circuit_on_def(_circuit)
+    for _circuit in range(1, SMARTHOMEPANEL2_CIRCUIT_COUNT + 1)
+]
 
 
 POWERPULSE2_SENSORS: list[EcoFlowSensorDef] = [

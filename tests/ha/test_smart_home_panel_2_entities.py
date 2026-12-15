@@ -22,6 +22,9 @@ import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.ecoflow_energy.binary_sensor import (
+    async_setup_entry as binary_sensor_setup,
+)
 from custom_components.ecoflow_energy.const import (
     AUTH_METHOD_APP,
     CONF_AUTH_METHOD,
@@ -34,6 +37,7 @@ from custom_components.ecoflow_energy.const import (
     DOMAIN,
     MODE_ENHANCED,
     SMARTHOMEPANEL2_SENSORS,
+    SMARTPANEL40_BINARY_SENSORS,
     SMARTPANEL40_SENSORS,
     get_device_type,
 )
@@ -391,3 +395,65 @@ def test_the_label_drops_only_the_default_name_of_its_own_slot(
     assert label_placeholders(coordinator, label, "circuit_1_name") == {
         "label": expected
     }
+
+
+async def test_a_full_state_creates_twelve_circuit_states_that_survive_a_delta(
+    hass: HomeAssistant,
+) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    coordinator = EcoFlowDeviceCoordinator(hass, entry, PANEL_DEVICE)
+    _feed(coordinator, FULL_STATE)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {PANEL_DEVICE["sn"]: coordinator}
+    created: list[Any] = []
+
+    await binary_sensor_setup(hass, entry, add_entities_collector(created))
+    entities = {entity._definition.key: entity for entity in created}
+
+    assert set(entities) == {f"circuit_{n}_on" for n in range(1, 13)}
+    for n in range(1, 13):
+        entity = entities[f"circuit_{n}_on"]
+        assert entity.unique_id == f"{PANEL_DEVICE['sn']}_circuit_{n}_on"
+        assert entity.translation_key == "circuit_on"
+        assert entity._attr_translation_placeholders == {"label": str(n)}
+        assert entity.entity_registry_enabled_default is True
+        assert entity.is_on is True
+
+    _feed(coordinator, GRID_VOLTAGE_PUSH)
+
+    assert all(entity.is_on is True for entity in entities.values())
+
+
+def test_the_smart_panel_40_circuit_states_are_unchanged() -> None:
+    # Frozen as they stood before the Smart Home Panel 2 shared their builder.
+    assert [
+        (
+            d.key,
+            d.name,
+            d.device_class,
+            d.icon,
+            d.entity_category,
+            d.disabled_by_default,
+            d.enhanced_only,
+            d.accessory,
+            d.translation_key,
+            d.label,
+            d.label_key,
+        )
+        for d in SMARTPANEL40_BINARY_SENSORS
+    ] == [
+        (
+            f"circuit_{n}_on",
+            f"Circuit {n} On",
+            "power",
+            "mdi:electric-switch",
+            None,
+            False,
+            True,
+            True,
+            "circuit_on",
+            str(n),
+            f"circuit_{n}_name",
+        )
+        for n in range(1, 41)
+    ]
