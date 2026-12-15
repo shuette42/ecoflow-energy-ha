@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -46,7 +48,10 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
     do_adhoc_statistics,
@@ -67,6 +72,7 @@ from custom_components.ecoflow_energy.const import (
     DEVICE_TYPE_STREAM_AC5000,
     DOMAIN,
     MODE_ENHANCED,
+    MQTT_HEALTH_CHECK_INTERVAL_S,
 )
 from custom_components.ecoflow_energy.sensor import _get_sensor_defs
 
@@ -278,6 +284,14 @@ class Fit:
         return out
 
 
+async def _run_health_check(hass: HomeAssistant) -> None:
+    """Run the coordinator's next health check now instead of waiting for it."""
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=MQTT_HEALTH_CHECK_INTERVAL_S + 1)
+    )
+    await hass.async_block_till_done()
+
+
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations() -> None:
     """Hold back the shared autouse fixture that builds `hass` too early.
@@ -335,6 +349,14 @@ async def fit(
         await hass.async_block_till_done()
 
     coordinator = hass.data[DOMAIN][entry.entry_id][family.device["sn"]]
+    # The health check runs on a real timer, and on a loaded machine it is due
+    # before the first frame is fed. It then reads "no data since connect" and
+    # takes the device unavailable. Fire it here, so every run has that order.
+    await _run_health_check(hass)
+    # What a received frame does before it notifies: without these the sensors
+    # stay, or turn, unavailable.
+    coordinator._last_mqtt_ts = time.monotonic()
+    coordinator._device_available = True
     coordinator.async_set_updated_data(dict(family.frame))
     await hass.async_block_till_done()
 
@@ -409,6 +431,24 @@ def _grid_and_solar(fit: Fit) -> list[dict[str, Any]]:
     if solar := fit.usable(family.solar):
         sources.append({"type": "solar", "stat_energy_from": solar})
     return sources
+
+
+# ---------------------------------------------------------------------------
+# The set-up itself
+# ---------------------------------------------------------------------------
+
+
+async def test_the_numbers_outlast_a_health_check(fit: Fit) -> None:
+    """A slow set-up must not blank the sensors before the assertions read them.
+
+    A loaded machine reaches the next health check between the set-up and the
+    assertions; here it is fired on purpose.
+    """
+    coordinator = fit.hass.data[DOMAIN][fit.entry.entry_id][fit.family.device["sn"]]
+    before = coordinator._stale_check_unsub
+    await _run_health_check(fit.hass)
+    assert coordinator._stale_check_unsub is not before
+    fit.need(fit.family.batt_charge, "battery energy in")
 
 
 # ---------------------------------------------------------------------------
