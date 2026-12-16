@@ -35,7 +35,8 @@ It does not fit a PowerOcean on the Local connection, or a device in Standard Mo
 **Good to know**
 
 - A schedule switch acts on whichever task holds that number at that moment. If you delete a task in the app and make a new one, the new task takes over the same switch. Check your schedules in the app before you choose the switches here.
-- A once task on a Stream Ultra that is dated three or more days back is refused by the unit.
+- On a Stream Ultra, STREAM AC 5000 and STREAM 5000, scheduled tasks only take effect in Custom. Switching a task on does not change the mode, in the app either.
+- A once task on a Stream Ultra that is dated three or more days back is not switched on: Home Assistant shows an error and sends nothing.
 - The automation runs when the price crosses your threshold, when Home Assistant starts, and when one of your switches comes back from unavailable. It does nothing while the price sensor has no number.
 
 ## Surplus solar to the car

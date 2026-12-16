@@ -9,17 +9,37 @@ by failing the call, and count the reloads that actually happen.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState, ConfigFlow
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigEntryState,
+    ConfigFlow,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.config_flow_setup import update_and_reload
-from custom_components.ecoflow_energy.const import CONF_UNIT_ID, DOMAIN
+from custom_components.ecoflow_energy.const import (
+    AUTH_METHOD_APP,
+    CONF_ACCESS_KEY,
+    CONF_AUTH_METHOD,
+    CONF_DEVICES,
+    CONF_EMAIL,
+    CONF_MODE,
+    CONF_PASSWORD,
+    CONF_SECRET_KEY,
+    CONF_UNIT_ID,
+    CONF_USER_ID,
+    DOMAIN,
+    MODE_ENHANCED,
+    MODE_STANDARD,
+)
 
+from .conftest import MOCK_MQTT_CREDENTIALS
 from .test_local_modbus_coordinator import StubClient
 from .test_local_modbus_entities import _poll_frame
 from .test_local_reconfigure_loaded import (
@@ -234,3 +254,151 @@ async def test_a_running_local_entry_switched_to_the_cloud_reloads_cleanly(
     assert cloud_setup.call_count == 1
     assert shutdown.call_count == 1  # the Modbus coordinator was stopped
     assert "never loaded" not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Sign-in flows: reauth and reconfigure reload the entry once, whatever changed
+# ---------------------------------------------------------------------------
+
+_KEYS = {CONF_ACCESS_KEY: "test_ak", CONF_SECRET_KEY: "test_sk"}
+_ACCOUNT = {CONF_EMAIL: "test@example.com", CONF_PASSWORD: "test_password"}
+_CHANGED_ACCOUNT = {CONF_EMAIL: "test@example.com", CONF_PASSWORD: "test_other"}
+_CHANGED_KEYS = {CONF_ACCESS_KEY: "test_ak", CONF_SECRET_KEY: "test_other"}
+_SIGN_IN_DEVICE = {"sn": "SN001", "name": "Delta", "device_type": "delta", "online": 1}
+
+
+def _sign_in_entry(hass: HomeAssistant, kind: str) -> MockConfigEntry:
+    data: dict[str, Any] = {CONF_DEVICES: [_SIGN_IN_DEVICE], CONF_USER_ID: "uid"}
+    if kind == "standard":
+        data |= {CONF_MODE: MODE_STANDARD, **_KEYS}
+    elif kind == "enhanced":
+        data |= {CONF_MODE: MODE_ENHANCED, **_KEYS, **_ACCOUNT}
+    else:
+        data |= {CONF_MODE: MODE_ENHANCED, CONF_AUTH_METHOD: AUTH_METHOD_APP}
+        data |= _ACCOUNT
+    entry = MockConfigEntry(domain=DOMAIN, data=data, unique_id="uid")
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _walk_sign_in(
+    hass: HomeAssistant, entry: MockConfigEntry, source: str, kind: str, *, same: bool
+) -> Any:
+    """Run one sign-in flow to its end with the given credentials."""
+    module = "reauth" if source == SOURCE_REAUTH else "reconfigure"
+    base = f"custom_components.ecoflow_energy.config_flow_{module}"
+    keys = _KEYS if same else _CHANGED_KEYS
+    account = _ACCOUNT if same else _CHANGED_ACCOUNT
+    flow = hass.config_entries.flow
+    result = await flow.async_init(
+        DOMAIN,
+        context={"source": source, "entry_id": entry.entry_id},
+        data=entry.data if source == SOURCE_REAUTH else None,
+    )
+    if result["type"] is FlowResultType.MENU:
+        result = await flow.async_configure(
+            result["flow_id"], {"next_step_id": "reconfigure_credentials"}
+        )
+    login = AsyncMock(return_value={"token": "test_jwt", "user_id": "uid"})
+    with (
+        patch(f"{base}.IoTApiClient") as api,
+        patch(f"{base}.enhanced_login", login),
+    ):
+        api.return_value.get_mqtt_credentials = AsyncMock(
+            return_value=MOCK_MQTT_CREDENTIALS
+        )
+        if kind != "app":
+            result = await flow.async_configure(result["flow_id"], keys)
+        if kind != "standard":
+            result = await flow.async_configure(result["flow_id"], account)
+    await hass.async_block_till_done()
+    return result
+
+
+_SIGN_IN_PATHS = [
+    pytest.param(source, kind, id=f"{source}-{kind}")
+    for source in (SOURCE_REAUTH, SOURCE_RECONFIGURE)
+    for kind in ("standard", "enhanced", "app")
+]
+
+
+async def _reloads_of(
+    hass: HomeAssistant, entry: MockConfigEntry, source: str, kind: str, same: bool
+) -> tuple[Any, int]:
+    """Walk one flow on a listening entry and count the reloads it caused."""
+    fired: list[Any] = []
+
+    async def listener(_hass: HomeAssistant, _entry: Any) -> None:
+        fired.append(_entry)
+
+    entry.add_update_listener(listener)
+    with patch.object(hass.config_entries, "async_schedule_reload") as scheduled:
+        result = await _walk_sign_in(hass, entry, source, kind, same=same)
+    return result, len(fired) + scheduled.call_count
+
+
+@pytest.mark.parametrize(("source", "kind"), _SIGN_IN_PATHS)
+async def test_the_same_credentials_still_reload_the_entry_once(
+    hass: HomeAssistant, source: str, kind: str
+) -> None:
+    """Nothing changes, so the listener stays quiet: the flow must reload."""
+    entry = _sign_in_entry(hass, kind)
+    before = dict(entry.data)
+
+    result, reloads = await _reloads_of(hass, entry, source, kind, True)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"].endswith("_successful")
+    assert dict(entry.data) == before
+    assert reloads == 1
+
+
+@pytest.mark.parametrize(("source", "kind"), _SIGN_IN_PATHS)
+async def test_changed_credentials_reload_the_entry_once(
+    hass: HomeAssistant, source: str, kind: str
+) -> None:
+    """Control: a changed secret reloads through the listener, not twice."""
+    entry = _sign_in_entry(hass, kind)
+
+    result, reloads = await _reloads_of(hass, entry, source, kind, False)
+
+    assert result["reason"].endswith("_successful")
+    secret = CONF_PASSWORD if kind == "app" else CONF_SECRET_KEY
+    if kind == "enhanced":
+        assert entry.data[CONF_PASSWORD] == "test_other"
+    assert entry.data[secret] == "test_other"
+    assert reloads == 1
+
+
+async def test_the_same_password_brings_a_dead_app_entry_back(
+    hass: HomeAssistant, mock_mqtt_client: Any
+) -> None:
+    """The certificate is refused at start; the right password is typed again.
+
+    Setup returns without an MQTT client and starts a prompt. Answering it
+    with the unchanged password must load a new coordinator that has one.
+    """
+    entry = _sign_in_entry(hass, "app")
+    api = AsyncMock()
+    api.login = AsyncMock(return_value=True)
+    api.user_id = "uid"
+    api.unreachable = False
+    api.get_mqtt_credentials = AsyncMock(side_effect=[None, MOCK_MQTT_CREDENTIALS])
+    app_api = "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient"
+    with patch(app_api, return_value=api):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        dead = next(iter(hass.data[DOMAIN][entry.entry_id].values()))
+        assert dead._mqtt_client is None
+        assert mock_mqtt_client.connect.call_count == 0
+
+        result = await _walk_sign_in(hass, entry, SOURCE_REAUTH, "app", same=True)
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.state is ConfigEntryState.LOADED
+    revived = next(iter(hass.data[DOMAIN][entry.entry_id].values()))
+    assert revived is not dead
+    assert revived._mqtt_client is mock_mqtt_client
+    assert mock_mqtt_client.connect.call_count == 1
+    assert not hass.config_entries.flow.async_progress()

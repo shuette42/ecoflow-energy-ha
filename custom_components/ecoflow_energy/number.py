@@ -822,6 +822,9 @@ class EcoFlowNumber(
             ok = await self._async_set_stream_ac5000_value(self._definition.key, value)
             if not ok:
                 raise_set_failed(self.entity_id)
+            # Stored as sent: a fraction would read as "not reported" to the
+            # partner control of the next write.
+            value = float(int(value))
             self._apply_optimistic_number(value)
             return
         if self._is_ocean2_backup_reserve():

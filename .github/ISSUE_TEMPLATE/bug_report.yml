@@ -33,7 +33,7 @@ body:
     id: device_type
     attributes:
       label: Device Type
-      description: The model families are listed under Supported Devices in the README.
+      description: The model families are listed in documentation/supported-devices.md in the repository.
       options:
         - PowerOcean / PowerOcean Plus
         - Ocean 2 / OCEAN Pro / Smart Electrical Panel
@@ -71,7 +71,8 @@ body:
       options:
         - Standard (HTTP Polling)
         - Enhanced (MQTT Protobuf)
-        - Both
+        - Local (Modbus/TCP, three-phase PowerOcean)
+        - Several entries with different modes
         - Not sure
     validations:
       required: true

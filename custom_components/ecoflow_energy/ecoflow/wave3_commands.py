@@ -42,6 +42,7 @@ HA-free core library and is exercised directly by `tests/test_wave3_commands.py`
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
@@ -295,6 +296,9 @@ def _validate_and_encode(key: str, control: Wave3Control, value: Any) -> int | f
                 f"{key} does not accept {value!r}; allowed: {control.allowed_values}"
             )
     else:
+        # Every comparison below is False for NaN, and round() raises on it.
+        if not math.isfinite(value):
+            raise Wave3WriteRefused(f"{key} needs a finite number, got {value!r}")
         if control.minimum is not None and value < control.minimum:
             raise Wave3WriteRefused(f"{key} is below its minimum {control.minimum}")
         if control.maximum is not None and value > control.maximum:
@@ -375,6 +379,9 @@ def _validate_band_value(label: str, value: float) -> None:
     `target_temp_c`'s own table, and refused the exact pairs the app itself
     sends (E1, PLAN-047 Phase C review).
     """
+    # Both range checks are False for NaN, which would go out as a float32.
+    if not math.isfinite(value):
+        raise Wave3WriteRefused(f"{label} needs a finite number")
     if value < _BAND_MIN_C or value > _BAND_MAX_C:
         raise Wave3WriteRefused(
             f"{label} must be between {_BAND_MIN_C} and {_BAND_MAX_C}"

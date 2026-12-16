@@ -113,7 +113,7 @@ here and not a sign you did something wrong.
 Please open a [GitHub Issue](https://github.com/shuette42/ecoflow-energy-ha/issues/new/choose) with the bug report form and include:
 
 - **Home Assistant version** and **integration version**
-- **Device model** (as listed under Supported Devices in the README) and firmware version
+- **Device model** (as listed in `documentation/supported-devices.md`) and firmware version
 - **Diagnostics download** of the integration entry
 - **Relevant log entries** from Home Assistant (Settings > System > Logs)
 - **Steps to reproduce** the issue

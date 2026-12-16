@@ -244,10 +244,12 @@ class ReconfigureFlowMixin(_Base):
                     new_data = dict(reconfigure_entry.data)
                     new_data[CONF_ACCESS_KEY] = access_key
                     new_data[CONF_SECRET_KEY] = secret_key
-                    self.hass.config_entries.async_update_entry(
-                        reconfigure_entry, data=new_data
+                    return update_and_reload(
+                        self,
+                        reconfigure_entry,
+                        data=new_data,
+                        reason="reconfigure_successful",
                     )
-                    return self.async_abort(reason="reconfigure_successful")
             except (aiohttp.ClientError, TimeoutError, OSError):
                 errors["base"] = "cannot_connect"
             except (KeyError, ValueError, TypeError, AttributeError):
@@ -297,10 +299,12 @@ class ReconfigureFlowMixin(_Base):
                         new_data[CONF_EMAIL] = email
                         new_data[CONF_PASSWORD] = password
                         new_data[CONF_USER_ID] = login_result["user_id"]
-                        self.hass.config_entries.async_update_entry(
-                            reconfigure_entry, data=new_data
+                        return update_and_reload(
+                            self,
+                            reconfigure_entry,
+                            data=new_data,
+                            reason="reconfigure_successful",
                         )
-                        return self.async_abort(reason="reconfigure_successful")
                 except (aiohttp.ClientError, TimeoutError, OSError):
                     errors["base"] = "cannot_connect"
                 except (KeyError, ValueError, TypeError, AttributeError):
@@ -347,10 +351,12 @@ class ReconfigureFlowMixin(_Base):
                         new_data[CONF_EMAIL] = email
                         new_data[CONF_PASSWORD] = password
                         new_data[CONF_USER_ID] = login_result["user_id"]
-                        self.hass.config_entries.async_update_entry(
-                            reconfigure_entry, data=new_data
+                        return update_and_reload(
+                            self,
+                            reconfigure_entry,
+                            data=new_data,
+                            reason="reconfigure_successful",
                         )
-                        return self.async_abort(reason="reconfigure_successful")
                 except (aiohttp.ClientError, TimeoutError, OSError):
                     errors["base"] = "cannot_connect"
                 except (KeyError, ValueError, TypeError, AttributeError):

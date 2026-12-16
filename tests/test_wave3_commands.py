@@ -21,6 +21,7 @@ from ecoflow_energy.ecoflow.wave3_commands import (
     WAVE3_POWER_ON_FIELD,
     WAVE3_STANDBY_FIELD,
     Wave3WriteRefused,
+    build_band_write_payload,
     build_power_write_payload,
     build_write_payload,
     parse_config_write_ack,
@@ -259,3 +260,44 @@ def test_the_capture_ack_confirms_the_screen_brightness_write() -> None:
     assert ack.action_id == 14
     assert ack.config_ok == 1
     assert ack.applied is True
+
+
+_NAN = float("nan")
+_INF = float("inf")
+
+
+@pytest.mark.parametrize(("lower", "upper"), [(_NAN, 25.0), (18.0, _NAN), (_NAN, _NAN)])
+def test_a_nan_band_limit_is_refused(lower: float, upper: float) -> None:
+    """Both range checks are False for NaN, so the frame used to go out."""
+    with pytest.raises(Wave3WriteRefused):
+        build_band_write_payload(lower, upper, DEVICE_SN)
+
+
+@pytest.mark.parametrize(
+    ("lower", "upper"), [(-_INF, 25.0), (18.0, _INF), (_INF, _INF)]
+)
+def test_an_infinite_band_limit_is_still_refused(lower: float, upper: float) -> None:
+    with pytest.raises(Wave3WriteRefused):
+        build_band_write_payload(lower, upper, DEVICE_SN)
+
+
+def test_a_normal_band_builds_the_same_bytes() -> None:
+    payload = build_band_write_payload(18.0, 25.0, DEVICE_SN)
+    assert _pdata_hex(payload) == "f5090000c841fd0900009041"
+
+
+@pytest.mark.parametrize(
+    "key", ["target_temp_c", "target_humidity_pct", "screen_brightness_pct"]
+)
+def test_a_nan_setpoint_is_refused_not_a_bare_value_error(key: str) -> None:
+    """A NaN used to reach round() in the step check and raise ValueError."""
+    with pytest.raises(Wave3WriteRefused):
+        build_write_payload(key, _NAN, DEVICE_SN)
+
+
+@pytest.mark.parametrize(
+    "key", ["target_temp_c", "target_humidity_pct", "screen_brightness_pct"]
+)
+def test_an_infinite_setpoint_is_still_refused(key: str) -> None:
+    with pytest.raises(Wave3WriteRefused):
+        build_write_payload(key, _INF, DEVICE_SN)
