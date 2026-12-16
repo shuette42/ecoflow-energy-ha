@@ -9,6 +9,8 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
     DEVICE_TYPE_POWEROCEAN,
+    DEVICE_TYPE_STREAM,
+    DEVICE_TYPE_STREAM_AC5000,
     DOMAIN,
     POWERPULSE1_CONTROL_KEYS,
     POWERPULSE1_SN_PREFIX,
@@ -46,6 +48,42 @@ def stream_is_main(coordinator: Any) -> bool:
     itself. Any other role, an unknown value or no report yet is not main.
     """
     return (coordinator.data or {}).get("linked_system_role") == "main"
+
+
+def stream_reserve_single_unit(coordinator: Any) -> bool:
+    """Return whether this Stream unit stands alone, so its Backup Reserve is its own.
+
+    No field of the unit's own frames says "alone": a linked master reports
+    `main` as well, and a single unit carries a group id too. So two things
+    must hold together. The unit reports `main` on this connection, and no
+    config entry of this Home Assistant holds another Stream-family device: no
+    other BK battery unit or Stream Micro (`DEVICE_TYPE_STREAM`) and no STREAM
+    AC 5000. A Smart Meter and non-Stream devices do not count, nor does the
+    unit itself. A table that is gone (teardown) is not "alone".
+
+    Known gap: members of a linked system that sit in another account, or in
+    an entry that loads later, are invisible here, so such a master passes
+    until the next update. The Backup Reserve of a linked system is a system
+    setting, which is why the number stays a beta control for the single
+    unit and every write is judged again.
+    """
+    if not stream_is_main(coordinator):
+        return False
+    entry = getattr(coordinator, "config_entry", None)
+    hass = getattr(coordinator, "hass", None)
+    if entry is None or hass is None:
+        return False
+    domain_data = hass.data.get(DOMAIN, {})
+    if not isinstance(domain_data.get(entry.entry_id), dict):
+        return False
+    return not any(
+        other is not coordinator
+        and getattr(other, "device_type", None)
+        in (DEVICE_TYPE_STREAM, DEVICE_TYPE_STREAM_AC5000)
+        for table in domain_data.values()
+        if isinstance(table, dict)
+        for other in table.values()
+    )
 
 
 def raise_set_failed(entity_id: str) -> NoReturn:
@@ -99,6 +137,21 @@ def raise_set_not_main_unit(entity_id: str) -> NoReturn:
     raise HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key="set_command_not_main_unit",
+        translation_placeholders={"entity": entity_id},
+    )
+
+
+def raise_set_not_single_unit(entity_id: str) -> NoReturn:
+    """Report a single-unit Backup Reserve written on a unit that is not alone.
+
+    Nothing was sent. The number is offered to a lone Stream Ultra X only; a
+    second Stream in the entry, or a role other than main, appeared after the
+    number was created, and the Backup Reserve of a linked system is a system
+    setting that one unit's number must not write.
+    """
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="set_command_not_single_unit",
         translation_placeholders={"entity": entity_id},
     )
 

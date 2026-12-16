@@ -64,7 +64,7 @@ from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_control
 from ..ecoflow.frame_capture import sanitize_frame
 from ..ecoflow.parsers.ocean2_proto import OCEAN2_POWER_SAVING_MODES
 from ..ecoflow.stream_ac5000_commands import ChargeTaskMember
-from ..entity import as_known_int, stream_is_main
+from ..entity import as_known_int, stream_is_main, stream_reserve_single_unit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -275,6 +275,17 @@ class StreamNotMainUnit(Exception):
     reports itself as main (#753). Any other role, an unreported role or a
     connection that dropped it means nothing was sent. Platforms translate
     it into `raise_set_not_main_unit`.
+    """
+
+
+class StreamReserveNotSingleUnit(Exception):
+    """A single-unit Backup Reserve was written on a unit that is no longer alone.
+
+    The reserve of a Stream Ultra X is offered to a lone unit only. The
+    number goes unavailable when a second Stream appears or the role drops,
+    but a service call can still reach it, so the write judges the unit again
+    at the moment it runs. Nothing was sent. Platforms translate it into
+    `raise_set_not_single_unit`.
     """
 
 
@@ -1150,10 +1161,29 @@ class SetCommandsMixin(_Base):
             return True
 
     async def async_set_stream_backup_reserve(self, reserve_pct: int) -> bool:
-        """Write Stream backup reserve without racing a grouped limit write."""
+        """Write Stream backup reserve without racing a grouped limit write.
+
+        A model whose row says `reserve_single_only` (Stream Ultra X) is
+        judged again under the lock, by the entry as it is now: the number
+        goes unavailable when a second Stream joins or the role drops, yet a
+        service call can still reach it, and nothing may be sent then. A
+        model without that flag takes no new check.
+        """
         from ..ecoflow.energy_stream import build_stream_backup_reserve_payload
 
         async with self._device_config_lock:
+            row = stream_number_controls(self.device_sn)
+            if (
+                row is not None
+                and row.reserve_single_only
+                and not stream_reserve_single_unit(self)
+            ):
+                _LOGGER.debug(
+                    "Stream backup reserve refused for %s: not a single unit",
+                    self.device_tag,
+                )
+                raise StreamReserveNotSingleUnit(self.device_tag)
+
             payload = build_stream_backup_reserve_payload(reserve_pct, self.device_sn)
             if not await self.async_send_proto_set_command(
                 payload, label="stream_backup_reserve"

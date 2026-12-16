@@ -174,9 +174,12 @@ class TestBk31OnlyControlsStayOff:
         defs = _get_switch_defs(DEVICE_TYPE_STREAM, _sn("BK12"))
         assert {d.key for d in defs} == OUTLET_KEYS
 
-    def test_bk61_gets_the_led_and_the_two_limits_but_no_reserve(self) -> None:
+    def test_bk61_gets_the_led_the_two_limits_and_the_single_unit_reserve(self) -> None:
+        """The reserve is in the list; whether it is created is decided at
+        runtime by the single-unit rule (a linked Ultra X never gets it)."""
         defs = _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK61"))
         assert {d.key for d in defs} == {
+            "backup_reserve",
             "led_brightness",
             "stream_charge_limit",
             "stream_discharge_limit",

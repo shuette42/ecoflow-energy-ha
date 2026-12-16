@@ -303,9 +303,11 @@ def _is_stream_outside_control_gate(serial: str) -> bool:
 
     Asks the reserve's own predicate (`stream_reserve_floor_offset`), so the
     retirement moves with it instead of holding a second list of prefixes.
-    Having a row in STREAM_NUMBER_CONTROLS is not enough: the BK11 and BK61
-    rows admit the LED and the two SoC limits and still retire the old reserve
-    number.
+    Having a row in STREAM_NUMBER_CONTROLS is not enough: the BK11 row admits
+    the LED and the two SoC limits and still retires the old reserve number.
+    The BK61 row carries a reserve offset (`reserve_single_only`), so its
+    reserve number is not retired here: whether a unit may have one depends on
+    the entry's composition, known at runtime only (`stream_reserve_single_unit`).
 
     The matcher sees only the serial-prefix table (`get_device_type("", serial)`),
     while the platform setup uses the device type stored in the entry

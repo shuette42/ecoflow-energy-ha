@@ -6540,6 +6540,10 @@ class StreamNumberControls:
     Enhanced Mode alone. `soc_main_only` makes the two limits a system
     setting: offered on the unit that reports itself as main only, Enhanced
     Mode only, written to that unit as the two-limit frame (#753).
+    `reserve_single_only` offers the Backup Reserve number only while the unit
+    stands alone: role main reported and no other Stream-family device in the
+    config entry (`stream_reserve_single_unit`), Enhanced Mode only. A system
+    setting of a linked system is not written from one unit's number.
     """
 
     soc_limits: bool
@@ -6547,6 +6551,7 @@ class StreamNumberControls:
     reserve_floor_offset: int | None
     led_enhanced_only: bool
     soc_main_only: bool = False
+    reserve_single_only: bool = False
 
 
 # Stream (BK-series) number controls, admitted per model and per control (ADR-039).
@@ -6564,10 +6569,11 @@ class StreamNumberControls:
 # reported the new level in field 994, from 0 to 20 and back, each unit on
 # its own. The BK11 recording also holds the app's write itself. All of it is
 # Enhanced Mode, hence `led_enhanced_only`. An owner wrote the LED from Home
-# Assistant on one unit of each model (#753). The reserve floor is not
-# admitted: one reading in the app, on a system with an Ultra X as main unit,
-# put the lowest Backup Reserve three points above Min Discharge SoC (#753);
-# no row claims it yet.
+# Assistant on one unit of each model (#753). The BK11 reserve floor is not
+# admitted. The BK61 admits the Backup Reserve for a lone unit only
+# (`reserve_single_only`, Enhanced Mode): one reading in the app, on a system
+# with an Ultra X as main unit, put the lowest Backup Reserve three points
+# above Min Discharge SoC (#753).
 # The two SoC limits are a system setting there (`soc_main_only`): the app
 # wrote them to the unit that reports itself as main, so that unit alone
 # takes the write (#753). The app's own writes, acknowledgements and read-backs
@@ -6592,9 +6598,10 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK61": StreamNumberControls(
         soc_limits=True,
         led=True,
-        reserve_floor_offset=None,
+        reserve_floor_offset=STREAM_BACKUP_RESERVE_MARGIN,
         led_enhanced_only=True,
         soc_main_only=True,
+        reserve_single_only=True,
     ),
 }
 
@@ -6667,7 +6674,10 @@ def stream_number_allowed(
     if key == "led_brightness":
         return row.led and (enhanced_mode or not row.led_enhanced_only)
     if key == "backup_reserve":
-        return row.reserve_floor_offset is not None
+        if row.reserve_floor_offset is None:
+            return False
+        # A single-unit reserve has no Standard Mode evidence either.
+        return enhanced_mode or not row.reserve_single_only
     return False
 
 
