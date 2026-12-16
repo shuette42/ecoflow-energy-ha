@@ -33,6 +33,8 @@ from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinato
 from custom_components.ecoflow_energy.number import async_setup_entry as number_setup
 from custom_components.ecoflow_energy.sensor import async_setup_entry as sensor_setup
 
+from .test_stream_system_soc_limits_entities_753 import admit_bk11_soc_limits
+
 OUTSIDE_GATE = ("BK11", "BK12", "BK41", "BK51", "BK61")
 # Outside the reserve gate, with a row admitting the LED number (#753).
 LED_ONLY = ("BK11", "BK61")
@@ -134,10 +136,12 @@ def _register(
 
 @pytest.mark.parametrize("prefix", ["BK11"])
 def test_cleanup_keeps_the_limit_numbers_and_removes_the_reserve(
-    hass: HomeAssistant, prefix: str
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, prefix: str
 ) -> None:
-    """The two SoC limit numbers of an Ultra / Ultra X survive the clean-up
-    that retires the old reserve number (#753)."""
+    """The two SoC limit numbers of an Ultra survive the clean-up that retires
+    the old reserve number (#753), while its row admits the limits. The shipped
+    row does not: `test_stream_ultra_soc_limits_withdrawn.py`."""
+    admit_bk11_soc_limits(monkeypatch)
     entry = _entry([])
     entry.add_to_hass(hass)
     reserve = _register(hass, entry, "number", f"{prefix}TEST00000001_backup_reserve")

@@ -90,8 +90,9 @@ class TestStreamNumberDefs:
         [
             ("BK31", True, _AC_PRO_NUMBER_KEYS | {"backup_reserve"}),
             ("BK31", False, _AC_PRO_NUMBER_KEYS | {"backup_reserve"}),
-            # The LED and the two limits, Enhanced Mode only, no reserve (#753).
-            ("BK11", True, _MAIN_ONLY_NUMBER_KEYS),
+            # The LED alone, Enhanced Mode only: no reserve, and the two limits
+            # wait for a write with an Ultra as main unit (#753).
+            ("BK11", True, {"led_brightness"}),
             ("BK11", False, set()),
             # The Ultra X has the same three, and no reserve until a write of
             # it is confirmed on a unit (1.30.0).

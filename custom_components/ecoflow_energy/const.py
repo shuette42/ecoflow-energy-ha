@@ -6577,13 +6577,16 @@ class StreamNumberControls:
 # three points above Min Discharge SoC (#753), which is not a write. The
 # registry retirement follows the row, so the number leaves by itself; writing
 # STREAM_BACKUP_RESERVE_MARGIN into the row admits it again.
-# The two SoC limits are a system setting there (`soc_main_only`): the app
-# wrote them to the unit that reports itself as main, so that unit alone
+# The two SoC limits of both models are a system setting (`soc_main_only`): the
+# app wrote them to the unit that reports itself as main, so that unit alone
 # takes the write (#753). The app's own writes, acknowledgements and read-backs
 # are on record from both models. The integration's write of both limits,
 # raised and lowered, was confirmed from Home Assistant on an Ultra X as main
 # unit, with the app following (#753); with an Ultra as main unit it has not
-# been tried yet.
+# been tried yet, so the BK11 row does not admit them (`soc_limits=False`) and
+# the registry retirement removes the numbers the 1.30.0 pre-releases created.
+# `soc_main_only` stays: writing True into `soc_limits` admits the limits
+# again, on the main unit only.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
@@ -6592,7 +6595,7 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         led_enhanced_only=False,
     ),
     "BK11": StreamNumberControls(
-        soc_limits=True,
+        soc_limits=False,
         led=True,
         reserve_floor_offset=None,
         led_enhanced_only=True,
