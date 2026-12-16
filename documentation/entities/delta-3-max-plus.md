@@ -22,7 +22,7 @@ sensor. A base DELTA 3 (`P231`) adds the USB output switch in Enhanced Mode.
 | SoC | % | State of charge (shown in device header) |
 | Charge/Discharge State | - | `idle`, `charging` or `discharging` |
 | Charge Time Remaining | min | Only while charging, otherwise unknown |
-| Discharge Time Remaining | min | Current only while Charge/Discharge State reads discharging. On the DELTA 3 Ultra Plus the last value can stay displayed after the unit goes idle. Otherwise unknown |
+| Discharge Time Remaining | min | While discharging or idle, otherwise unknown. On the DELTA 3 Ultra Plus it is current only while Charge/Discharge State reads discharging: after the unit goes idle the last value can stay displayed |
 | Max Charge SoC | % | Current charge limit (diagnostic, mirrors the number) |
 | Min Discharge SoC | % | Current discharge limit (diagnostic, mirrors the number) |
 | AC Charge Power Limit | W | The charge speed set in the EcoFlow app, 200 W to 2400 W (diagnostic, EcoFlow account sign-in only) |

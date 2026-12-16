@@ -37,7 +37,8 @@ class TestManifest:
     def test_connectivity(self):
         """The Marketplace connectivity filter: cloud (Standard, Enhanced) and
         modbus (Local). Both are values of Home Assistant's
-        ``integration_connectivity`` list; an unknown value fails Hassfest."""
+        ``integration_connectivity`` list; an unknown value gets a
+        Hassfest warning and fails the HACS validation."""
         m = _load_manifest()
         assert m["connectivity"] == ["cloud", "modbus"]
 

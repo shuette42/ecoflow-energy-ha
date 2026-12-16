@@ -23,8 +23,9 @@ blueprint:
 
 
     **Work mode:** on a Stream Ultra, STREAM AC 5000 and STREAM 5000, scheduled
-    tasks only take effect in Custom. Switching a task on does not change the
-    mode, in the app either.
+    tasks only take effect in Custom. Switching a task on from Home Assistant
+    does not change the mode. On a Stream Ultra the app does not change it
+    either.
 
 
     **Devices it does not fit:** a PowerOcean on the Local connection, and
