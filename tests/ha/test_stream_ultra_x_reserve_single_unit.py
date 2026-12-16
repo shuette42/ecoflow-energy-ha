@@ -14,6 +14,7 @@ reporting secondary beside a STREAM AC 5000 and a Stream Micro.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -37,6 +38,8 @@ from custom_components.ecoflow_energy.const import (
     DOMAIN,
     MODE_ENHANCED,
     MODE_STANDARD,
+    STREAM_BACKUP_RESERVE_MARGIN,
+    STREAM_NUMBER_CONTROLS,
     STREAM_NUMBERS,
 )
 from custom_components.ecoflow_energy.coordinator import (
@@ -62,6 +65,25 @@ METER = DEVICE_TYPE_SMART_METER
 Unit = tuple[str, str, str | None]
 
 SINGLE = [("BK21", METER, None), ("BK61", STREAM, "main")]
+
+
+@pytest.fixture(autouse=True)
+def _bk61_row_admits_the_reserve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Admit the Backup Reserve on the BK61 row, as the table did in the betas.
+
+    The shipped row withholds the number until a write is confirmed on a unit,
+    so this module keeps testing the single-unit mechanism through the one-word
+    return: `reserve_floor_offset` set again. The shipped state is tested in
+    `test_stream_ultra_x_reserve_withdrawn.py`, without this fixture.
+    """
+    monkeypatch.setitem(
+        STREAM_NUMBER_CONTROLS,
+        "BK61",
+        dataclasses.replace(
+            STREAM_NUMBER_CONTROLS["BK61"],
+            reserve_floor_offset=STREAM_BACKUP_RESERVE_MARGIN,
+        ),
+    )
 
 
 def _serial(prefix: str, index: int) -> str:
