@@ -167,6 +167,12 @@ def _tasks(created: list[Any]) -> dict[tuple[int, str], EcoFlowStreamTaskSwitch]
     }
 
 
+def _state(hass: HomeAssistant, entity: Any) -> str:
+    state = hass.states.get(entity.entity_id)
+    assert state is not None
+    return state.state
+
+
 async def _role(
     hass: HomeAssistant, coordinator: EcoFlowDeviceCoordinator, role: str | None
 ) -> None:
@@ -322,6 +328,22 @@ class TestWrite:
         mock = coordinator.async_send_proto_set_command
         assert isinstance(mock, AsyncMock)
         mock.assert_not_called()
+
+    async def test_a_role_lost_during_the_hold_writes_unavailable_at_once(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, created, _ = await _platform(hass)
+        switch = _tasks(created)[(3, "charge")]
+        await switch.async_turn_off()
+        await hass.async_block_till_done()
+        assert _state(hass, switch) == "off"
+
+        with patch.object(
+            switch, "_write_state_if_changed", wraps=switch._write_state_if_changed
+        ) as gate:
+            await _role(hass, coordinator, "secondary")
+        assert gate.call_count == 1
+        assert _state(hass, switch) == "unavailable"
 
     async def test_a_role_lost_while_waiting_for_the_lock_refuses(
         self, hass: HomeAssistant

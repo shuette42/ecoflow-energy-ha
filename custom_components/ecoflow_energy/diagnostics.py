@@ -56,6 +56,8 @@ REDACTED = "**REDACTED**"
 # diagnostics dump never leaks a full device serial. The pattern is applied
 # unanchored so serials embedded in longer strings are caught too.
 _SERIAL_RE = re.compile(r"[A-Z0-9]{15,}")
+_SERIAL_BYTES_RE = re.compile(rb"[A-Z0-9]{15,}")
+_HEX_BYTES_RE = re.compile(r"(?:[0-9a-f]{2}){15,}")
 
 # EcoFlow's own app base64-encodes some fields that carry a raw serial
 # rather than sending it as plain text - found in the raw quota of two of
@@ -271,6 +273,11 @@ def _redact_serials(
                 )
             return aliases[serial]
 
+        # Before the base64 test: a hex string is also valid base64 alphabet.
+        masked_hex = _mask_hex_serials(value)
+        if masked_hex is not None:
+            return masked_hex
+
         decoded_serial = _decode_base64_serial(value)
         if decoded_serial is not None:
             return _alias(decoded_serial)
@@ -295,9 +302,36 @@ def _redact_serials(
                 redacted_item = _mask_serial_tails(redacted_item, tails)
             redacted[redacted_key] = redacted_item
         return redacted
+    if isinstance(value, tuple):
+        # A NamedTuple (a grouped charge task member) keeps its field names so
+        # the dump stays readable; any other tuple reads like a list. Both
+        # come out as JSON types.
+        if hasattr(value, "_asdict"):
+            return _redact_serials(value._asdict(), aliases, tails)
+        return [_redact_serials(item, aliases, tails) for item in value]
     if isinstance(value, list):
         return [_redact_serials(item, aliases, tails) for item in value]
     return value
+
+
+def _mask_hex_serials(text: str) -> str | None:
+    """Mask serial runs inside a hex-encoded byte string, keeping its length.
+
+    The Stream task echoes are published as ``bytes.hex()`` and carry the
+    device serial as ASCII bytes. Each run of fifteen or more serial
+    characters keeps its first four characters and the rest becomes ``*``, so
+    the echo still decodes to the same number of bytes. Returns ``None`` when
+    the text is no hex string or holds no such run, and the caller carries on.
+    """
+    if not _HEX_BYTES_RE.fullmatch(text):
+        return None
+    raw = bytes.fromhex(text)
+    masked = _SERIAL_BYTES_RE.sub(
+        lambda match: match.group(0)[:4] + b"*" * (len(match.group(0)) - 4), raw
+    )
+    if masked == raw:
+        return None
+    return masked.hex()
 
 
 def _serial_tails(serials: list[str]) -> tuple[str, ...]:

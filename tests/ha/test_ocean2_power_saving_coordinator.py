@@ -358,6 +358,21 @@ class TestTheLockIsHeldUntilTheReport:
         assert sent == _expected(mqtt, _replace(BLOCK_DEEP, 1, 800.0))
 
 
+class TestTheBlockIsNeverStored:
+    async def test_block_stays_out_of_the_data_but_feeds_the_write(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The record is read from the frame; the store and the dump never hold it."""
+        coordinator, _ = _coordinator(hass)
+
+        coordinator._apply_data(_frame(BLOCK_DEEP))
+
+        assert "_power_saving_set" not in coordinator.data
+        assert "_power_saving_set" not in coordinator._device_data
+        assert coordinator._ocean2_power_saving_block == BLOCK_DEEP
+        assert coordinator.data["power_saving_entry_w"] == 700.0
+
+
 class TestRefusalAck:
     async def test_refusal_of_this_write_ends_the_wait_without_warning(
         self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture

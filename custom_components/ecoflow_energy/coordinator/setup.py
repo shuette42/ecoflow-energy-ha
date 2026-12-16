@@ -242,7 +242,16 @@ class SetupMixin(_Base):
         The entry owns the task, not the background set of Home Assistant: a
         background task is cancelled at unload, and then the stop after the
         dial in `_recover_standard_mqtt` would never run.
+
+        A client the health check has already reconnected (`try_reconnect`
+        in availability.py leaves the flag false) counts as started: no
+        recovery task for a connection that is up.
         """
+        client = self._mqtt_client
+        if not self._mqtt_loop_started and client is not None and client.is_connected():
+            self._mqtt_loop_started = True
+            self._log_event("mqtt_connect", "TCP Standard, recovered by health check")
+            return
         task = self._mqtt_recovery_task
         if self._mqtt_loop_started or (task is not None and not task.done()):
             return

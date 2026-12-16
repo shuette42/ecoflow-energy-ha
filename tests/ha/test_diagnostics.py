@@ -1315,6 +1315,62 @@ class TestRedactSerials:
         assert out[REDACTED] == 42
 
 
+class TestTuplesAndHexEchoes:
+    """Serials inside a tuple and inside a hex-encoded task echo are masked."""
+
+    SERIAL_A = "HJ31TESTSERIAL07"
+    SERIAL_B = "HJ31TESTSERIAL08"
+
+    def test_a_plain_tuple_is_walked_like_a_list(self) -> None:
+        out = _redact_serials(("ok", self.SERIAL_A, 5))
+
+        assert out == ["ok", REDACTED, 5]
+
+    def test_grouped_charge_echo_members_are_masked(self) -> None:
+        from custom_components.ecoflow_energy.ecoflow.stream_ac5000_commands import (
+            ChargeTaskMember,
+        )
+
+        members = (
+            ChargeTaskMember(self.SERIAL_A, 80, 1200),
+            ChargeTaskMember(self.SERIAL_B, 90, 800),
+        )
+        dump = {"scheduled_task_echo": {1: {"charge_members": members}}}
+
+        out = _redact_serials(dump)
+        text = json.dumps(out)
+
+        assert "TESTSERIAL" not in text
+        # The field names and the numbers stay readable for the analysis.
+        assert out["scheduled_task_echo"][1]["charge_members"] == [
+            {"serial": REDACTED, "soc_target": 80, "power_w": 1200},
+            {"serial": "**REDACTED-2**", "soc_target": 90, "power_w": 800},
+        ]
+
+    def test_a_hex_task_echo_is_masked_and_keeps_its_length(self) -> None:
+        raw = b"\x0a\x10" + self.SERIAL_A.encode() + b"\x18\x01"
+        dump = {"stream_task_echo": {"1": raw.hex()}}
+
+        out = _redact_serials(dump)
+        text = json.dumps(out)
+        masked = bytes.fromhex(out["stream_task_echo"]["1"])
+
+        assert self.SERIAL_A.encode().hex() not in text
+        assert self.SERIAL_A not in text
+        assert len(masked) == len(raw)
+        assert masked == b"\x0a\x10HJ31" + b"*" * 12 + b"\x18\x01"
+
+    def test_a_hex_string_without_a_serial_run_is_unchanged(self) -> None:
+        from custom_components.ecoflow_energy.diagnostics import _mask_hex_serials
+
+        value = "3c39e723136e4a1b8f0d2e57aabbccddeeff00112233"
+
+        assert _mask_hex_serials(value) is None
+        assert _redact_serials({"stream_task_echo": value}) == {
+            "stream_task_echo": value
+        }
+
+
 class TestBase64SerialsInBothQuotaSections:
     """The two sections a raw quota reaches, in the shape a dump carries.
 

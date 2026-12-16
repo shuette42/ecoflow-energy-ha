@@ -312,10 +312,8 @@ class TestErrorHandling:
         assert await client.refresh_credentials() is None
         assert len(warnings()) == 1
 
-        # An empty answer is the same outage: still silent.
-        session.get = MagicMock(
-            return_value=_mock_response({"code": "1234", "data": None})
-        )
+        # An answer without credentials is the same outage: still silent.
+        session.get = MagicMock(return_value=_mock_response({"data": None}))
         assert await client.refresh_credentials() is None
         assert len(warnings()) == 1
 
@@ -323,6 +321,60 @@ class TestErrorHandling:
         assert await client.refresh_credentials() == creds
 
         session.get = MagicMock(side_effect=aiohttp.ClientError("connection lost"))
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_and_an_unreachable_server_warn_once_each(self, caplog):
+        """A refusal that turns into a timeout is a new outage and is said once."""
+
+        def warnings():
+            return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+        client, session = _make_client()
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        refused = MagicMock(return_value=_mock_response({"code": "1234", "data": None}))
+        timed_out = MagicMock(side_effect=TimeoutError())
+
+        session.get = refused
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 1
+        assert "refused" in warnings()[0]
+
+        session.get = timed_out
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 2
+        assert "fetch failed" in warnings()[1]
+
+        # The same class again stays silent, in both directions.
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 2
+        session.get = refused
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 3
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 3
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_after_a_success_warns_again(self, caplog):
+        """Refused, then fine, then refused again is two outages and two warnings."""
+
+        def warnings():
+            return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+        client, session = _make_client()
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        creds = {"certificateAccount": "test_acct", "certificatePassword": "test_pw"}
+        refused = MagicMock(return_value=_mock_response({"code": "1234", "data": None}))
+
+        session.get = refused
+        assert await client.refresh_credentials() is None
+        assert len(warnings()) == 1
+
+        session.get = MagicMock(return_value=_mock_response({"data": creds}))
+        assert await client.refresh_credentials() == creds
+
+        session.get = refused
         assert await client.refresh_credentials() is None
         assert len(warnings()) == 2
 
