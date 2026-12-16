@@ -70,9 +70,14 @@ class TestOutletGate:
     def test_empty_serial_is_closed(self) -> None:
         assert not supports_stream_outlet_switches("")
 
-    @pytest.mark.parametrize("prefix", ["BK11", "BK61", "BK12"])
+    @pytest.mark.parametrize("prefix", ["BK11", "BK12"])
     def test_outlet_gate_does_not_open_the_reserve_gate(self, prefix: str) -> None:
-        """The Backup Reserve and its floor stay on the BK31 alone."""
+        """The Backup Reserve and its floor stay on the BK31 alone.
+
+        The BK61 is the one other model with a reserve row, its own single-unit
+        row (`reserve_single_only`), decided by its own gate and not by the
+        outlet gate.
+        """
         assert stream_reserve_floor_offset(f"{prefix}TEST00000001") is None
         assert stream_reserve_floor_offset("BK31TEST00000001") == 3
 

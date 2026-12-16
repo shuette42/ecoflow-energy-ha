@@ -239,12 +239,18 @@ class TestCreation:
         _, _, created = await _setup(hass, [(prefix, "main")], mode=MODE_STANDARD)
 
         assert _limit_ids(created) == set()
-        keys = {d.key for d in _get_number_defs(DEVICE_TYPE_STREAM, f"{prefix}TEST1")}
+        keys = {
+            d.key
+            for d in _get_number_defs(
+                DEVICE_TYPE_STREAM, f"{prefix}TEST1", enhanced_mode=False
+            )
+        }
         assert "backup_reserve" not in keys
 
-    async def test_enhanced_mode_still_has_no_backup_reserve_number(
+    async def test_enhanced_mode_reserve_is_the_ultra_x_alone(
         self, hass: HomeAssistant, prefix: str
     ) -> None:
+        """The Ultra has no reserve number; the Ultra X has one (single unit only)."""
         keys = {
             d.key
             for d in _get_number_defs(
@@ -252,7 +258,10 @@ class TestCreation:
             )
         }
 
-        assert keys == {CHARGE, DISCHARGE, "led_brightness"}
+        expected = {CHARGE, DISCHARGE, "led_brightness"}
+        if prefix == "BK61":
+            expected.add("backup_reserve")
+        assert keys == expected
 
 
 async def test_the_main_unit_moves_and_the_numbers_follow_without_losing_one(

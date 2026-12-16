@@ -132,7 +132,7 @@ def _register(
     )
 
 
-@pytest.mark.parametrize("prefix", ["BK11", "BK61"])
+@pytest.mark.parametrize("prefix", ["BK11"])
 def test_cleanup_keeps_the_limit_numbers_and_removes_the_reserve(
     hass: HomeAssistant, prefix: str
 ) -> None:
@@ -161,8 +161,14 @@ def test_cleanup_removes_the_old_reserve_number_outside_the_gate(
     old = {
         prefix: _register(hass, entry, "number", f"{prefix}TEST00000001_backup_reserve")
         for prefix in OUTSIDE_GATE
+        # The Ultra X row carries a reserve offset: its number is created at
+        # runtime for a lone unit only, so the load-time retirement spares it.
+        if prefix != "BK61"
     }
     keep = {
+        "bk61_reserve": _register(
+            hass, entry, "number", "BK61TEST00000001_backup_reserve"
+        ),
         # The gated model keeps its number.
         "bk31": _register(hass, entry, "number", "BK31TEST00000001_backup_reserve"),
         # The value stays: the sensor of the same serial is not touched.

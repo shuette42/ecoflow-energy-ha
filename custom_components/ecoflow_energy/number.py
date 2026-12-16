@@ -60,6 +60,7 @@ from .coordinator import (
     EcoFlowDeviceCoordinator,
     ScheduleTaskConflict,
     StreamNotMainUnit,
+    StreamReserveNotSingleUnit,
 )
 from .coordinator.local_modbus import (
     BATTERY_SETPOINT_CAP_W,
@@ -96,12 +97,14 @@ from .entity import (
     raise_set_gone,
     raise_set_not_main_unit,
     raise_set_not_ready,
+    raise_set_not_single_unit,
     raise_set_partner_unreported,
     raise_set_rejected,
     raise_set_schedule_conflict,
     raise_set_unsupported,
     reading_reported,
     stream_is_main,
+    stream_reserve_single_unit,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -184,6 +187,20 @@ async def async_setup_entry(
                 # is unavailable until the role is reported again (#753).
                 pending.append(defn)
                 continue
+            if (
+                _is_single_only_reserve(coordinator, defn)
+                and not stream_reserve_single_unit(coordinator)
+                and registry.async_get_entity_id(
+                    "number", DOMAIN, f"{coordinator.device_sn}_{defn.key}"
+                )
+                is None
+            ):
+                # The reserve of a lone unit waits until the unit reports
+                # `main` and the entry holds no other Stream device. One that
+                # was created before keeps its entity, unavailable while the
+                # condition fails.
+                pending.append(defn)
+                continue
             entities.append(EcoFlowNumber(coordinator, defn))
 
         if pending:
@@ -204,6 +221,27 @@ def _is_main_only_limit(coordinator: Any, defn: EcoFlowNumberDef) -> bool:
         return False
     row = stream_number_controls(coordinator.device_sn)
     return row is not None and row.soc_main_only
+
+
+def _is_single_only_reserve(coordinator: Any, defn: EcoFlowNumberDef) -> bool:
+    """Return whether `defn` is a Stream Backup Reserve offered to a lone unit only.
+
+    The row of the model says `reserve_single_only` (Stream Ultra X). The AC
+    Pro keeps its reserve number in every role and never answers True here.
+    """
+    if coordinator.device_type != DEVICE_TYPE_STREAM or defn.key != "backup_reserve":
+        return False
+    row = stream_number_controls(coordinator.device_sn)
+    return row is not None and row.reserve_single_only
+
+
+def _pending_ready(coordinator: Any, defn: EcoFlowNumberDef) -> bool:
+    """Return whether a waiting number may be created now."""
+    if _is_main_only_limit(coordinator, defn):
+        return stream_is_main(coordinator)
+    if _is_single_only_reserve(coordinator, defn):
+        return stream_reserve_single_unit(coordinator)
+    return reading_reported(coordinator, defn.state_key)
 
 
 @callback
@@ -228,11 +266,7 @@ def _watch_for_accessory(
         ready = [
             definition
             for definition in pending
-            if (
-                stream_is_main(coordinator)
-                if _is_main_only_limit(coordinator, definition)
-                else reading_reported(coordinator, definition.state_key)
-            )
+            if _pending_ready(coordinator, definition)
         ]
         for definition in ready:
             pending.remove(definition)
@@ -328,6 +362,10 @@ class EcoFlowNumber(
         if _is_main_only_limit(
             self.coordinator, self._definition
         ) and not stream_is_main(self.coordinator):
+            return False
+        if _is_single_only_reserve(
+            self.coordinator, self._definition
+        ) and not stream_reserve_single_unit(self.coordinator):
             return False
         if self.coordinator.device_type != DEVICE_TYPE_POWERPULSE2:
             return True
@@ -1154,7 +1192,12 @@ class EcoFlowNumber(
         this). Stream numbers are sent as protobuf ConfigWrite frames.
         """
         if key == "backup_reserve":
-            return await self.coordinator.async_set_stream_backup_reserve(int(value))
+            try:
+                return await self.coordinator.async_set_stream_backup_reserve(
+                    int(value)
+                )
+            except StreamReserveNotSingleUnit:
+                raise_set_not_single_unit(self.entity_id)
         if key in ("stream_charge_limit", "stream_discharge_limit"):
             if (
                 _is_main_only_limit(self.coordinator, self._definition)

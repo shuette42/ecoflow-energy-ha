@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ecoflow_energy.const import (
     STREAMFEEDIN_SWITCHES,
+    stream_number_controls,
     stream_reserve_floor_offset,
     supports_stream_feed_in_control,
 )
@@ -50,8 +51,16 @@ class TestFeedInControlGate:
         assert not supports_stream_feed_in_control("ES21TEST0000001")
         assert not supports_stream_feed_in_control("")
 
-    def test_bk61_does_not_open_the_bk31_write_gate(self) -> None:
-        assert stream_reserve_floor_offset("BK61TEST00000001") is None
+    def test_bk61_reserve_is_a_single_unit_row_of_its_own(self) -> None:
+        """The Ultra X carries the reserve offset only as a single-unit row."""
+        assert stream_reserve_floor_offset("BK11TEST00000001") is None
+        assert stream_reserve_floor_offset("BK61TEST00000001") == 3
+        row = stream_number_controls("BK61TEST00000001")
+        assert row is not None
+        assert row.reserve_single_only is True
+        bk31 = stream_number_controls("BK31TEST00000001")
+        assert bk31 is not None
+        assert bk31.reserve_single_only is False
 
     def test_switch_definition_is_standard_only(self) -> None:
         (definition,) = STREAMFEEDIN_SWITCHES

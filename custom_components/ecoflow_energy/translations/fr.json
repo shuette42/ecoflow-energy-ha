@@ -4168,6 +4168,9 @@
     "set_command_not_main_unit": {
       "message": "{entity} n'a pas été modifié - ce réglage appartient à l'unité principale du système lié, et cette unité ne se signale pas comme principale pour le moment. Voir Rôle dans le système lié."
     },
+    "set_command_not_single_unit": {
+      "message": "{entity} n'a pas été modifié - la réserve de secours ne peut être modifiée que sur un Stream Ultra X unique, qui est le seul Stream de cette installation."
+    },
     "set_command_once_task_date_passed": {
       "message": "{entity} n'a pas été activé - cette tâche unique est datée du {date}. Activer une tâche unique avec une date aussi ancienne a mis fin à la tâche sur l'appareil au lieu de l'exécuter. Créez à nouveau la tâche dans l'application EcoFlow."
     },
