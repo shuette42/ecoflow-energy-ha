@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import socket
 import struct
 from collections.abc import Awaitable, Sequence
 from datetime import timedelta
@@ -68,6 +69,7 @@ from custom_components.ecoflow_energy.ecoflow.modbus_local import (
     HEARTBEAT_OFFSET,
     ModbusConnectError,
     ModbusExceptionResponse,
+    ModbusLocalClient,
     ModbusTimeoutError,
 )
 from custom_components.ecoflow_energy.ecoflow.parsers.powerocean_modbus import (
@@ -3085,3 +3087,141 @@ async def test_hold_does_not_become_the_stored_setpoint(
     await coordinator.async_set_battery_mode("hold")
     assert (SETPOINT, -1) in [(o, v) for o, v, _ in fake.log]
     assert coordinator._battery_setpoint_w == 700
+
+
+# ---------------------------------------------------------------------------
+# The download names the error class, never the address the error quotes
+# ---------------------------------------------------------------------------
+
+
+async def _download_after_a_failed_poll(
+    hass: HomeAssistant, link: Any
+) -> tuple[dict[str, Any], str]:
+    """One good poll, then ``link`` takes over and fails; return the device block
+    and the whole download as text."""
+    entry = _local_entry()
+    coordinator = _coordinator(hass, entry, [_frame(DAY)])
+    await coordinator.async_refresh()
+    assert coordinator.last_poll_ok is True
+    coordinator._link = link
+    await coordinator.async_refresh()
+    assert coordinator.last_poll_ok is False, repr(coordinator.last_exception)
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {SERIAL: coordinator}
+
+    dump = await async_get_config_entry_diagnostics(hass, entry)
+
+    (device,) = dump["devices"]
+    return device, json.dumps(dump)
+
+
+def _closed_loopback_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@pytest.mark.usefixtures("socket_enabled")
+async def test_a_refused_connection_names_no_address_in_the_download(
+    hass: HomeAssistant,
+) -> None:
+    """The real client against a closed port: asyncio's text quotes the peer."""
+    port = _closed_loopback_port()
+    link = ModbusLocalClient("127.0.0.1", port, 1, timeout=2.0)
+
+    device, text = await _download_after_a_failed_poll(hass, link)
+
+    assert device["last_error"].startswith("ModbusConnectError: ConnectionRefusedError")
+    assert str(port) not in device["last_error"]
+    assert "127.0.0.1" not in text
+
+
+async def test_a_refused_host_name_names_no_resolved_address_in_the_download(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name resolving to two addresses fails with one OSError listing both.
+
+    The text is what asyncio raised for ``localhost`` on a closed port when
+    measured; the test socket guard allows no connect to ``::1``, so the call
+    is replaced rather than made.
+    """
+
+    async def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(
+            "Multiple exceptions: [Errno 61] Connect call failed ('::1', 54601, 0, 0)"
+            ", [Errno 61] Connect call failed ('127.0.0.1', 54601)"
+        )
+
+    monkeypatch.setattr(asyncio, "open_connection", refuse)
+    link = ModbusLocalClient("localhost", 54601, 1, timeout=2.0)
+
+    device, text = await _download_after_a_failed_poll(hass, link)
+
+    assert device["last_error"] == "ModbusConnectError: OSError"
+    for address in ("127.0.0.1", "::1", "localhost"):
+        assert address not in text
+
+
+class _LibError(Exception):
+    """Stands in for the shared-connection library's base error."""
+
+
+class _LibConnection(_LibError):
+    """Stands in for its connection error."""
+
+
+class _LibOther(_LibError):
+    """Stands in for any other error of the library."""
+
+
+class _LibTimeout(_LibError, TimeoutError):
+    """Stands in for its timeout."""
+
+
+class _LibException(_LibError):
+    """Stands in for its Modbus exception response."""
+
+    exception_code = 2
+
+
+class _FailingUnit:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def read_holding_registers(self, address: int, count: int) -> list[int]:
+        raise self._error
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (_LibConnection("could not connect to pv.lan:502"), "ModbusConnectError"),
+        (_LibOther("no route to pv.lan:502"), "ModbusProtocolError"),
+    ],
+    ids=["connection", "other"],
+)
+async def test_a_shared_connection_error_names_no_host_in_the_download(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    expected: str,
+) -> None:
+    """Modelled on the library's message, which is not installed here (the text
+    ``could not connect to <host>:<port>`` was read from its source, not run)."""
+    monkeypatch.setattr(
+        modbus_link,
+        "mc",
+        SimpleNamespace(
+            ModbusError=_LibError,
+            ModbusTimeoutError=_LibTimeout,
+            ModbusConnectionError=_LibConnection,
+            ModbusExceptionError=_LibException,
+        ),
+        raising=False,
+    )
+
+    device, text = await _download_after_a_failed_poll(
+        hass, SharedModbusLink(_FailingUnit(error))
+    )
+
+    assert device["last_error"] == f"{expected}: {type(error).__name__}"
+    assert "pv.lan" not in text

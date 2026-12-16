@@ -1409,6 +1409,61 @@ def test_ocean2_sensor_count_matches_documentation():
     )
 
 
+_POWEROCEAN_TOTALS_RE = re.compile(
+    r"\*\*Totals:\*\*\s*an account entry .*? has (\d+) sensors"
+)
+_POWEROCEAN_LOCAL_RE = re.compile(
+    r"A Local \(Modbus/TCP\) entry (?:for a three-phase PowerOcean )?has "
+    r"(\d+) sensors(?: \([^)]*\))?, \d+ binary sensors, "
+    r"(\d+) numbers?, (\d+) selects? and (\d+) switch(?:es)?"
+)
+
+
+def test_powerocean_totals_match_const_py():
+    """The PowerOcean totals stand in two places, the Totals line of
+    documentation/entities/powerocean.md and the PowerOcean bullet of
+    documentation/README.md. The Local entry's numbers, selects and
+    switches were still the old '2 numbers and 1 switch' after the Battery
+    Mode select and the Battery Power Setpoint number were added, and the
+    account entry's sensor total predated the sixth battery pack."""
+    account_sensors = len(const.POWEROCEAN_SENSORS)
+    local = (
+        len(const.POWEROCEAN_LOCAL_SENSOR_DEFS),
+        len(const.POWEROCEANLOCALONLY_NUMBERS),
+        len(const.POWEROCEANLOCALONLY_SELECTS),
+        len(const.POWEROCEANLOCALONLY_SWITCHES),
+    )
+
+    entity_text = (DOCS_DIR / "powerocean.md").read_text(encoding="utf-8")
+    totals = _POWEROCEAN_TOTALS_RE.search(entity_text)
+    assert totals, "could not find the account sensor total in powerocean.md"
+    assert int(totals.group(1)) == account_sensors, (
+        f"powerocean.md states {totals.group(1)} account sensors, "
+        f"POWEROCEAN_SENSORS has {account_sensors}"
+    )
+
+    readme_text = README_DOC_PATH.read_text(encoding="utf-8")
+    bullet = _bullet_segment(readme_text, "PowerOcean")
+    first = re.search(r"(\d+) sensors", bullet)
+    stated_bullet = first.group(1) if first else None
+    assert stated_bullet is not None and int(stated_bullet) == account_sensors, (
+        f"documentation/README.md's PowerOcean bullet states {stated_bullet} "
+        f"account sensors, POWEROCEAN_SENSORS has {account_sensors}"
+    )
+
+    for name, text in (
+        ("documentation/entities/powerocean.md", entity_text),
+        ("documentation/README.md", readme_text),
+    ):
+        match = _POWEROCEAN_LOCAL_RE.search(text)
+        assert match, f"could not find the Local entry totals in {name}"
+        stated = tuple(int(g) for g in match.groups())
+        assert stated == local, (
+            f"{name} states Local sensors/numbers/selects/switches {stated}, "
+            f"const.py has {local}"
+        )
+
+
 def test_readme_wave3_counts_match_const_py():
     """WAVE 3's bullet states '1 climate' alongside the const.py-backed
     platforms; climate.py builds that one thermostat directly rather than

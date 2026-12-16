@@ -34,6 +34,14 @@ class TestManifest:
             "plugs_switches",
         ]
 
+    def test_connectivity(self):
+        """The Marketplace connectivity filter: cloud (Standard, Enhanced) and
+        modbus (Local). Both are values of Home Assistant's
+        ``integration_connectivity`` list; an unknown value gets a
+        Hassfest warning and fails the HACS validation."""
+        m = _load_manifest()
+        assert m["connectivity"] == ["cloud", "modbus"]
+
     def test_config_flow_enabled(self):
         m = _load_manifest()
         assert m["config_flow"] is True

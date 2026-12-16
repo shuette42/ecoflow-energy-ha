@@ -81,26 +81,10 @@ automation:
 <details>
 <summary><b>PowerOcean dynamic backup reserve (Enhanced Mode)</b></summary>
 
-Raise the backup reserve when an EV is plugged in or a storm is forecast, lower it overnight to use the battery for self-consumption.
+Lower the backup reserve overnight to use the battery for self-consumption. To raise it before a storm, import the [Ready before the storm blueprint](blueprints.md#ready-before-the-storm). It reads the forecast through `weather.get_forecasts`, which current Home Assistant versions need.
 
 ```yaml
 automation:
-  - alias: "Backup reserve high before storm"
-    trigger:
-      - platform: state
-        entity_id: weather.home
-        attribute: forecast
-    condition:
-      - condition: template
-        value_template: >
-          {{ state_attr('weather.home', 'forecast')[0].condition in ['lightning', 'lightning-rainy'] }}
-    action:
-      - service: number.set_value
-        target:
-          entity_id: number.ecoflow_powerocean_backup_reserve
-        data:
-          value: 80
-
   - alias: "Backup reserve low overnight"
     trigger:
       - platform: time

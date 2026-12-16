@@ -6,7 +6,7 @@ Full list of all entities created for Delta 2 Max devices (`R351` and `R331` ser
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Delta 2 Max > Entities**.
 
-> **Other Delta models:** Delta Pro, Delta 2, Delta Max, and similar devices should work automatically with this sensor set. Serial numbers starting with R331 use a slightly different command format (handled automatically).
+> **Other Delta models:** Delta Pro, Delta 2, Delta Max, and similar devices should work automatically with this sensor set. Serial numbers starting with R331 use a different command format. The switches use a separate R331 command table, but the number commands use the R351 form and are not confirmed on an R331. According to EcoFlow's R331 documentation, the 12V Port Timeout may change the AC standby time there instead.
 
 ---
 
@@ -177,7 +177,7 @@ Two expansion packs (Slave 1, Slave 2), each with 16 sensors. All disabled by de
 - Standard Mode polls over HTTP (~30s) and also receives MQTT push data for faster updates
 - App-authenticated (WSS) connections receive the same MQTT push; the ~2-3s protobuf Enhanced Mode is exclusive to PowerOcean
 - All sensors, switches, and numbers work regardless of connection type
-- Delta devices with R331 serial numbers use a slightly different command protocol (detected automatically)
+- Delta devices with R331 serial numbers use a different command protocol. The switches use a separate R331 command table. The number commands use the R351 form and are not confirmed on an R331. If you own an R331, a diagnostics download and a note on what a number change did would help
 
 ---
 

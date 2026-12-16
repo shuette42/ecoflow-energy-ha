@@ -31,7 +31,7 @@ Switch an outlet or set your backup reserve, depending on your device. The table
 | PowerOcean add-ons: PowerGlow heating rod, PowerPulse wallbox | Enhanced | Heating rod: target power, temperature and mode. Wallbox: charging mode, switches, start and stop |
 | PowerPulse 2 wallbox | Enhanced | Start and stop charging. Next to one PowerOcean also charging mode, current limits, phase, screen and light settings |
 | Delta 2 Max | Standard, Enhanced | AC, DC and 12 V outputs, beeper, X-Boost, AC charge speed (200 to 2400 W), charge limits, screen and timeouts |
-| Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, AC charge power, charge limits. Enhanced adds screen timeout, idle shutdowns and the USB output of the `P231` |
+| Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, charge limits. Enhanced adds AC charge power, screen timeout, idle shutdowns and the USB output of the `P231` |
 | Smart Plug | Standard, Enhanced | Plug on or off, LED brightness, power limit (0 to 2500 W) |
 | Stream AC Pro (`BK31`) | Enhanced | AC outlets 1 and 2, max charge and min discharge limits, backup reserve, LED brightness |
 | Stream Ultra (`BK11`) | Enhanced | AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only). Also on the main unit: scheduled tasks on or off, work mode |
@@ -54,11 +54,11 @@ Home Assistant can use your tariff and the weather in the rules you set. Now it 
 
 - **Charge when power is cheap.** Your tariff drops after midnight. Home Assistant switches on the charge schedules you made in the EcoFlow app, and off again when the price rises. [Predbat guide](documentation/guides/powerocean-predbat.md), [examples](documentation/guides/automation-examples.md). [Import it as a blueprint](documentation/guides/blueprints.md#charge-when-power-is-cheap).
 - **Surplus solar to the car.** The sun is out and the house needs less than the roof makes. The PowerOcean surplus goes to your wallbox. [Charging an electric car from solar surplus](documentation/guides/pv-surplus-ev-charging.md). [Import it as a blueprint](documentation/guides/blueprints.md#surplus-solar-to-the-car).
-- **Ready before the storm.** A storm is in tomorrow's forecast. Your automation raises the backup reserve, or switches on Storm Guard where your Ocean 2 has it. [Examples](documentation/guides/automation-examples.md). [Import it as a blueprint](documentation/guides/blueprints.md#ready-before-the-storm). On a small campsite hookup, see the [caravan guide](documentation/guides/caravan-limited-shore-power.md).
+- **Ready before the storm.** A storm is in tomorrow's forecast. Your automation raises the backup reserve, or switches on Storm Guard where your Ocean 2 has it. [Import it as a blueprint](documentation/guides/blueprints.md#ready-before-the-storm). On a small campsite hookup, see the [caravan guide](documentation/guides/caravan-limited-shore-power.md).
 
 ## Does it work with my device?
 
-Most likely, if it is on this list.
+Most likely, if it is on this list. Read only means you can see the values but not change them.
 
 - **Home batteries and inverters:** PowerOcean and PowerOcean Plus, Ocean 2, STREAM AC 5000 and STREAM 5000, the Stream family (AC Pro, Ultra, Ultra X, Pro, Max, AC). Read only: OCEAN Pro, Smart Panel 40, Smart Home Panel 2.
 - **Power stations:** Delta 2 Max, Delta 3 and Delta 3 Max Plus. Read only: DELTA 3 Ultra Plus, DELTA Pro Ultra, RIVER 3 family, RIVER 2 Max. Other Delta models should work with the Delta sensors.
@@ -79,11 +79,11 @@ Standard and Enhanced use the EcoFlow cloud. **PowerOcean: use Enhanced.** Detai
 
 ## Install
 
-1. **Install.** On Home Assistant 2026.11 or newer open the Marketplace, search for **EcoFlow Energy** and select **Install**. On older versions use HACS, or the button at the top. Home Assistant 2025.6 or newer is needed. Manual install: copy `custom_components/ecoflow_energy/` into your `config/custom_components/` and restart.
+1. **Install.** On Home Assistant 2026.11 or newer open the Marketplace, search for **EcoFlow Energy** and select **Install**. On older versions install it through HACS, then restart Home Assistant. Home Assistant 2025.6 or newer is needed. Manual install: copy `custom_components/ecoflow_energy/` into your `config/custom_components/` and restart.
 2. **Add the integration.** Settings > Devices & services > Add integration > **EcoFlow Energy**.
 3. **Pick your connection** and sign in. Your devices appear on their own.
 
-Coming from another EcoFlow integration? [Moving over](documentation/migration-from-another-integration.md) keeps your old entities running until the new ones work.
+Coming from another EcoFlow integration? Both can run side by side while you switch, see [moving from another integration](documentation/migration-from-another-integration.md).
 
 ## Help
 

@@ -5,6 +5,7 @@
   "categories": ["energy.solar_batteries", "energy.backup_power", "plugs_switches"],
   "codeowners": ["@shuette42"],
   "config_flow": true,
+  "connectivity": ["cloud", "modbus"],
   "documentation": "https://github.com/shuette42/ecoflow-energy-ha",
   "integration_type": "hub",
   "iot_class": "cloud_push",

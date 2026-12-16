@@ -18,7 +18,14 @@ blueprint:
     - STREAM AC 5000 and STREAM 5000: the switches Scheduled Charge Task N.
 
     - Stream Ultra (BK11), main unit: the switches Scheduled Charge Task N.
-    A once task dated three or more days back is refused by the unit.
+    A once task dated three or more days back is not switched on: Home
+    Assistant shows an error and sends nothing.
+
+
+    **Work mode:** on a Stream Ultra, STREAM AC 5000 and STREAM 5000, scheduled
+    tasks only take effect in Custom. Switching a task on from Home Assistant
+    does not change the mode. On a Stream Ultra the app does not change it
+    either.
 
 
     **Devices it does not fit:** a PowerOcean on the Local connection, and

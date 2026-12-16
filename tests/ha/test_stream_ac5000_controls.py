@@ -452,6 +452,76 @@ def _issue_653_state() -> dict[str, Any]:
     return dict(parsed, work_mode="custom")
 
 
+class TestAFractionIsStoredAsSent:
+    """The unit gets a whole number, so the store must hold the same one.
+
+    A fraction left in the shared store reads as "not reported" to the next
+    grouped write and blocks the partner control until the unit reports again.
+    """
+
+    @staticmethod
+    def _unit(
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        prefix: str,
+        data: dict[str, Any],
+    ) -> EcoFlowDeviceCoordinator:
+        entry.add_to_hass(hass)
+        device = dict(ES22_DEVICE, sn=f"{prefix}TEST00000001")
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, device)
+        coordinator._device_data = dict(data)
+        coordinator.async_set_updated_data(dict(coordinator._device_data))
+        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+        return coordinator
+
+    @pytest.mark.parametrize("prefix", ["ES21", "ES22"])
+    @pytest.mark.parametrize("value", [90.5, 90.0])
+    async def test_a_fractional_charge_limit_does_not_block_the_discharge_limit(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        prefix: str,
+        value: float,
+    ) -> None:
+        coordinator = self._unit(hass, enhanced_config_entry, prefix, REPORTED)
+
+        await _number(coordinator, "max_charge_soc_pct").async_set_native_value(value)
+
+        assert coordinator.data["max_charge_soc_pct"] == 90
+        assert _sender(coordinator).call_count == 1
+        await _number(coordinator, "min_discharge_soc_pct").async_set_native_value(15)
+        assert _sender(coordinator).call_count == 2
+
+    @pytest.mark.parametrize("prefix", ["ES21", "ES22"])
+    @pytest.mark.parametrize("level", [40.5, 40.0])
+    async def test_a_fractional_reserve_does_not_block_the_switch(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        prefix: str,
+        level: float,
+    ) -> None:
+        from custom_components.ecoflow_energy.const import STREAMAC5000_SWITCHES
+
+        data = dict(REPORTED, backup_reserve_enabled=True, backup_reserve_pct=30)
+        coordinator = self._unit(hass, enhanced_config_entry, prefix, data)
+
+        await _number(coordinator, "backup_reserve").async_set_native_value(level)
+
+        assert coordinator.data["backup_reserve_pct"] == 40
+        defn = next(
+            d for d in STREAMAC5000_SWITCHES if d.key == "backup_reserve_switch"
+        )
+        switch = EcoFlowSwitch(coordinator, defn)
+        switch.async_write_ha_state = MagicMock()  # type: ignore[misc]
+        await switch.async_turn_off()
+        assert _sender(coordinator).call_count == 2
+        headers, _ = decode_header_message(_sender(coordinator).call_args[0][0])
+        pdata = bytes.fromhex(headers[0]["pdata"])
+        # Field 30 is the config id; the level (40) closes the inner message.
+        assert pdata == bytes([0x08, 30, 0xF2, 0x01, 0x04, 0x08, 0, 0x10, 40])
+
+
 class TestPowerSetpoints:
     async def test_the_reported_task_is_updated_in_place(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry

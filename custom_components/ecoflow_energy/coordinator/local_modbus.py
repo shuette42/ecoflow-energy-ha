@@ -67,8 +67,10 @@ from ..ecoflow.modbus_local import (
     CONTROL_COMMAND_OFFSET,
     HEARTBEAT_OFFSET,
     MODBUS_DEFAULT_PORT,
+    ModbusConnectError,
     ModbusExceptionResponse,
     ModbusLocalError,
+    ModbusProtocolError,
     ModbusTransport,
     decode_i32_ws,
 )
@@ -189,6 +191,26 @@ def derive_battery_mode(data: dict[str, Any]) -> str | None:
 
 class _SerialMismatchError(ModbusLocalError):
     """The device at the configured address reports another serial number."""
+
+
+def _last_error_text(err: ModbusLocalError) -> str:
+    """The text of ``err`` for the diagnostics download.
+
+    A connection or library error carries text that quotes the address it
+    tried, which the download must not show. Those are described by class
+    only, and by the class and errno of their cause. Foreign text never goes
+    into ``last_error``; every other error keeps its own words.
+    """
+    cause = err.__cause__
+    if isinstance(err, ModbusConnectError) or (
+        isinstance(err, ModbusProtocolError) and cause is not None
+    ):
+        if cause is None:
+            return type(err).__name__
+        text = f"{type(err).__name__}: {type(cause).__name__}"
+        errno = getattr(cause, "errno", None)
+        return f"{text}, errno {errno}" if errno is not None else text
+    return f"{type(err).__name__}: {err}"
 
 
 class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -1033,7 +1055,7 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._consecutive_failures += 1
         self.last_poll_ok = False
         self.last_poll_time = dt_util.utcnow()
-        self.last_error = f"{type(err).__name__}: {err}"
+        self.last_error = _last_error_text(err)
 
         if not self._device_data:
             # Never delivered anything: HA turns this into ConfigEntryNotReady

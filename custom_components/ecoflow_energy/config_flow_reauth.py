@@ -16,6 +16,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from .config_flow_setup import update_and_reload
 from .const import (
     AUTH_METHOD_APP,
     CONF_ACCESS_KEY,
@@ -86,10 +87,9 @@ class ReauthFlowMixin(_Base):
                     new_data = dict(reauth_entry.data)
                     new_data[CONF_ACCESS_KEY] = access_key
                     new_data[CONF_SECRET_KEY] = secret_key
-                    self.hass.config_entries.async_update_entry(
-                        reauth_entry, data=new_data
+                    return update_and_reload(
+                        self, reauth_entry, data=new_data, reason="reauth_successful"
                     )
-                    return self.async_abort(reason="reauth_successful")
             except (aiohttp.ClientError, TimeoutError, OSError):
                 errors["base"] = "cannot_connect"
             except (KeyError, ValueError, TypeError, AttributeError):
@@ -136,10 +136,12 @@ class ReauthFlowMixin(_Base):
                         new_data[CONF_EMAIL] = email
                         new_data[CONF_PASSWORD] = password
                         new_data[CONF_USER_ID] = login_result["user_id"]
-                        self.hass.config_entries.async_update_entry(
-                            reauth_entry, data=new_data
+                        return update_and_reload(
+                            self,
+                            reauth_entry,
+                            data=new_data,
+                            reason="reauth_successful",
                         )
-                        return self.async_abort(reason="reauth_successful")
                 except (aiohttp.ClientError, TimeoutError, OSError):
                     errors["base"] = "cannot_connect"
                 except (KeyError, ValueError, TypeError, AttributeError):
@@ -186,10 +188,12 @@ class ReauthFlowMixin(_Base):
                         new_data[CONF_EMAIL] = email
                         new_data[CONF_PASSWORD] = password
                         new_data[CONF_USER_ID] = login_result["user_id"]
-                        self.hass.config_entries.async_update_entry(
-                            reauth_entry, data=new_data
+                        return update_and_reload(
+                            self,
+                            reauth_entry,
+                            data=new_data,
+                            reason="reauth_successful",
                         )
-                        return self.async_abort(reason="reauth_successful")
                 except (aiohttp.ClientError, TimeoutError, OSError):
                     errors["base"] = "cannot_connect"
                 except (KeyError, ValueError, TypeError, AttributeError):

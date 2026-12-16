@@ -1368,3 +1368,39 @@ class TestWave3BandWidth:
             target_temp_low=15.9, target_temp_high=19.9
         )
         assert len(_all_pdata(mqtt)) == 1
+
+    @pytest.mark.parametrize(
+        ("low", "high"), [(float("nan"), 25.0), (18.0, float("nan"))]
+    )
+    async def test_a_nan_band_limit_sends_nothing(
+        self, hass: HomeAssistant, low: float, high: float
+    ) -> None:
+        coordinator, mqtt = _wired(
+            hass, {"running": True, "operating_mode": "constant_temp"}
+        )
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await _climate(coordinator).async_set_temperature(
+                target_temp_low=low, target_temp_high=high
+            )
+        assert excinfo.value.translation_key == "set_value_rejected"
+        assert _all_pdata(mqtt) == []
+
+    async def test_a_nan_setpoint_is_a_normal_refusal_and_sends_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(hass, {"running": True, "operating_mode": "cooling"})
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await _climate(coordinator).async_set_temperature(temperature=float("nan"))
+        assert excinfo.value.translation_key == "set_value_rejected"
+        assert _all_pdata(mqtt) == []
+
+    async def test_a_normal_band_still_sends_one_frame(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(
+            hass, {"running": True, "operating_mode": "constant_temp"}
+        )
+        await _climate(coordinator).async_set_temperature(
+            target_temp_low=18.0, target_temp_high=25.0
+        )
+        assert _all_pdata(mqtt) == ["f5090000c841fd0900009041"]

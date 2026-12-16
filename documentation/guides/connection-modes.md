@@ -15,7 +15,7 @@ Standard, Enhanced and Local compared, with the serial prefixes that need the ac
 | **PowerOcean data freshness** | Refreshes reliably only while the EcoFlow app or portal is open | Continuous, the device pushes on its own | Continuous, read straight from the inverter |
 | **PowerOcean controls** | Read-only sensors only | Full energy strategy controls (Backup Reserve, Solar Surplus Threshold, Work Mode) | Backup Reserve and Indicator Brightness, plus a Modbus Control switch that locks the EcoFlow app while on. With it on: Battery Mode (Automatic, Hold, Charge, Discharge) and Battery Power Setpoint |
 | **Stream AC Pro controls** | Not available | Max Charge SoC, Min Discharge SoC, LED Brightness, Backup Reserve and AC outlet switches | Not applicable |
-| **Stream Ultra, Ultra X and Pro controls** | Ultra X: Feed-in Control | AC outlet switches, plus LED Brightness, Max Charge SoC and Min Discharge SoC on the Ultra and Ultra X (the two limits on the main unit only) | Not applicable |
+| **Stream Ultra, Ultra X and Pro controls** | Ultra X: Feed-in Control | AC outlet switches, plus LED Brightness, Max Charge SoC and Min Discharge SoC on the Ultra and Ultra X (the two limits on the main unit only). On the Ultra's main unit also a Work Mode select and a switch for each scheduled task | Not applicable |
 | **Stability** | Official EcoFlow API - supported and stable | Community-driven - unofficial, use at your own risk | Modbus on the inverter, enabled by EcoFlow support. Measured on one unit |
 | **Best for** | Reliable long-term operation | Real-time monitoring, fast automations, PowerOcean control | Owners who want no dependence on EcoFlow's servers |
 
@@ -27,7 +27,7 @@ Standard, Enhanced and Local compared, with the serial prefixes that need the ac
 >
 > If you are on Standard Mode and want to check your own system, a diagnostics download answers it directly. `last_value_change_age_s` says how long ago any value actually moved, and `unchanged_updates` counts how many polls in a row carried nothing new. A large pair of numbers next to a healthy 30 second interval is this behaviour.
 >
-> Other device families are not affected in the same way: they either push over MQTT in Standard Mode or have no Enhanced path at all.
+> The energy counters the integration calculates from power are affected the same way. While the copy stands still, the integration keeps adding the last power it received, and the energy made during that time is lost. Other device families are affected less, because most of them also push over MQTT in Standard Mode. A Smart Plug whose copy stood still for days has been seen adding energy the same way.
 
 **Why there are three connection types.** This project started with a simple wish: live data from a PowerOcean, in seconds rather than minutes. My first idea was Modbus straight from the inverter, but EcoFlow did not enable it on my system. The official Developer API came next. For a PowerOcean it never worked reliably: fresh data arrived only while an EcoFlow app connection was open somewhere. Enhanced Mode grew out of that. It receives what the device pushes on its own, in the same way the app does. It covers the PowerOcean and several other devices, and it is why this integration exists in its present form. Standard Mode stays the official route for the devices it serves well.
 

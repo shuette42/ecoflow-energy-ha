@@ -53,6 +53,6 @@ In Local the poll decides availability too: after five failed reads in a row the
 **Where to look.** Every cloud device has the two diagnostic sensors below. A Local entry has only Connection Mode.
 
 - **MQTT Status** reports the connection itself: `receiving` while frames arrive, `connected_stale` while the connection is open but the device is quiet, `disconnected` while a reconnect is pending.
-- **Connection Mode** reports which path is in use: `standard`, `enhanced`, `enhanced_fallback` when the integration has fallen back to polling, or `local`.
+- **Connection Mode** reports which path is in use: `standard`, `enhanced` or `local`.
 
 </details>
