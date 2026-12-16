@@ -38,6 +38,7 @@ from __future__ import annotations
 import time
 from typing import NamedTuple
 
+from .const import device_log_tag
 from .proto_encoding import encode_field_bytes, encode_field_varint, encode_varint
 
 # Config field numbers for writes. Two of these do NOT read back under the
@@ -318,7 +319,7 @@ def build_task_payload(
     time_mode: int = 1,
     time_param: int = 0,
     charge_source: int = 1,
-    charge_members: tuple[ChargeTaskMember, ...] = (),
+    charge_members: tuple[ChargeTaskMember, ...] | None = None,
 ) -> bytes:
     """Build a scheduled-task SET frame (config field 39).
 
@@ -428,6 +429,31 @@ def build_task_payload(
         raise ValueError(f"time_param must not be negative, got {time_param}")
     if charge_source not in (0, 1):
         raise ValueError(f"charge_source must be 0 or 1, got {charge_source}")
+    if charge_members is not None:
+        # None means "this unit only". An explicit empty tuple is a caller
+        # that lost its members, and it must not fall back to the own unit.
+        if kind != "charge":
+            raise ValueError("charge_members only apply to a charge task")
+        if not charge_members:
+            raise ValueError("charge_members must not be empty")
+        seen_serials: set[str] = set()
+        for member in charge_members:
+            tag = device_log_tag(member.serial)
+            if not member.serial.isascii():
+                raise ValueError(f"charge member {tag} serial must be ASCII")
+            if member.serial in seen_serials:
+                raise ValueError(f"charge member {tag} is listed twice")
+            seen_serials.add(member.serial)
+            if not 0 <= member.soc_target <= 100:
+                raise ValueError(
+                    f"charge member {tag} soc_target must be 0..100, "
+                    f"got {member.soc_target}"
+                )
+            if not 0 <= member.power_w <= MAX_TASK_POWER_W:
+                raise ValueError(
+                    f"charge member {tag} power_w must be 0..{MAX_TASK_POWER_W}, "
+                    f"got {member.power_w}"
+                )
 
     task = bytearray()
     task.extend(encode_field_varint(1, operation))
@@ -440,8 +466,10 @@ def build_task_payload(
     task.extend(encode_field_bytes(7, encode_varint((end_min << 16) | start_min)))
 
     if kind == "charge":
-        members = charge_members or (
-            ChargeTaskMember(device_sn, charge_soc_target, power_w),
+        members = (
+            (ChargeTaskMember(device_sn, charge_soc_target, power_w),)
+            if charge_members is None
+            else charge_members
         )
         per_device = b"".join(
             encode_field_bytes(

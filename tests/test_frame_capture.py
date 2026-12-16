@@ -2,8 +2,10 @@
 
 import contextlib
 import json
+import random
 import re
 import signal
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -818,6 +820,81 @@ class TestJoinedHexRunMasking:
         payload = b'{"timestamp":1786556254405,"cmdFunc":50}'
 
         assert sanitize_frame(payload, []) == payload
+
+
+class TestJoinedHexRunAnchor:
+    """The left anchor makes the scan linear and masks the same bytes (#835)."""
+
+    # The pattern as it was before the anchor, the reference of the
+    # differential test below.
+    OLD = re.compile(rb"[0-9a-f]{12,}(?=-[A-Z0-9]{15,})")
+    SERIAL = b"HJ31TEST00000001"
+
+    @staticmethod
+    def _mask(pattern: "re.Pattern[bytes]", data: bytes) -> bytes:
+        return pattern.sub(lambda m: b"X" * len(m.group()), data)
+
+    def test_the_anchored_mask_equals_the_old_one_on_generated_inputs(self) -> None:
+        rng = random.Random(835)
+        hexdigits = b"0123456789abcdef"
+        upper = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        masked = 0
+        for _ in range(5000):
+            parts: list[bytes] = []
+            for _ in range(rng.randint(1, 6)):
+                kind = rng.randrange(4)
+                if kind == 0:
+                    parts.append(
+                        bytes(rng.choice(hexdigits) for _ in range(rng.randint(0, 40)))
+                    )
+                elif kind == 1:
+                    parts.append(
+                        b"-"
+                        + bytes(rng.choice(upper) for _ in range(rng.randint(10, 20)))
+                    )
+                elif kind == 2:
+                    parts.append(
+                        bytes(rng.randrange(256) for _ in range(rng.randint(1, 6)))
+                    )
+                else:
+                    parts.append(b"-")
+            data = b"".join(parts)
+            old = self._mask(self.OLD, data)
+            assert self._mask(frame_capture._JOINED_HEX_RUN, data) == old
+            masked += old != data
+        # The control: the generator reaches inputs that are masked at all.
+        assert masked > 100
+
+    @pytest.mark.parametrize(
+        ("prefix", "masked"),
+        [
+            pytest.param(b"0123456789ab", 12, id="twelve-lowercase-masked"),
+            pytest.param(b"0123456789abcdef" * 2 + b"0123456789ab", 44, id="44-masked"),
+            pytest.param(b"0123456789AB", 0, id="uppercase-stays"),
+            pytest.param(b"0123456789a", 0, id="eleven-stays"),
+        ],
+    )
+    def test_named_runs_before_a_serial(self, prefix: bytes, masked: int) -> None:
+        result = sanitize_frame(prefix + b"-" + self.SERIAL, [])
+
+        assert result == (
+            b"X" * masked + prefix[masked:] + b"-" + b"X" * len(self.SERIAL)
+        )
+
+    def test_a_run_not_followed_by_a_serial_stays(self) -> None:
+        payload = b"0123456789ab-" + self.SERIAL[:14]
+
+        assert sanitize_frame(payload, []) == payload
+
+    def test_a_long_run_is_scanned_in_linear_time(self) -> None:
+        payload = b"a" * 20_000 + b"-"
+
+        started = time.perf_counter()
+        result = sanitize_frame(payload, [])
+        elapsed = time.perf_counter() - started
+
+        assert result == payload
+        assert elapsed < 0.5
 
 
 class TestTimeZoneMasking:
@@ -2309,6 +2386,8 @@ class TestTypedFrameBuffer:
             "dropped_per_key": {},
             "dropped_keys_untracked": 0,
             "write_keys_evicted": {},
+            "write_keys_readmitted": 0,
+            "write_evictions_refused": 0,
             "per_key": {},
         }
 
@@ -2812,6 +2891,110 @@ class TestWriteSlotReserve:
         assert set(stats["per_key"]) == {"set:proto/241.100", "set_reply:proto/241.100"}
         assert stats["dropped_per_key"] == {"set:proto/241.102": 1}
         assert stats["write_keys_evicted"] == {}
+
+    @staticmethod
+    def _flood(
+        buffer: TypedFrameBuffer, key: str, count: int, value: int, start: float
+    ) -> None:
+        """`count` frames of one write type that all carry `value` in field 102."""
+        name = "field:" + key.split("/", 1)[1].replace(".", "/") + ":102"
+        for i in range(count):
+            buffer.add(key, _entry(start + i, write=True), readings={name: value})
+
+    def _evicted_buffer(self) -> TypedFrameBuffer:
+        """254/18 evicted by 241/102 while 96/98 holds the other slot (30 frames)."""
+        buffer = TypedFrameBuffer(keys_max=2, per_key_max=4, write_reserve=2)
+        self._flood(buffer, "set:proto/254.18", 30, 18, 0.0)
+        self._flood(buffer, "set:proto/96.98", 30, 1, 100.0)
+        self._flood(buffer, "set:proto/241.102", 1, 7, 200.0)
+        assert buffer.stats()["write_keys_evicted"] == {"set:proto/254.18": 30}
+        return buffer
+
+    def test_an_evicted_type_comes_back_with_a_new_value(self) -> None:
+        """The Backup Reserve write of #835: 254/18 left for repeating, then
+        the person moved the setting and the frame must not be turned away."""
+        buffer = self._evicted_buffer()
+
+        self._flood(buffer, "set:proto/254.18", 1, 15, 300.0)
+
+        stats = buffer.stats()
+        assert stats["write_keys_readmitted"] == 1
+        assert stats["per_key"]["set:proto/254.18"]["novel"] == 1
+        # The bucket kept what the type had said: 18 is old news, not novel.
+        self._flood(buffer, "set:proto/254.18", 1, 18, 301.0)
+        assert buffer.stats()["per_key"]["set:proto/254.18"]["novel"] == 1
+        # A second eviction made room, and it is named like the first.
+        assert stats["write_keys_evicted"] == {
+            "set:proto/254.18": 30,
+            "set:proto/96.98": 30,
+        }
+
+    def test_an_evicted_type_with_a_repeated_value_stays_out(self) -> None:
+        buffer = self._evicted_buffer()
+
+        self._flood(buffer, "set:proto/254.18", 1, 18, 300.0)
+
+        stats = buffer.stats()
+        assert stats["write_keys_readmitted"] == 0
+        assert "set:proto/254.18" not in stats["per_key"]
+        assert stats["dropped_per_key"]["set:proto/254.18"] == 31
+
+    def test_a_type_evicted_twice_adds_its_frames_to_both_records(self) -> None:
+        buffer = self._evicted_buffer()
+        self._flood(buffer, "set:proto/254.18", 1, 18, 300.0)  # turned away: 31
+        self._flood(buffer, "set:proto/254.18", 1, 15, 301.0)  # readmitted
+        self._flood(buffer, "set:proto/254.18", 20, 15, 302.0)
+        assert buffer.stats()["write_keys_readmitted"] == 1
+
+        self._flood(buffer, "set:proto/7.7", 1, 3, 400.0)  # evicts it again
+
+        stats = buffer.stats()
+        assert stats["write_keys_evicted"]["set:proto/254.18"] == 30 + 21
+        assert stats["dropped_per_key"]["set:proto/254.18"] == 31 + 21
+
+    def test_a_counter_buys_its_slot_back_a_bounded_number_of_times(self) -> None:
+        """Two types take turns and each round the first brings a new value."""
+        buffer = TypedFrameBuffer(keys_max=100, per_key_max=4, write_reserve=1)
+        for round_no in range(1, 31):
+            self._flood(buffer, "set:proto/254.18", 21, round_no, round_no * 100.0)
+            self._flood(buffer, f"set:proto/9.{round_no}", 21, 0, round_no * 100.0 + 50)
+
+        # Values 2..8 are new for a field that remembers eight; the ninth and
+        # every later one is not, so the type stays out.
+        assert buffer.stats()["write_keys_readmitted"] == 7
+        assert "set:proto/254.18" not in buffer.stats()["per_key"]
+
+    def test_a_refused_readmission_does_not_consume_the_value(self) -> None:
+        """No victim at the first try; the same value succeeds at the second."""
+        buffer = TypedFrameBuffer(keys_max=2, per_key_max=4, write_reserve=2)
+        self._flood(buffer, "set:proto/254.18", 30, 18, 0.0)
+        self._flood(buffer, "set:proto/96.98", 5, 1, 100.0)
+        self._flood(buffer, "set:proto/241.102", 1, 7, 200.0)
+        assert "set:proto/254.18" in buffer.stats()["write_keys_evicted"]
+
+        # Every bucket in the reserve has been seen fewer than 20 times.
+        self._flood(buffer, "set:proto/254.18", 1, 15, 300.0)
+        stats = buffer.stats()
+        assert stats["write_keys_readmitted"] == 0
+        assert stats["dropped_per_key"]["set:proto/254.18"] == 31
+
+        self._flood(buffer, "set:proto/96.98", 20, 1, 400.0)
+        self._flood(buffer, "set:proto/254.18", 1, 15, 500.0)
+        assert buffer.stats()["write_keys_readmitted"] == 1
+
+    def test_evicted_and_dropped_names_share_one_bound(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=20, per_key_max=4, write_reserve=8)
+        for n in range(60):
+            for i in range(25):
+                buffer.add(f"set:proto/{n}.1", _entry(n * 100.0 + i, write=True))
+
+        stats = buffer.stats()
+        assert len(stats["write_keys_evicted"]) <= 20
+        assert len(stats["dropped_per_key"]) <= 20
+        assert stats["write_evictions_refused"] > 0
+        assert stats["keys_tracked"] == 8
+        # 52 of 60 types are not kept, 25 frames each.
+        assert stats["frames_dropped_key_budget"] == 52 * 25
 
     def test_the_download_names_the_reserve(self) -> None:
         """A reader must be able to date a capture by its own stats block."""
@@ -4826,6 +5009,42 @@ class TestWriteFrameReadings:
         assert buffer.stats()["per_key"]["set:proto/254.17"]["novel"] == 1
         exported = json.dumps([buffer.frames(), buffer.stats()])
         assert "field:" not in exported
+
+
+class TestSignedWriteReadings:
+    """A negative int32 is a 10-byte varint and reads as the number it is."""
+
+    MINUS_ONE = (1 << 64) - 1
+    NAME = "field:254/17:102"
+
+    @staticmethod
+    def _write(value: int) -> bytes:
+        return _header(254, 17, encode_field_varint(102, value))
+
+    def test_a_negative_value_reads_signed(self) -> None:
+        readings = write_frame_readings("set", self._write(self.MINUS_ONE))
+        assert readings == {self.NAME: -1}
+        assert readings[self.NAME] is not True
+
+    def test_a_second_negative_value_is_novel_and_the_bytes_stay(self) -> None:
+        buffer = TypedFrameBuffer(keys_max=4, per_key_max=10, write_reserve=2)
+        frames = [self._write(self.MINUS_ONE), self._write(self.MINUS_ONE - 1)]
+        for frame in frames:
+            entry = build_frame_entry("/open/acct/set", frame, [], 4096)
+            buffer.add(
+                "set:proto/254.17", entry, readings=write_frame_readings("set", frame)
+            )
+            assert entry["hex"] == frame.hex()
+        assert buffer.stats()["per_key"]["set:proto/254.17"]["novel"] == 2
+
+    def test_a_large_unsigned_value_still_reads_by_presence(self) -> None:
+        readings = write_frame_readings("set", self._write((1 << 63) - 1))
+        assert readings == {self.NAME: True}
+
+    def test_a_large_negative_value_reads_by_presence(self) -> None:
+        """-2**30 is far from a setting: the bound applies to the magnitude."""
+        readings = write_frame_readings("set", self._write((1 << 64) - (1 << 30)))
+        assert readings == {self.NAME: True}
 
 
 _WRITE_KEY = "set:proto/254.17"

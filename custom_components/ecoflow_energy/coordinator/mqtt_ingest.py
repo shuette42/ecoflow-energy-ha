@@ -286,15 +286,26 @@ class MqttIngestMixin(_Base):
         # (`frame_capture._topic_class`), so a reply can never route as a
         # reply here and then be filed among the telemetry there.
         if topic.endswith("/set_reply"):
+            # Recorded for the same reason the write itself is, and it is not
+            # the same evidence: a write frame says what was asked for, its
+            # reply says whether the device took it. The replies to the vendor
+            # app's own writes arrive here too, on a channel we share with it,
+            # so the answer to a setting nobody here can send is on the wire
+            # already. Recorded and then dropped, like the write: an echo of a
+            # request is not a reading. Parsing stays off this path. First, so
+            # nothing in front of it can keep the reply out of the capture.
+            self._capture_raw_frame(topic, payload, None)
             # The reply body echoes the full serial in Standard Mode, and
             # reporters attach debug logs to public issues. Masked first and
             # truncated second, so the cut can never leave a serial fragment
-            # too short for the mask to recognize.
-            _LOGGER.debug(
-                "SET reply for %s: %s",
-                self.device_tag,
-                sanitize_frame(payload, [self.device_sn])[:200],
-            )
+            # too short for the mask to recognize. Only built when the line is
+            # emitted: the mask is a full pass over the frame.
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug(
+                    "SET reply for %s: %s",
+                    self.device_tag,
+                    sanitize_frame(payload, [self.device_sn])[:200],
+                )
             # The topic itself is not loggable: it is
             # /open/<cert_account>/<sn>/set_reply, so it carries the full
             # serial and the account identifier, and the event log goes into
@@ -308,14 +319,6 @@ class MqttIngestMixin(_Base):
             # carries no identifier of its own.
             channel = "app" if topic.startswith("/app/") else "open"
             self._log_event("set_reply", f"topic={channel}/set_reply")
-            # Recorded for the same reason the write itself is, and it is not
-            # the same evidence: a write frame says what was asked for, its
-            # reply says whether the device took it. The replies to the vendor
-            # app's own writes arrive here too, on a channel we share with it,
-            # so the answer to a setting nobody here can send is on the wire
-            # already. Recorded and then dropped, like the write: an echo of a
-            # request is not a reading. Parsing stays off this path.
-            self._capture_raw_frame(topic, payload, None)
             if self.device_type in (DEVICE_TYPE_DELTA3, DEVICE_TYPE_WAVE3):
                 self._check_config_write_ack(payload)
             elif self.device_type == DEVICE_TYPE_OCEAN2:

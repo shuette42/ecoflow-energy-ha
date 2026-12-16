@@ -13,14 +13,17 @@ from pathlib import Path
 
 import pytest
 from ecoflow_energy.const import supports_stream_ac5000_controls
+from ecoflow_energy.ecoflow.const import device_log_tag
 from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
 from ecoflow_energy.ecoflow.stream_ac5000_commands import (
     CMD_FUNC_CONFIG,
     CMD_ID_CONFIG_WRITE,
+    MAX_TASK_POWER_W,
     TASK_ADD,
     TASK_REMOVE,
     TASK_UPDATE,
     WORK_MODES,
+    ChargeTaskMember,
     _build_envelope,
     build_backup_reserve_payload,
     build_backup_socket_payload,
@@ -464,6 +467,98 @@ class TestTask:
         with pytest.raises(ValueError):
             build_task_payload(
                 "discharge", 0, 1380, 600, SN, task_slot=slot, operation=TASK_UPDATE
+            )
+
+
+class TestChargeMembers:
+    """`charge_members=None` is the own unit, anything explicit is checked."""
+
+    _OTHER_SN = "BK11TEST00000001"
+
+    def _charge(self, **kwargs: object) -> bytes:
+        return build_task_payload(
+            "charge", 780, 960, 600, SN, operation=TASK_UPDATE, seq=1, **kwargs
+        )
+
+    def test_an_empty_tuple_is_refused_not_read_as_the_own_unit(self) -> None:
+        with pytest.raises(ValueError, match="must not be empty"):
+            self._charge(charge_members=())
+
+    def test_none_is_the_own_unit_byte_for_byte(self) -> None:
+        explicit = self._charge(charge_members=(ChargeTaskMember(SN, 100, 600),))
+
+        assert self._charge(charge_members=None) == explicit
+        assert self._charge() == explicit
+        assert _pdata(self._charge()) == APP_CHARGE_TASK_PDATA
+
+    def test_a_second_member_is_written_after_the_first(self) -> None:
+        frame = self._charge(
+            charge_members=(
+                ChargeTaskMember(SN, 100, 600),
+                ChargeTaskMember(self._OTHER_SN, 80, 300),
+            )
+        )
+
+        assert self._OTHER_SN.encode() in frame
+        assert frame.index(SN.encode()) < frame.index(self._OTHER_SN.encode())
+
+    def test_a_bad_soc_names_the_device_tag_and_never_the_serial(self) -> None:
+        with pytest.raises(ValueError) as caught:
+            self._charge(
+                charge_members=(
+                    ChargeTaskMember(SN, 100, 600),
+                    ChargeTaskMember(self._OTHER_SN, 101, 300),
+                )
+            )
+
+        message = str(caught.value)
+        assert "soc_target must be 0..100" in message
+        assert device_log_tag(self._OTHER_SN) in message
+        assert self._OTHER_SN not in message
+        assert SN not in message
+
+    def test_a_member_power_above_the_limit_is_refused(self) -> None:
+        with pytest.raises(ValueError) as caught:
+            self._charge(
+                charge_members=(
+                    ChargeTaskMember(SN, 100, 600),
+                    ChargeTaskMember(self._OTHER_SN, 50, MAX_TASK_POWER_W + 1),
+                )
+            )
+
+        assert "power_w must be 0.." in str(caught.value)
+        assert self._OTHER_SN not in str(caught.value)
+
+    def test_a_duplicate_serial_is_refused_without_naming_it(self) -> None:
+        with pytest.raises(ValueError) as caught:
+            self._charge(
+                charge_members=(
+                    ChargeTaskMember(self._OTHER_SN, 100, 600),
+                    ChargeTaskMember(self._OTHER_SN, 90, 300),
+                )
+            )
+
+        assert "listed twice" in str(caught.value)
+        assert self._OTHER_SN not in str(caught.value)
+
+    def test_a_non_ascii_serial_is_refused_without_naming_it(self) -> None:
+        member = ChargeTaskMember("BK11TESTÄ0000001", 100, 600)
+        with pytest.raises(ValueError) as caught:
+            self._charge(charge_members=(member,))
+
+        assert "must be ASCII" in str(caught.value)
+        assert member.serial not in str(caught.value)
+
+    def test_members_on_a_discharge_task_are_refused(self) -> None:
+        with pytest.raises(ValueError, match="only apply to a charge task"):
+            build_task_payload(
+                "discharge",
+                0,
+                1380,
+                600,
+                SN,
+                operation=TASK_ADD,
+                charge_members=(ChargeTaskMember(SN, 100, 600),),
             )
 
 

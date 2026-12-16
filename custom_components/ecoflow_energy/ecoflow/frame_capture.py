@@ -160,7 +160,13 @@ _UUID_RUN = re.compile(
 # replaces the serial half with mask bytes, and the anchor below still has
 # to match what it left behind. That holds for `X` and fails for any other
 # choice, which is why the two are not independent.
-_JOINED_HEX_RUN = re.compile(rb"[0-9a-f]{12,}(?=-[A-Z0-9]{15,})")
+#
+# The left anchor `(?<![0-9a-f])` tries a match only at the start of a run. A
+# greedy run from any start inside one maximal run ends at the same byte and
+# meets the same lookahead, so the leftmost start decides for all of them and
+# the later starts only repeated the scan: without the anchor a long run that
+# no serial follows took quadratic time (10 KB: 0.556 s, with it 0.0002 s).
+_JOINED_HEX_RUN = re.compile(rb"(?<![0-9a-f])[0-9a-f]{12,}(?=-[A-Z0-9]{15,})")
 
 # A Stream reports the MAC address of its network interface as a 17-character
 # ASCII string of six colon-separated hex octets, the whole value of one field
@@ -1653,7 +1659,12 @@ def write_frame_readings(topic_class: str, payload: bytes) -> dict[str, bool | i
                     continue
                 blob = _xor(blob, seq & 0xFF)
             for number, varint in _top_level_fields(blob):
-                small = varint is not None and varint <= _WRITE_VALUE_MAX
+                # A negative int32 or int64 is sent as a 10-byte varint at or
+                # above 2**63; read it as the signed number it stands for, so
+                # -1 and -2 are two values and not the same large one.
+                if varint is not None and varint >= 1 << 63:
+                    varint -= 1 << 64
+                small = varint is not None and abs(varint) <= _WRITE_VALUE_MAX
                 readings[f"{_WRITE_FIELD_PREFIX}{func}/{ident}:{number}"] = (
                     varint if small and varint is not None else True
                 )
@@ -1960,6 +1971,17 @@ class TypedFrameBuffer:
         # tell "this write never happened" from "this write was periodic and
         # made room".
         self._write_keys_evicted: dict[str, int] = {}
+        # What an evicted write type had said before it left, so a frame of it
+        # that says something new can buy a slot back (`_may_take_slot`). It
+        # holds the `values_seen` of the evicted bucket and is handed to the
+        # bucket that replaces it.
+        self._evicted_values: dict[str, dict[str, set[int] | None]] = {}
+        self._write_keys_readmitted = 0
+        self._write_evictions_refused = 0
+        # The one bound on every name list this buffer keeps off the wire:
+        # `_dropped_per_key`, `_write_keys_evicted` and `_evicted_values`. Names
+        # come from the device, so none of them may grow past it.
+        self._names_max = keys_max
         self._seq = 0
 
     def add(
@@ -1980,18 +2002,19 @@ class TypedFrameBuffer:
             if (
                 not self._has_slot_for(key)
                 and _is_write_key(key)
-                and key not in self._write_keys_evicted
+                and self._may_take_slot(key, readings)
             ):
                 # The reserve is full. A slot held by a write that repeats
                 # like telemetry is worth less than the one that just
                 # arrived, because the newcomer is by definition the rarer
                 # of the two, and rare writes are what the reserve is for.
                 # A key that already gave up its slot does not get to buy
-                # it back: it was evicted for repeating, so it is the one
-                # write guaranteed to come back, and eighteen seconds later
-                # it would look like a new type and spend a second eviction
-                # on itself. Once out, it is counted like any other dropped
-                # type from then on.
+                # it back by merely coming again: it was evicted for
+                # repeating, so it is the one write guaranteed to come back,
+                # and eighteen seconds later it would spend a second eviction
+                # on itself. It buys the slot back only with a frame that
+                # carries a value its type had not carried (`_may_take_slot`),
+                # which is the rare write the reserve is for (#835).
                 self._evict_periodic_write()
             if not self._has_slot_for(key):
                 # No budget left for a new type. Counted rather than ignored,
@@ -2002,6 +2025,13 @@ class TypedFrameBuffer:
             bucket = self._buckets[key] = _Bucket()
             bucket.write = _is_write_key(key)
             bucket.first_ts = _entry_ts(entry)
+            inherited = self._evicted_values.pop(key, None)
+            if inherited is not None:
+                # Back after an eviction: the type keeps what it had said, so
+                # the frame that bought the slot is novel for its new value
+                # and the next periodic frame of the type is not novel again.
+                bucket.values_seen = inherited
+                self._write_keys_readmitted += 1
         bucket.seen += 1
         self._seq += 1
         if bucket.latest is not None:
@@ -2027,6 +2057,28 @@ class TypedFrameBuffer:
         telemetry = sum(1 for k in self._buckets if not _is_write_key(k))
         return telemetry < self._keys_max
 
+    def _may_take_slot(self, key: str, readings: Mapping[str, Any] | None) -> bool:
+        """Whether a write type with no slot may evict one for this frame.
+
+        A type never evicted may, as before. A type that was evicted may only
+        when this frame carries a field value its bucket had not carried, by
+        the same predicate and the same eight-value cap per field that
+        `_note_novelty` applies (`_write_value_is_new`), so a counter cannot
+        buy its slot back on every frame. Nothing is recorded here: a frame
+        that finds no victim leaves the stored values alone and can still try
+        again.
+        """
+        values = self._evicted_values.get(key)
+        if values is None:
+            return True
+        if readings is None:
+            return False
+        return any(
+            _write_value_is_new(values, str(name), value)
+            for name, value in readings.items()
+            if str(name).startswith(_WRITE_FIELD_PREFIX)
+        )
+
     def _evict_periodic_write(self) -> None:
         """Free one reserve slot held by a write that repeats like telemetry.
 
@@ -2047,9 +2099,15 @@ class TypedFrameBuffer:
         difference is that now it happens to the app's heartbeat instead of
         the reporter's setting.
 
-        Writing `dropped_per_key` directly here is safe against the bound
-        `_note_dropped` enforces: an evicted key was already a tracked
-        bucket, so at most `write_reserve` keys can ever enter this way.
+        Evictions chain: an evicted type can be re-admitted and evicted again,
+        and each new victim is a new name. The names are therefore bounded by
+        `_names_max` (`keys_max`), the bound `_note_dropped` uses: at most
+        `keys_max` keys, after which evictions stop and
+        `write_evictions_refused` counts the attempts (one per frame that
+        found a victim, not one per type). Past the bound the reserve is
+        first-come again. A type evicted again after `_dropped_per_key` is
+        full adds to `dropped_keys_untracked` each time; its frames still
+        reach `frames_dropped_key_budget`.
 
         A `set` and the `set_reply` of the same type are judged on their
         own counts, not as a pair. Only a periodic half is eligible, the
@@ -2072,15 +2130,23 @@ class TypedFrameBuffer:
         busiest = busiest_plain or busiest
         if busiest is None:
             return
-        seen = self._buckets.pop(busiest).seen
+        if (
+            len(self._write_keys_evicted) >= self._names_max
+            and busiest not in self._write_keys_evicted
+        ):
+            self._write_evictions_refused += 1
+            return
+        bucket = self._buckets.pop(busiest)
+        seen = bucket.seen
         self._write_keys_evicted[busiest] = (
             self._write_keys_evicted.get(busiest, 0) + seen
         )
+        self._evicted_values[busiest] = bucket.values_seen
         self._dropped_frames += seen
-        self._dropped_per_key[busiest] = self._dropped_per_key.get(busiest, 0) + seen
+        self._note_dropped(busiest, seen)
 
-    def _note_dropped(self, key: str) -> None:
-        """Record the name of a type that found no bucket.
+    def _note_dropped(self, key: str, frames: int = 1) -> None:
+        """Record the name of a type that found no bucket, with its frames.
 
         Bounded the same way the buckets are, because the keys come off
         the wire and a device that saturates the budget is exactly the one
@@ -2090,9 +2156,9 @@ class TypedFrameBuffer:
         """
         counted = self._dropped_per_key.get(key)
         if counted is not None:
-            self._dropped_per_key[key] = counted + 1
-        elif len(self._dropped_per_key) < self._keys_max:
-            self._dropped_per_key[key] = 1
+            self._dropped_per_key[key] = counted + frames
+        elif len(self._dropped_per_key) < self._names_max:
+            self._dropped_per_key[key] = frames
         else:
             self._dropped_keys_untracked += 1
 
@@ -2187,18 +2253,17 @@ class TypedFrameBuffer:
         the bound. The frame that first carried each is already kept.
         """
         compared = isinstance(value, int) and not isinstance(value, bool)
-        if key not in bucket.values_seen:
-            if len(bucket.values_seen) >= _KEYS_SEEN_MAX:
-                return False
+        seen = bucket.values_seen.get(key)
+        if not _write_value_is_new(bucket.values_seen, key, value):
+            if seen is not None and compared and value not in seen:
+                # Only the cap gets here: a ninth value turns the field into
+                # a counter that counts by presence only.
+                bucket.values_seen[key] = None
+            return False
+        if seen is None:
             bucket.values_seen[key] = {value} if compared else None
-            return True
-        seen = bucket.values_seen[key]
-        if seen is None or not compared or value in seen:
-            return False
-        if len(seen) >= _WRITE_VALUES_MAX:
-            bucket.values_seen[key] = None
-            return False
-        seen.add(value)
+        else:
+            seen.add(value)
         return True
 
     def _sample(self, bucket: _Bucket, item: tuple[int, dict[str, Any]]) -> None:
@@ -2275,6 +2340,11 @@ class TypedFrameBuffer:
             "dropped_per_key": dict(self._dropped_per_key),
             "dropped_keys_untracked": self._dropped_keys_untracked,
             "write_keys_evicted": dict(self._write_keys_evicted),
+            # An evicted type that came back with a value it had not carried,
+            # and the eviction attempts the name bound refused, counted per
+            # frame (`_evict_periodic_write`).
+            "write_keys_readmitted": self._write_keys_readmitted,
+            "write_evictions_refused": self._write_evictions_refused,
             "per_key": {
                 key: {
                     "seen": bucket.seen,
@@ -2340,6 +2410,25 @@ _STABLE_RUN = 5
 # numbers. Past the cap a new name is neither stored nor counted as novel,
 # while the names already held keep updating.
 _KEYS_SEEN_MAX = 512
+
+
+def _write_value_is_new(
+    values_seen: Mapping[str, set[int] | None], key: str, value: Any
+) -> bool:
+    """Whether a write field value is new for what `values_seen` holds.
+
+    A pure check, shared by `_write_field_is_new` (which then records) and the
+    re-admission of an evicted type (which must not). An absent field is new
+    while the record has room; a held field is new for a compared int it has
+    not carried, until it has carried `_WRITE_VALUES_MAX`.
+    """
+    compared = isinstance(value, int) and not isinstance(value, bool)
+    if key not in values_seen:
+        return len(values_seen) < _KEYS_SEEN_MAX
+    seen = values_seen[key]
+    if seen is None or not compared or value in seen:
+        return False
+    return len(seen) < _WRITE_VALUES_MAX
 
 
 def _same_reading(previous: Any, current: Any) -> bool:

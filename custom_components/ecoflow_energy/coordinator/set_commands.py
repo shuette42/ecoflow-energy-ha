@@ -2259,7 +2259,7 @@ class SetCommandsMixin(_Base):
                 soc_target = as_known_int(entry.get("soc_target"))
 
             members = (
-                self._stream_ac5000_charge_members(echo) if kind == "charge" else ()
+                self._stream_ac5000_charge_members(echo) if kind == "charge" else None
             )
             payload = build_task_payload(
                 kind,
@@ -2291,7 +2291,7 @@ class SetCommandsMixin(_Base):
                 )
             pending = (
                 _PendingGroupedChargeWrite(slot, enabled, members, echo)
-                if len(members) > 1
+                if members is not None and len(members) > 1
                 else None
             )
             sent, cancellation = await self._async_send_stream_task(
@@ -2674,10 +2674,14 @@ class SetCommandsMixin(_Base):
 
     def _stream_ac5000_charge_members(
         self, echo: dict[str, Any], power_w: int | None = None
-    ) -> tuple[ChargeTaskMember, ...]:
-        """Keep all grouped settings, optionally changing this unit's watts."""
+    ) -> tuple[ChargeTaskMember, ...] | None:
+        """Keep all grouped settings, optionally changing this unit's watts.
+
+        None means the echo carries no members and the builder writes this
+        unit alone; an empty tuple is never returned.
+        """
         if "charge_members" not in echo:
-            return ()
+            return None
         members = cast(tuple[ChargeTaskMember, ...], echo["charge_members"])
         if not any(member.serial == self.device_sn for member in members):
             raise DeviceValueNotReported("scheduled charge task members")
@@ -2734,7 +2738,7 @@ class SetCommandsMixin(_Base):
         self._warn_unless_custom_mode(kind, data)
         soc_target = as_known_int(data.get("scheduled_charge_soc_target"))
         pending = None
-        members: tuple[ChargeTaskMember, ...] = ()
+        members: tuple[ChargeTaskMember, ...] | None = None
         if kind == "charge" and (
             "scheduled_tasks" in data or "scheduled_task_echo" in data
         ):
@@ -2743,7 +2747,7 @@ class SetCommandsMixin(_Base):
                 raise DeviceValueNotReported("scheduled charge task members")
             entry, echo = task
             members = self._stream_ac5000_charge_members(echo, power_w)
-            if len(members) > 1:
+            if members is not None and len(members) > 1:
                 # The flat enabled value can still hold an optimistic toggle.
                 enabled = entry.get("enabled")
                 if not isinstance(enabled, bool):
