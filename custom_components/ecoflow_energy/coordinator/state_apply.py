@@ -89,6 +89,11 @@ def _registry_device(
 # and a third write would just be the loop this bound exists to stop.
 _SURPLUS_SYNC_MAX_WRITES = 2
 
+# Values a write observer takes from the frame that carries them; they never
+# reach `_device_data`, so they cannot show up in `coordinator.data` or in the
+# diagnostics download.
+_FRAME_ONLY_KEYS: frozenset[str] = frozenset({"_power_saving_set"})
+
 
 class SurplusSyncRecord(TypedDict):
     """The surplus auto-sync's bound for one app value (ADR-013, #436).
@@ -1056,14 +1061,18 @@ class StateApplyMixin(_Base):
 
         self._note_value_change(parsed)
 
+        frame_only = {k: parsed.pop(k) for k in _FRAME_ONLY_KEYS if k in parsed}
         self._device_data.update(parsed)
 
         # Ocean 2 writes (PLAN-151, PLAN-192): a Backup Reserve write waits for a
         # frame carrying field 92 and confirms itself on one carrying field 10;
         # a Storm Guard write confirms itself on one carrying field 21. All are
-        # seen here, after the store holds them.
+        # seen here, after the store holds them (the frame-only values excepted:
+        # the observer takes those from this frame, the store never holds them).
         if self.device_type == DEVICE_TYPE_OCEAN2:
-            self._note_ocean2_snapshot(parsed)
+            self._note_ocean2_snapshot(
+                {**parsed, **frame_only} if frame_only else parsed
+            )
 
         # WAVE 3 (#161): re-derive the four generic active-mode keys from
         # accumulated state, not from this message alone. A 2s incremental

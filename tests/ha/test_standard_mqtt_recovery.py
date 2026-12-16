@@ -131,6 +131,35 @@ async def test_which_poll_answers_start_the_recovery(
     assert recover.await_count == (1 if recovers else 0)
 
 
+@pytest.mark.parametrize(
+    ("connected", "recoveries"), [(True, 0), (False, 1)], ids=["connected", "down"]
+)
+async def test_a_poll_after_a_health_check_reconnect_starts_no_recovery(
+    hass: HomeAssistant,
+    coordinator: EcoFlowDeviceCoordinator,
+    mock_mqtt_client: Any,
+    mock_http_client: Any,
+    connected: bool,
+    recoveries: int,
+) -> None:
+    """The health check dials through `try_reconnect` and leaves the flag false.
+
+    A poll then finds a connected client: it counts as started. A client that
+    is still down gets its recovery task as before.
+    """
+    mock_mqtt_client.is_connected.return_value = connected
+    coordinator._mqtt_client = mock_mqtt_client
+    assert coordinator._mqtt_loop_started is False
+    mock_http_client.get_quota_all = AsyncMock(return_value=_DATA)
+
+    with patch.object(coordinator, "_recover_standard_mqtt", AsyncMock()) as recover:
+        await coordinator._async_update_data()
+        await hass.async_block_till_done()
+
+    assert recover.await_count == recoveries
+    assert coordinator._mqtt_loop_started is connected
+
+
 async def test_a_started_client_is_left_alone_and_the_poll_stays_at_30_s(
     hass: HomeAssistant,
     standard_config_entry: MockConfigEntry,

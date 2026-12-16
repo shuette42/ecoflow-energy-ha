@@ -73,7 +73,7 @@ class IoTApiClient:
 
         self._cached: _Credentials | None = None
         self._last_fetch_ts: float = 0.0
-        self._fetch_failing: bool = False
+        self._failing_class: str | None = None
         self._unreachable: bool = False
 
     @property
@@ -193,7 +193,9 @@ class IoTApiClient:
                 body = await read_answer(resp)
                 code = body.get("code")
                 if code is not None and str(code) != "0":
-                    self._warn_once("IoT API: credentials refused - code=%s", code)
+                    self._warn_once(
+                        "refused", "IoT API: credentials refused - code=%s", code
+                    )
                     return None
                 data = body.get("data")
                 if (
@@ -204,7 +206,7 @@ class IoTApiClient:
                     # Nothing is cached from an answer the broker could not
                     # use: the next fetch asks again.
                     raise ValueError("answer without credentials")
-                self._fetch_failing = False
+                self._failing_class = None
                 self._cached = data
                 _LOGGER.debug(
                     "IoT API: credentials obtained (account=%s..., keys=%s)",
@@ -214,18 +216,20 @@ class IoTApiClient:
                 return data
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             self._unreachable = True
-            self._warn_once("IoT API: fetch failed - %s", exc)
+            self._warn_once("unreachable", "IoT API: fetch failed - %s", exc)
             return None
 
-    def _warn_once(self, msg: str, *args: object) -> None:
-        """Warn on the first failure of an outage, debug on every repeat.
+    def _warn_once(self, failure: str, msg: str, *args: object) -> None:
+        """Warn on the first failure of a class, debug on every repeat.
 
         A Standard Mode poll retries the credential fetch about once a minute
         while the first attempt at setup is missing; the same line every
-        minute would only be noise. A success clears the flag.
+        minute would only be noise. A refusal that turns into an unreachable
+        server (or the other way round) is a different outage and is warned
+        once again. A success clears the class.
         """
-        if self._fetch_failing:
+        if self._failing_class == failure:
             _LOGGER.debug(msg, *args)
             return
-        self._fetch_failing = True
+        self._failing_class = failure
         _LOGGER.warning(msg, *args)

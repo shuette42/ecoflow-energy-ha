@@ -237,6 +237,9 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
             )
         self._optimistic_value: str | None = None
         self._optimistic_lock_until: float = 0.0
+        # Availability last published while the write lock held (None: no
+        # lock started yet).
+        self._lock_available: bool | None = None
 
     @property
     def available(self) -> bool:
@@ -269,7 +272,12 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
     def _handle_coordinator_update(self) -> None:
         """Handle updated data, honoring the optimistic lock window."""
         if time.monotonic() < self._optimistic_lock_until:
-            # Still within lock - ignore device-reported value
+            # Still within lock - ignore the device-reported value, but never
+            # the availability: a lost connection or role is announced once
+            # and must not wait for the lock to end.
+            if self.available != self._lock_available:
+                self._lock_available = self.available
+                self.async_write_ha_state()
             return
         self._optimistic_value = None
         super()._handle_coordinator_update()
@@ -473,6 +481,7 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
             self.coordinator.data[state_key] = stored
         self._optimistic_value = option
         self._optimistic_lock_until = time.monotonic() + OPTIMISTIC_LOCK_S
+        self._lock_available = self.available
         self.async_write_ha_state()
 
 
