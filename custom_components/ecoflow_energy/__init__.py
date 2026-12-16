@@ -32,6 +32,7 @@ from .const import (
     DATA_DEVICE_PROBES,
     DATA_SKIPPED_DEVICES,
     DEVICE_TYPE_DISPLAY_NAMES,
+    DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_POWERSTREAM,
@@ -334,6 +335,21 @@ def _is_stream_micro_bk02(serial: str) -> bool:
     return serial[:4].upper() == "BK02"
 
 
+# The Ocean 2 power saving select and two thresholds, offered by the 1.30.0
+# pre-releases only and never confirmed on a unit (#771). The read-only sensors
+# share their unique ids, so the domain is what keeps those. Delete this row
+# when the controls come back, or it removes them at every start.
+_OCEAN2_POWER_SAVING_CONTROL_KEYS_BY_DOMAIN: dict[str, frozenset[str]] = {
+    "select": frozenset({"power_saving_mode"}),
+    "number": frozenset({"power_saving_entry_w", "power_saving_exit_w"}),
+}
+
+
+def _is_ocean2(serial: str) -> bool:
+    """Return True for any serial of the Ocean 2 family."""
+    return get_device_type("", serial) == DEVICE_TYPE_OCEAN2
+
+
 # One row per retired-entity generation: a serial matcher paired with the
 # platform/key pairs that generation's retirement removes. Table-driven so the
 # next retirement is one more row rather than a near-duplicate helper.
@@ -344,6 +360,7 @@ _RETIRED_KEYS_BY_SERIAL: tuple[
     (_AC71_SERIAL_RE.fullmatch, _AC71_RETIRED_KEYS_BY_DOMAIN),
     (_is_stream_outside_control_gate, _STREAM_UNGATED_RESERVE_KEYS_BY_DOMAIN),
     (_is_stream_micro_bk02, _BK02_RETIRED_KEYS_BY_DOMAIN),
+    (_is_ocean2, _OCEAN2_POWER_SAVING_CONTROL_KEYS_BY_DOMAIN),
 )
 
 
@@ -372,8 +389,9 @@ def _async_remove_retired_platform_entities(
     whose entities a later release retired - HW51's Stream misclassification,
     the WAVE 3 (AC71) sensors and running flag replaced by controls under the
     same keys, the Backup Reserve number of the Streams outside the write
-    gate, and the battery, outlet and house-flow entities a Stream Micro `BK02`
-    once got (see `_RETIRED_KEYS_BY_SERIAL`).
+    gate, the battery, outlet and house-flow entities a Stream Micro `BK02`
+    once got, and the Ocean 2 power saving controls of the 1.30.0 pre-releases
+    (see `_RETIRED_KEYS_BY_SERIAL`).
     """
     registry = er.async_get(hass)
     for existing in er.async_entries_for_config_entry(registry, entry.entry_id):

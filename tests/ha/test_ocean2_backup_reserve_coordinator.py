@@ -351,6 +351,26 @@ class TestWritePath:
         mqtt.send_proto_set.assert_not_called()
         assert coordinator.data["backup_reserve_pct"] == 5
 
+    async def test_an_unload_during_the_snapshot_wait_publishes_nothing(
+        self, hass: HomeAssistant, timers: _Timers
+    ) -> None:
+        coordinator, mqtt = _coordinator(hass)
+        coordinator._apply_data(dict(SNAPSHOT_5_80))
+        asked = asyncio.Event()
+
+        def _ask() -> bool:
+            hass.loop.call_soon_threadsafe(asked.set)
+            return True
+
+        mqtt.send_get_all.side_effect = _ask
+        task = hass.async_create_task(coordinator.async_set_ocean2_backup_reserve(23))
+        await asyncio.wait_for(asked.wait(), 5)
+        coordinator._shutdown = True
+        coordinator._apply_data(dict(SNAPSHOT_5_80))
+
+        assert await task is False
+        mqtt.send_proto_set.assert_not_called()
+
     async def test_a_reserve_above_the_fresh_ratio_is_refused(
         self, hass: HomeAssistant, timers: _Timers
     ) -> None:
