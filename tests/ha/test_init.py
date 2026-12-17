@@ -200,7 +200,7 @@ class TestSetupRetiresStreamReserveNumber:
     ) -> None:
         """Setting up an entry runs the registry cleanup (#561): the old
         Backup Reserve number of a Stream outside the write gate is gone, the
-        gated model's number stays. The Ultra X row withholds it as well."""
+        gated models' numbers stay (the Ultra X one is judged at runtime)."""
         standard_config_entry.add_to_hass(hass)
         registry = er.async_get(hass)
         old = registry.async_get_or_create(
@@ -215,7 +215,7 @@ class TestSetupRetiresStreamReserveNumber:
             "BK31TEST00000001_backup_reserve",
             config_entry=standard_config_entry,
         )
-        old_ultra_x = registry.async_get_or_create(
+        kept_ultra_x = registry.async_get_or_create(
             "number",
             DOMAIN,
             "BK61TEST00000001_backup_reserve",
@@ -231,8 +231,7 @@ class TestSetupRetiresStreamReserveNumber:
 
         assert registry.async_get(old.entity_id) is None
         assert registry.async_get(kept.entity_id) is not None
-        # The Ultra X row withholds the reserve number too (1.30.0).
-        assert registry.async_get(old_ultra_x.entity_id) is None
+        assert registry.async_get(kept_ultra_x.entity_id) is not None
 
 
 class TestPartialSetupCleanup:

@@ -94,9 +94,9 @@ class TestStreamNumberDefs:
             # wait for a write with an Ultra as main unit (#753).
             ("BK11", True, {"led_brightness"}),
             ("BK11", False, set()),
-            # The Ultra X has the same three, and no reserve until a write of
-            # it is confirmed on a unit (1.30.0).
-            ("BK61", True, _MAIN_ONLY_NUMBER_KEYS),
+            # The Ultra X adds the reserve, for a lone unit only (the gate
+            # sits in the platform setup), Enhanced Mode only.
+            ("BK61", True, _MAIN_ONLY_NUMBER_KEYS | {"backup_reserve"}),
             ("BK61", False, set()),
             ("BK12", True, set()),
             ("BK41", True, set()),

@@ -6,7 +6,7 @@ Full list of all entities created for Stream devices.
 
 **The Stream Micro (`BK01`, `BK02`) does not.** It is a grid-tie inverter with two solar strings and no battery, and it gets a reduced set. See [Stream Micro (BK01, BK02)](#stream-micro-bk01-bk02) at the end of this page.
 
-**Totals:** 68 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 1 number in Enhanced Mode, plus one switch per scheduled task and the Work Mode select on the main unit. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 3 numbers in Enhanced Mode, two of them on the main unit only. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eleven of the 68 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy), Linked System Role, and Work Mode and Scheduled Tasks (Enhanced Mode).
+**Totals:** 68 sensors, 2 binary sensors, no numbers. Stream AC Pro (`BK31`) adds 2 switches and 4 numbers. Stream Ultra (`BK11`) adds 2 switches and 1 number in Enhanced Mode, plus one switch per scheduled task and the Work Mode select on the main unit. Stream Ultra X (`BK61`) adds 1 switch in Standard Mode and 2 switches and 3 numbers in Enhanced Mode, two of them on the main unit only, and a fourth number (Backup Reserve) when it is the only Stream in its setup. Stream Pro (`BK12`) adds 2 switches in Enhanced Mode. Eleven of the 68 are *accessory* entities and exist only on a unit that reports them: PV 3 and PV 4 (power, voltage, current and energy), Linked System Role, and Work Mode and Scheduled Tasks (Enhanced Mode).
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Stream > Entities** (click the filter icon and show disabled entities).
 
@@ -165,7 +165,9 @@ Stream Ultra (`BK11`), Enhanced Mode: each task in Scheduled Tasks gets a switch
 | Max Charge SoC | % | 3 - 100 (`BK61`: 50 - 100) | 1 | Stream AC Pro (`BK31`), Stream Ultra X (`BK61`) | Maximum charging SoC. **Enhanced Mode only.** On the Ultra X: created once the unit has reported itself as main, usable only while it is main. Whole numbers only. |
 | Min Discharge SoC | % | 0 - 95 (`BK61`: 0 - 30) | 1 | Stream AC Pro (`BK31`), Stream Ultra X (`BK61`) | Minimum discharging SoC. **Enhanced Mode only.** On the Ultra X: created once the unit has reported itself as main, usable only while it is main. Whole numbers only. |
 | LED Brightness | % | 0 - 100 | 5 | Stream AC Pro (`BK31`), Stream Ultra (`BK11`), Stream Ultra X (`BK61`) | LED brightness. **Enhanced Mode only.** |
-| Backup Reserve | % | 3 - 95 | 1 | Stream AC Pro (`BK31`) | Minimum SoC the system keeps in reserve. **Enhanced Mode only.** |
+| Backup Reserve | % | 3 - 95 | 1 | Stream AC Pro (`BK31`), Stream Ultra X (`BK61`, only Stream in its setup) | Minimum SoC the system keeps in reserve. **Enhanced Mode only.** On the Ultra X: see the note below. |
+
+**Backup Reserve on the Stream Ultra X (`BK61`):** the number appears only for an Ultra X that reports itself as main and is the only Stream in its setup: no entry of this Home Assistant holds another Stream, a STREAM 5000 or a STREAM AC 5000 (a Smart Meter does not count). Linked systems, the Stream Ultra (`BK11`), Stream Max (`BK41`) and Stream AC (`BK51`) get no Backup Reserve number. The rule is checked again at every write, and a write is refused once another Stream shows up. On one Ultra X, changes to 30 % and 20 % made from Home Assistant showed in the EcoFlow app, and the unit acknowledged a third change, to 10 %, which was not looked at in the app. An Ultra X that reports main while its partners sit in another EcoFlow account could still get the number.
 
 **Linked Stream units:** Max Charge SoC, Min Discharge SoC and Backup Reserve are settings of the whole linked system. In recordings of one linked system the app sent them to the main unit.
 

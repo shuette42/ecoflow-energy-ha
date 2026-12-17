@@ -269,10 +269,10 @@ class TestCreation:
         }
         assert "backup_reserve" not in keys
 
-    async def test_enhanced_mode_has_no_reserve_number_on_either_model(
+    async def test_enhanced_mode_reserve_is_the_ultra_x_alone(
         self, hass: HomeAssistant, prefix: str
     ) -> None:
-        """Neither the Ultra nor the Ultra X has a reserve number (1.30.0)."""
+        """The Ultra has no reserve number; the Ultra X has one (single unit only)."""
         keys = {
             d.key
             for d in _get_number_defs(
@@ -280,7 +280,10 @@ class TestCreation:
             )
         }
 
-        assert keys == {CHARGE, DISCHARGE, "led_brightness"}
+        expected = {CHARGE, DISCHARGE, "led_brightness"}
+        if prefix == "BK61":
+            expected.add("backup_reserve")
+        assert keys == expected
 
 
 async def test_the_main_unit_moves_and_the_numbers_follow_without_losing_one(

@@ -6569,14 +6569,12 @@ class StreamNumberControls:
 # reported the new level in field 994, from 0 to 20 and back, each unit on
 # its own. The BK11 recording also holds the app's write itself. All of it is
 # Enhanced Mode, hence `led_enhanced_only`. An owner wrote the LED from Home
-# Assistant on one unit of each model (#753). The BK11 and BK61 reserve floor
-# is not admitted: the BK61 reserve number for a lone unit
-# (`reserve_single_only`, Enhanced Mode) was offered by the 1.30.0
-# pre-releases only and has not been confirmed on a unit. One reading in the
-# app, on a system with an Ultra X as main unit, put the lowest Backup Reserve
-# three points above Min Discharge SoC (#753), which is not a write. The
-# registry retirement follows the row, so the number leaves by itself; writing
-# STREAM_BACKUP_RESERVE_MARGIN into the row admits it again.
+# Assistant on one unit of each model (#753). The BK11 reserve floor is not
+# admitted. The BK61 admits the Backup Reserve for a lone unit only
+# (`reserve_single_only`, Enhanced Mode): one reading in the app, on a system
+# with an Ultra X as main unit, put the lowest Backup Reserve three points
+# above Min Discharge SoC (#753), and a write from Home Assistant on a lone
+# Ultra X showed in the app (#753).
 # The two SoC limits of both models are a system setting (`soc_main_only`): the
 # app wrote them to the unit that reports itself as main, so that unit alone
 # takes the write (#753). The app's own writes, acknowledgements and read-backs
@@ -6604,7 +6602,7 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK61": StreamNumberControls(
         soc_limits=True,
         led=True,
-        reserve_floor_offset=None,
+        reserve_floor_offset=STREAM_BACKUP_RESERVE_MARGIN,
         led_enhanced_only=True,
         soc_main_only=True,
         reserve_single_only=True,

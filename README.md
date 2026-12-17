@@ -36,7 +36,7 @@ Switch an outlet or set your backup reserve, depending on your device. The table
 | Stream AC Pro (`BK31`) | Enhanced | AC outlets 1 and 2, max charge and min discharge limits, backup reserve, LED brightness |
 | Stream Ultra (`BK11`) | Enhanced | AC outlets 1 and 2, LED brightness. Also on the main unit: scheduled tasks on or off, work mode |
 | Stream Pro (`BK12`) | Enhanced | AC outlets 1 and 2 |
-| Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only) |
+| Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only), backup reserve (only Stream in the setup) |
 | STREAM AC 5000, STREAM 5000 | Enhanced | Work mode, scheduled charge and discharge power, charge limits, backup reserve, backup socket, grid power limits, a switch for each task the unit reports |
 | WAVE 3 | Enhanced | Power, mode, target temperature, fan, humidity, display and light, also as a Home Assistant climate entity |
 | Ocean 2 (`RE11`) | Enhanced | Backup reserve, Storm Guard |

@@ -113,12 +113,12 @@ class TestGate:
         assert not stream_number_allowed(sn, "backup_reserve")
         assert stream_reserve_floor_offset(sn) is None
 
-    def test_the_ultra_x_reserve_is_withheld_in_both_modes(self) -> None:
-        """The row has no reserve offset until a write is confirmed on a unit."""
+    def test_the_ultra_x_reserve_is_enhanced_mode_only(self) -> None:
+        """Admitted by its row (a lone unit is decided at runtime), Enhanced only."""
         sn = "BK61TEST00000001"
-        assert not stream_number_allowed(sn, "backup_reserve")
+        assert stream_number_allowed(sn, "backup_reserve")
         assert not stream_number_allowed(sn, "backup_reserve", enhanced_mode=False)
-        assert stream_reserve_floor_offset(sn) is None
+        assert stream_reserve_floor_offset(sn) == 3
 
     def test_bk31_keeps_every_number_in_both_modes(self) -> None:
         for key in (

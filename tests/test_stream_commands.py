@@ -51,13 +51,10 @@ class TestFeedInControlGate:
         assert not supports_stream_feed_in_control("ES21TEST0000001")
         assert not supports_stream_feed_in_control("")
 
-    def test_bk61_reserve_is_withheld_but_keeps_its_single_unit_flag(self) -> None:
-        """The Ultra X row has no reserve offset until a write is confirmed.
-
-        The single-unit flag stays, so the row cannot be re-admitted without
-        the lone-unit rule."""
+    def test_bk61_reserve_is_a_single_unit_row_of_its_own(self) -> None:
+        """The Ultra X carries the reserve offset only as a single-unit row."""
         assert stream_reserve_floor_offset("BK11TEST00000001") is None
-        assert stream_reserve_floor_offset("BK61TEST00000001") is None
+        assert stream_reserve_floor_offset("BK61TEST00000001") == 3
         row = stream_number_controls("BK61TEST00000001")
         assert row is not None
         assert row.reserve_single_only is True
