@@ -1322,6 +1322,24 @@ def test_readme_stream_primary_and_footnote_counts_match_const_py():
     )
 
 
+def test_readme_stream_main_unit_limits_name_the_models_that_have_them():
+    """Stream's bullet names the models whose main unit gets the two SoC
+    limit numbers. The count test above reads BK41 and BK31 only."""
+    bullet = _bullet_segment(README_DOC_PATH.read_text(encoding="utf-8"), "Stream")
+    match = re.search(
+        r"Max Charge SoC and Min Discharge SoC numbers on ((?:`BK\d\d`(?: and )?)+)",
+        bullet,
+    )
+    assert match, f"no limit models found in Stream's bullet: {bullet!r}"
+    stated = set(re.findall(r"BK\d\d", match.group(1)))
+    actual = {
+        prefix
+        for prefix, row in const.STREAM_NUMBER_CONTROLS.items()
+        if row.soc_limits and row.soc_main_only
+    }
+    assert stated == actual
+
+
 def test_readme_delta3_primary_and_footnote_counts_match_const_py():
     """Delta 3 Max Plus's bullet states a base count (P231/P321/D3N1/D3M1
     without port priority) plus a footnote delta for D3M serials (adds the
