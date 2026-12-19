@@ -28,7 +28,10 @@ from ..const import (
     is_delta3_ultra,
     remaining_time_is_battery_only,
 )
-from ..ecoflow.const import POWERPULSE2_DISPLAY_BLOCK_LEN_KEY
+from ..ecoflow.const import (
+    POWERPULSE2_DISPLAY_BLOCK_LEN_KEY,
+    POWERPULSE2_SOLAR_MODE_PARAM_KEY,
+)
 from ..ecoflow.parsers.delta3_http import delta3_remain_times, delta3_state_code
 from ..ecoflow.parsers.delta3_proto import (
     DELTA3_BARE_TIMES_KEY,
@@ -1011,6 +1014,9 @@ class StateApplyMixin(_Base):
         # write built on the snapshot, not a reading: it never reaches the
         # store, an entity or diagnostics, whichever path recorded or not.
         parsed.pop(POWERPULSE2_DISPLAY_BLOCK_LEN_KEY, None)
+        solar_param = parsed.pop(POWERPULSE2_SOLAR_MODE_PARAM_KEY, None)
+        if own_connection and isinstance(solar_param, tuple) and len(solar_param) == 2:
+            self._powerpulse_solar_mode_param = solar_param
 
         # WAVE 3 (#161): the RuntimePropertyUpload carries its own firmware
         # revision, the first device in this integration to report one over

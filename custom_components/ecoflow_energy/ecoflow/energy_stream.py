@@ -748,6 +748,102 @@ def build_powerpulse_standalone_current_ctrl_payload(
     )
 
 
+# Standalone ChargerCtrl (2/81) field 7 (`work_mode`) wire values for writable
+# charging modes. Smart mode (5) is intentionally absent: display-only.
+POWERPULSE_STANDALONE_WORK_MODES: dict[str, int] = {
+    "fast": 1,
+    "custom": 2,
+    "solar": 3,
+}
+
+
+def build_powerpulse_standalone_mode_ctrl_payload(
+    mode: Literal["fast", "custom", "solar"],
+    device_sn: str,
+    *,
+    current_a: int | None = None,
+    keep_charging_en: int | None = None,
+    solar_current_da: int | None = None,
+    seq: int = 0,
+) -> bytes:
+    """Build ChargerCtrl (2/81): set the charging mode on a standalone PowerPulse 2.
+
+    Sent on the wallbox's own set topic (`cmd_func=2`, `cmd_id=81`, `dest=2`).
+    Carries field 7 (`work_mode`: 1 fast, 2 custom, 3 solar) plus the mode's
+    required companion fields:
+
+    - ``fast``: field 7 = 1 only (no companion fields).
+    - ``custom``: field 5 = ``current_a * 10`` (deci-amps) and field 7 = 2.
+    - ``solar``: field 7 = 3 and field 32 (`SolarModeParameter`: sub-field 1
+      ``keep_charging_en`` in 0..1 written explicitly even when 0, sub-field 2
+      ``solar_current_da`` in deci-amps).
+
+    Raises:
+        ValueError: if the serial is invalid or its variant does not allow
+            standalone charging-mode writes, the mode is unsupported, required
+            companions are missing or out of range, or extraneous companions
+            are passed.
+    """
+    _validate_powerpulse_serial("device_sn", device_sn)
+    row = powerpulse_controls(device_sn)
+    if row is None or not (row.own_route and row.own_charge_mode):
+        raise ValueError(
+            f"PowerPulse prefix {device_sn[:4]!r} does not support standalone "
+            "charging mode writes"
+        )
+    if mode not in POWERPULSE_STANDALONE_WORK_MODES:
+        raise ValueError(
+            f"mode must be one of {sorted(POWERPULSE_STANDALONE_WORK_MODES)}, "
+            f"got {mode!r}"
+        )
+
+    if mode == "fast":
+        if (
+            current_a is not None
+            or keep_charging_en is not None
+            or solar_current_da is not None
+        ):
+            raise ValueError("fast mode does not accept companion arguments")
+        pdata = encode_field_varint(7, POWERPULSE_STANDALONE_WORK_MODES["fast"])
+    elif mode == "custom":
+        if keep_charging_en is not None or solar_current_da is not None:
+            raise ValueError("custom mode does not accept solar companion arguments")
+        low, high = POWERPULSE_MIN_CURRENT_A, row.max_current_a
+        if type(current_a) is not int or not (low <= current_a <= high):
+            raise ValueError(
+                f"current_a must be an int in {low}..{high}, got {current_a!r}"
+            )
+        pdata = encode_field_varint(5, current_a * 10) + encode_field_varint(
+            7, POWERPULSE_STANDALONE_WORK_MODES["custom"]
+        )
+    else:
+        if current_a is not None:
+            raise ValueError("solar mode does not accept current_a")
+        if type(keep_charging_en) is not int or keep_charging_en not in (0, 1):
+            raise ValueError(
+                f"keep_charging_en must be 0 or 1, got {keep_charging_en!r}"
+            )
+        low_da = POWERPULSE_MIN_CURRENT_A * 10
+        high_da = row.solar_min_current_a * 10
+        if type(solar_current_da) is not int or not (
+            low_da <= solar_current_da <= high_da
+        ):
+            raise ValueError(
+                f"solar_current_da must be an int in {low_da}..{high_da}, "
+                f"got {solar_current_da!r}"
+            )
+        solar_param = encode_field_varint(1, keep_charging_en) + encode_field_varint(
+            2, solar_current_da
+        )
+        pdata = encode_field_varint(
+            7, POWERPULSE_STANDALONE_WORK_MODES["solar"]
+        ) + encode_field_bytes(32, solar_param)
+
+    return _build_powerocean_set_envelope(
+        pdata, cmd_id=81, seq=seq, device_sn=device_sn, cmd_func=2, dest=2
+    )
+
+
 # PowerGlow (HF33 and relatives) heating rod limits, as the vendor app enforces
 # them before it sends a write (PLAN-190). The target power ceiling follows the
 # rod's serial prefix: HF33 9000 W, HF32 6000 W, every other prefix 3500 W.
@@ -779,13 +875,15 @@ class PowerPulseControls(NamedTuple):
     wallbox's own topic (2/81, no PowerOcean in the entry).
     ``settings_controls`` admits the settings switches, the phase setting and
     the display controls. ``solar_min_current_a`` is the highest Solar
-    Minimum Current in whole amps.
+    Minimum Current in whole amps. ``own_charge_mode`` admits charging-mode
+    writes on the wallbox's own channel (2/81).
     """
 
     max_current_a: int
     own_route: bool
     settings_controls: bool
     solar_min_current_a: int
+    own_charge_mode: bool = False
 
 
 # The PowerPulse 2 variants that may be written to, keyed by serial prefix. A
@@ -798,9 +896,9 @@ class PowerPulseControls(NamedTuple):
 # This table is the only copy; callers ask `powerpulse_controls`.
 POWERPULSE_MIN_CURRENT_A = 6
 POWERPULSE_CONTROLS: dict[str, PowerPulseControls] = {
-    "C376": PowerPulseControls(16, True, True, 16),
-    "C374": PowerPulseControls(16, True, True, 16),
-    "C371": PowerPulseControls(32, False, False, 16),
+    "C376": PowerPulseControls(16, True, True, 16, own_charge_mode=True),
+    "C374": PowerPulseControls(16, True, True, 16, own_charge_mode=False),
+    "C371": PowerPulseControls(32, False, False, 16, own_charge_mode=False),
 }
 
 

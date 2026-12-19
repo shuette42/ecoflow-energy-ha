@@ -4226,6 +4226,9 @@
     "powerpulse_charge_mode_smart_in_app": {
       "message": "La modalità smart richiede un orario di partenza e un obiettivo di ricarica; impostali nell'app EcoFlow."
     },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "La wallbox non ha ancora riportato l'impostazione corrente necessaria per questa modalità. Attendi il prossimo aggiornamento e riprova."
+    },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} non è una modalità di ricarica riportata da questa wallbox."
     },

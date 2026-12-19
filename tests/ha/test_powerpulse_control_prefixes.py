@@ -47,7 +47,8 @@ async def test_control_creation_by_prefix(
     counts = [
         (button_setup, 2),
         (number_setup, 5 if sibling else 1),
-        (select_setup, 2 * int(sibling)),
+        # Standalone C376 exposes ev_charge_mode (1 select); C374 stays sibling-only.
+        (select_setup, 2 if sibling else (1 if prefix == "C376" else 0)),
         (switch_setup, 5 * int(sibling)),
     ]
     if prefix == "C371":

@@ -53,6 +53,7 @@ from .const import (
     EcoFlowSelectDef,
     filter_defs_for_serial,
     powerpulse_control_allowed,
+    powerpulse_own_charge_mode_allowed,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
     supports_stream_work_mode_control,
@@ -120,22 +121,29 @@ async def async_setup_entry(
             coordinator.device_sn,
         )
         if coordinator.device_type == DEVICE_TYPE_POWERPULSE2:
-            # A variant's row may withhold the settings and display controls
-            # its writes are not confirmed for (#725, `POWERPULSE_CONTROLS`).
+            # Filter per definition by variant capability (#725) and active
+            # write route: sibling PowerOcean vs standalone own channel.
+            route = coordinator.charge_action_route()
+            if route is None:
+                continue
             defs = [
                 defn
                 for defn in defs
                 if powerpulse_control_allowed(coordinator.device_sn, defn.key)
+                and (
+                    (route == "sibling" and defn.powerpulse_route in (None, "sibling"))
+                    or (
+                        route == "own"
+                        and defn.powerpulse_route in (None, "own")
+                        and (
+                            defn.key != "ev_charge_mode"
+                            or powerpulse_own_charge_mode_allowed(coordinator.device_sn)
+                        )
+                    )
+                )
             ]
-        if (
-            coordinator.device_type == DEVICE_TYPE_POWERPULSE2
-            and coordinator.charge_action_route() != "sibling"
-        ):
-            # No evidenced write route on the wallbox's own channel
-            # (PLAN-147 decision 2, as for the number): zero or two-or-more
-            # PowerOceans in the entry gets no select, whatever the wallbox
-            # itself has reported.
-            continue
+            if not defs:
+                continue
         pending: list[EcoFlowSelectDef] = []
         registry = er.async_get(hass)
         for defn in defs:
@@ -253,12 +261,29 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
             return stream_is_main(self.coordinator)
         if self.coordinator.device_type != DEVICE_TYPE_POWERPULSE2:
             return True
-        sibling = self.coordinator.powerocean_sibling()
-        return (
-            sibling is not None
-            and sibling.mqtt_client is not None
-            and sibling.mqtt_client.is_connected()
-        )
+        route = self.coordinator.charge_action_route()
+        if (
+            self._definition.powerpulse_route is not None
+            and route != self._definition.powerpulse_route
+        ):
+            return False
+        if route == "sibling":
+            sibling = self.coordinator.powerocean_sibling()
+            return (
+                sibling is not None
+                and sibling.mqtt_client is not None
+                and sibling.mqtt_client.is_connected()
+            )
+        if route == "own":
+            if self._definition.key == "ev_charge_mode" and not (
+                powerpulse_own_charge_mode_allowed(self.coordinator.device_sn)
+            ):
+                return False
+            return (
+                self.coordinator.mqtt_client is not None
+                and self.coordinator.mqtt_client.is_connected()
+            )
+        return False
 
     @property
     def device_info(self) -> DeviceInfo:

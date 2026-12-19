@@ -800,3 +800,156 @@ class TestStreamAcOutletPayload:
     def test_rejects_invalid_outlet(self):
         with pytest.raises(ValueError):
             build_stream_ac_outlet_payload(3, True, self.SN, seq=1)
+
+
+class TestPowerPulseStandaloneModeCtrlPayload:
+    """Standalone PowerPulse 2 ChargerCtrl (2/81) charging-mode builder."""
+
+    C376_SN = "C376TEST00000001"
+    C374_SN = "C374TEST00000001"
+    C371_SN = "C371TEST00000001"
+
+    def test_solar_mode_matches_observed_wire_bytes(self):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
+
+        cases = [
+            (0, 160, "3803820205080010a001"),
+            (1, 60, "38038202040801103c"),
+            (1, 160, "3803820205080110a001"),
+        ]
+        for keep_en, current_da, expected_pdata_hex in cases:
+            payload = build_powerpulse_standalone_mode_ctrl_payload(
+                "solar",
+                self.C376_SN,
+                keep_charging_en=keep_en,
+                solar_current_da=current_da,
+                seq=10,
+            )
+            headers, _ = decode_header_message(payload)
+            assert len(headers) == 1
+            hdr = headers[0]
+            assert hdr["cmd_func"] == 2
+            assert hdr["cmd_id"] == 81
+            assert hdr["dest"] == 2
+            assert hdr["device_sn"] == self.C376_SN
+            assert hdr["pdata"] == expected_pdata_hex
+
+    def test_custom_mode_matches_standalone_current_ctrl(self):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_current_ctrl_payload,
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
+
+        payload = build_powerpulse_standalone_mode_ctrl_payload(
+            "custom", self.C376_SN, current_a=16, seq=42
+        )
+        expected = build_powerpulse_standalone_current_ctrl_payload(
+            16, self.C376_SN, seq=42
+        )
+        assert payload == expected
+
+    def test_fast_mode_sends_only_field_7_eq_1(self):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
+
+        payload = build_powerpulse_standalone_mode_ctrl_payload(
+            "fast", self.C376_SN, seq=7
+        )
+        headers, _ = decode_header_message(payload)
+        assert len(headers) == 1
+        assert headers[0]["cmd_func"] == 2
+        assert headers[0]["cmd_id"] == 81
+        assert headers[0]["dest"] == 2
+        assert headers[0]["pdata"] == "3801"
+
+    @pytest.mark.parametrize(
+        "sn",
+        ["C374TEST00000001", "C371TEST00000001", "C379TEST00000001", "BAD"],
+    )
+    def test_rejects_disallowed_or_invalid_serial(self, sn: str):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
+
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload("fast", sn, seq=1)
+
+    @pytest.mark.parametrize("mode", ["smart", "eco", ""])
+    def test_rejects_smart_and_unknown_modes(self, mode: str):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
+
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(mode, self.C376_SN, seq=1)  # type: ignore[arg-type]
+
+    def test_rejects_missing_out_of_range_or_extraneous_companions(self):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
+
+        # fast with any companion
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "fast", self.C376_SN, current_a=10
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "fast", self.C376_SN, keep_charging_en=0
+            )
+        # custom missing / out-of-range / bool / extraneous
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload("custom", self.C376_SN)
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "custom", self.C376_SN, current_a=5
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "custom", self.C376_SN, current_a=17
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "custom",
+                self.C376_SN,
+                current_a=True,  # type: ignore[arg-type]
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "custom", self.C376_SN, current_a=10, keep_charging_en=0
+            )
+        # solar missing / out-of-range / bool / extraneous
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "solar", self.C376_SN, keep_charging_en=0
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "solar", self.C376_SN, keep_charging_en=2, solar_current_da=100
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "solar",
+                self.C376_SN,
+                keep_charging_en=True,  # type: ignore[arg-type]
+                solar_current_da=100,
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "solar", self.C376_SN, keep_charging_en=0, solar_current_da=50
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "solar", self.C376_SN, keep_charging_en=0, solar_current_da=170
+            )
+        with pytest.raises(ValueError):
+            build_powerpulse_standalone_mode_ctrl_payload(
+                "solar",
+                self.C376_SN,
+                current_a=10,
+                keep_charging_en=0,
+                solar_current_da=100,
+            )

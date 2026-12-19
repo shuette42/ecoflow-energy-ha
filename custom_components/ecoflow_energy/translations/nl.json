@@ -4226,6 +4226,9 @@
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Smart-modus heeft een vertrektijd en een laaddoel nodig; stel deze modus in via de EcoFlow-app."
     },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "De laadpaal heeft de huidige instelling die nodig is voor deze modus nog niet gemeld. Wacht op de volgende update en probeer het opnieuw."
+    },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} is geen laadmodus die deze laadpaal meldt."
     },

@@ -263,6 +263,9 @@ POWERPULSE2_MAX_CURRENT_WINDOW_S: float = 20.0
 # same generous Home Assistant service-call allowance as the maximum-current
 # window above, for the same reason - not a measured worst case.
 POWERPULSE2_CHARGE_CURRENT_WINDOW_S: float = 20.0
+# Standalone PowerPulse 2 charging-mode confirmation window (2/81 -> 2/33).
+# Observed read-back is < 0.5 s; 20 s matches the other PowerPulse 2 windows.
+POWERPULSE2_STANDALONE_CHARGE_MODE_WINDOW_S: float = 20.0
 # PLAN-190: the confirmation window for a PowerGlow heating rod write. The rod
 # reports the new value on its next 212/8 report; the read-back measured 0.5 to
 # 5.1 s over the recorded writes, so 20 s leaves the same generous Home
@@ -852,6 +855,10 @@ class EcoFlowSelectDef:
     accessory: bool = False
     # Same meaning as on the number definition ("config" or "diagnostic").
     entity_category: str | None = None
+    # Which PowerPulse 2 write route exposes this select: "sibling" (via a
+    # coupled PowerOcean), "own" (standalone wallbox channel), or None (both,
+    # subject to variant capability checks).
+    powerpulse_route: Literal["sibling", "own"] | None = None
 
 
 # =====================================================================
@@ -6648,6 +6655,12 @@ def powerpulse_control_allowed(device_sn: str, key: str) -> bool:
     return row.settings_controls or key not in POWERPULSE2_SETTINGS_CONTROL_KEYS
 
 
+def powerpulse_own_charge_mode_allowed(device_sn: str) -> bool:
+    """Return whether this PowerPulse 2 variant may write mode on its own channel."""
+    row = powerpulse_controls(device_sn)
+    return row is not None and row.own_route and row.own_charge_mode
+
+
 def supports_stream_ac5000_controls(device_sn: str) -> bool:
     """Return whether this STREAM AC 5000 variant may be written to."""
     if not device_sn:
@@ -11395,6 +11408,7 @@ POWERPULSE2_SELECTS: list[EcoFlowSelectDef] = [
             wire: option for option, wire in POWERPULSE2_PHASE_SETTING_WIRE.items()
         },
         accessory=True,
+        powerpulse_route="sibling",
     ),
 ]
 

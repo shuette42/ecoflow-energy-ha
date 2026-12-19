@@ -60,6 +60,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _pending_write_lock: asyncio.Lock
     _pending_write: PendingDeviceWrite | None
     _settings_report: tuple[float, dict[str, Any]] | None
+    _powerpulse_solar_mode_param: tuple[int, int] | None
     _settings_wake: asyncio.Event
     _settings_write_seq: int
     _settings_calls: dict[int, str]
