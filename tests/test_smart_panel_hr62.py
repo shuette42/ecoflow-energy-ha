@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from ecoflow_energy.ecoflow.const import (
     DEVICE_TYPE_SMART_PANEL_40,
     get_device_name,
