@@ -115,6 +115,7 @@ from ..const import (
     POWERPULSE2_DISPLAY_BLOCK_LENGTHS,
     POWERPULSE2_DISPLAY_KEYS,
     POWERPULSE2_DISPLAY_SWITCH_KEYS,
+    POWERPULSE2_SOLAR_MODE_PARAM_KEY,
     powerpulse2_display_value_valid,
 )
 from ..proto.decoder import decode_header_message
@@ -132,6 +133,10 @@ from .stream_proto import (
 # own nested records out of its field loop.
 _CHARGE_READINGS_FIELD = 8
 
+# HeartBeat's nested solar-mode parameter record (field 62):
+# sub-field 1 keep_charging_en (0/1), sub-field 2 keep_charging_current (deci-amps).
+_SOLAR_MODE_FIELD = 62
+
 # HeartBeat's nested PO-linkage record (PLAN-147). Only sub-field 4
 # (work_mode) is read; see the module docstring.
 _PO_LINKAGE_FIELD = 63
@@ -141,6 +146,7 @@ _PO_LINKAGE_FIELD = 63
 # module docstring.
 _HEARTBEAT_FIELD_MAP: dict[int, tuple[str, str]] = {
     1: ("_plug_status_raw", _TYPE_INT),
+    16: ("_standalone_work_mode_raw", _TYPE_INT),
     17: ("_charge_current_da_raw", _TYPE_INT),
     18: ("_max_current_da_raw", _TYPE_INT),
     21: ("_phase_mode_raw", _TYPE_INT),
@@ -212,6 +218,15 @@ _PHASE_MODE_NAMES: dict[int, str] = {0: "three_phase", 1: "single_phase"}
 # PLAN-147: the app's own labels for `EDevPileParamSet.work_mode`, confirmed
 # against @Xygen's capture of 2026-09-13 (issue #7).
 _CHARGE_MODE_NAMES: dict[int, str] = {1: "fast", 2: "solar", 3: "custom", 4: "smart"}
+# HeartBeat field 16 (`work_mode`) on standalone wallboxes: 2 and 3 are swapped
+# relative to `_CHARGE_MODE_NAMES`, and 4 (`po_linked`) is deliberately omitted
+# so coupled wallboxes fall through to `f63.4`.
+_STANDALONE_WORK_MODE_NAMES: dict[int, str] = {
+    1: "fast",
+    2: "custom",
+    3: "solar",
+    5: "smart",
+}
 
 # The plug status value that means "no session in progress". Everything in
 # `_SESSION_SCOPED_RAW_KEYS` is withheld while field 1 reports this value.
@@ -279,12 +294,48 @@ def _decode_po_linkage(raw: bytes) -> dict[str, Any]:
     return result
 
 
+def _decode_solar_mode_param(raw: bytes) -> dict[str, Any]:
+    """Decode HeartBeat's nested SolarModeParameter record (field 62).
+
+    Emits `POWERPULSE2_SOLAR_MODE_PARAM_KEY` only when both sub-field 1
+    (`keep_charging_en` in 0..1) and sub-field 2 (`keep_charging_current` > 0,
+    in deci-amps) are present and valid in the same block.
+    """
+    keep_charging_en: int | None = None
+    keep_charging_current_da: int | None = None
+    for sub_num, sub_wire, sub_raw in _iter_fields(raw):
+        if sub_wire != 0:
+            continue
+        value = _decode_scalar(sub_wire, sub_raw, _TYPE_INT)
+        if not isinstance(value, int):
+            continue
+        if sub_num == 1:
+            keep_charging_en = value
+        elif sub_num == 2:
+            keep_charging_current_da = value
+    if (
+        keep_charging_en in (0, 1)
+        and keep_charging_current_da is not None
+        and keep_charging_current_da > 0
+    ):
+        return {
+            POWERPULSE2_SOLAR_MODE_PARAM_KEY: (
+                keep_charging_en,
+                keep_charging_current_da,
+            )
+        }
+    return {}
+
+
 def _decode_heartbeat_fields(pdata: bytes) -> dict[str, Any]:
-    """Decode one HeartBeat (2/33) message: its scalars plus field 8."""
+    """Decode one HeartBeat (2/33) message: its scalars plus nested blocks."""
     result: dict[str, Any] = {}
     for field_num, wire_type, raw in _iter_fields(pdata):
         if field_num == _CHARGE_READINGS_FIELD and wire_type == 2:
             result.update(_decode_charge_readings(raw))
+            continue
+        if field_num == _SOLAR_MODE_FIELD and wire_type == 2:
+            result.update(_decode_solar_mode_param(raw))
             continue
         if field_num == _PO_LINKAGE_FIELD and wire_type == 2:
             result.update(_decode_po_linkage(raw))
@@ -349,8 +400,14 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
         if phase_mode_name is not None:  # same reasoning as above
             result["ev_phase_mode"] = phase_mode_name
 
+    standalone_mode_raw = result.pop("_standalone_work_mode_raw", None)
     charge_mode_raw = result.pop("_charge_mode_raw", None)
-    if isinstance(charge_mode_raw, int):
+    if (
+        isinstance(standalone_mode_raw, int)
+        and standalone_mode_raw in _STANDALONE_WORK_MODE_NAMES
+    ):
+        result["ev_charge_mode"] = _STANDALONE_WORK_MODE_NAMES[standalone_mode_raw]
+    elif isinstance(charge_mode_raw, int):
         charge_mode_name = _CHARGE_MODE_NAMES.get(charge_mode_raw)
         if charge_mode_name is not None:  # same reasoning as above
             result["ev_charge_mode"] = charge_mode_name

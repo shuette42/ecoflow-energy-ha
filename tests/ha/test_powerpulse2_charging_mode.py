@@ -555,7 +555,7 @@ async def test_mode_write_waits_the_settings_window(
     [
         ("smart_in_app", "smart", "powerpulse_charge_mode_smart_in_app"),
         ("unknown_option", "eco", "powerpulse_charge_mode_unknown"),
-        ("no_powerocean", "solar", "powerpulse_charge_mode_needs_powerocean"),
+        ("c374_no_powerocean", "solar", "powerpulse_charge_mode_needs_powerocean"),
         ("two_poweroceans", "solar", "powerpulse_sibling_missing"),
         ("sibling_offline", "solar", "powerpulse_sibling_offline"),
         ("descriptor_missing", "solar", "powerpulse_descriptor_missing"),
@@ -576,7 +576,9 @@ async def test_refusals(
     `_pending_write` check makes `smart_in_app` fail with the
     in-progress key.
     """
-    if scenario == "no_powerocean":
+    from tests.ha import test_powerpulse2_charge_action as charge_action_mod
+
+    if scenario == "c374_no_powerocean":
         ocean_devices: list[dict[str, Any]] = []
     elif scenario == "two_poweroceans":
         second = {**POWEROCEAN_DEVICE, "sn": "HJ31TEST00000002"}
@@ -584,7 +586,13 @@ async def test_refusals(
     else:
         ocean_devices = [POWEROCEAN_DEVICE]
 
-    _entry_obj, oceans, wallbox = _wire_entry(hass, ocean_devices)
+    if scenario == "c374_no_powerocean":
+        with patch.dict(
+            charge_action_mod.POWERPULSE2_DEVICE, {"sn": "C374TEST00000001"}
+        ):
+            _entry_obj, oceans, wallbox = _wire_entry(hass, ocean_devices)
+    else:
+        _entry_obj, oceans, wallbox = _wire_entry(hass, ocean_devices)
     if scenario != "descriptor_missing":
         _set_descriptor(wallbox)
     _apply_status(wallbox, 1)
@@ -664,14 +672,25 @@ class TestSelectPlatform:
         _apply_frame(wallbox, _fixture_frame("2026-09-13T22:50:12.810"))
         assert select_entity.current_option == "smart"
 
-    @pytest.mark.parametrize("ocean_count", [0, 2])
-    async def test_no_select_without_exactly_one_powerocean(
-        self, hass: HomeAssistant, ocean_count: int
-    ) -> None:
+    async def test_no_select_with_two_poweroceans(self, hass: HomeAssistant) -> None:
         second = {**POWEROCEAN_DEVICE, "sn": "HJ31TEST00000002"}
-        ocean_devices = [POWEROCEAN_DEVICE, second][:ocean_count]
-        entry, _oceans, wallbox = _wire_entry(hass, ocean_devices)
+        entry, _oceans, wallbox = _wire_entry(hass, [POWEROCEAN_DEVICE, second])
         _set_descriptor(wallbox)
+        _apply_frame(wallbox, _heartbeat_frame_with_mode(1, 2))
+
+        entities: list[Any] = []
+        await select_setup(hass, entry, add_entities_collector(entities))
+
+        assert _mode_entities(entities) == []
+
+    @pytest.mark.parametrize("sn", ["C374TEST00000001", "C371TEST00000001"])
+    async def test_no_select_on_standalone_c374_or_c371(
+        self, hass: HomeAssistant, sn: str
+    ) -> None:
+        from tests.ha import test_powerpulse2_charge_action as charge_action_mod
+
+        with patch.dict(charge_action_mod.POWERPULSE2_DEVICE, {"sn": sn}):
+            entry, _oceans, wallbox = _wire_entry(hass, [])
         _apply_frame(wallbox, _heartbeat_frame_with_mode(1, 2))
 
         entities: list[Any] = []
@@ -843,3 +862,192 @@ async def test_a_failed_publish_without_a_report_is_not_delivered(
     assert excinfo.value.translation_key == "powerpulse_action_not_delivered"
     assert _mqtt(oceans[0]).send_proto_set.call_count == 1
     assert wallbox._pending_write is None
+
+
+# --- Standalone C376 charging mode (2/81 write, 2/33 f16/f62 read-back) ---
+
+
+def _standalone_hb(
+    *,
+    f16: int | None = None,
+    f17_da: int | None = None,
+    f62: tuple[int, int] | None = None,
+) -> bytes:
+    """Build an unmasked synthetic 2/33 HeartBeat frame for standalone C376."""
+    pdata = encode_field_varint(1, 1)
+    if f16 is not None:
+        pdata += encode_field_varint(16, f16)
+    if f17_da is not None:
+        pdata += encode_field_varint(17, f17_da)
+    if f62 is not None:
+        keep_en, current_da = f62
+        solar_block = encode_field_varint(1, keep_en) + encode_field_varint(
+            2, current_da
+        )
+        pdata += encode_field_bytes(62, solar_block)
+    header = (
+        encode_field_bytes(1, pdata)
+        + encode_field_varint(8, 2)
+        + encode_field_varint(9, 33)
+    )
+    return encode_field_bytes(1, header)
+
+
+class TestStandaloneC376ChargingMode:
+    """Standalone C376 (0 PowerOceans, including alongside Ocean 2 RE11)."""
+
+    async def test_select_created_without_phase_setting_and_follows_own_mqtt(
+        self, hass: HomeAssistant
+    ) -> None:
+        ocean2_device = {
+            "sn": "RE11TEST00000001",
+            "name": "Ocean 2",
+            "type": "ocean2",
+        }
+        entry, _others, wallbox = _wire_entry(hass, [ocean2_device])
+        _apply_frame(wallbox, _standalone_hb(f16=3, f17_da=156, f62=(0, 160)))
+        wallbox.set_device_value("ev_phase_setting", 0)
+
+        entities: list[Any] = []
+        await select_setup(hass, entry, add_entities_collector(entities))
+
+        wb_selects = [e for e in entities if e.unique_id.startswith(POWERPULSE2_SN)]
+        assert [e._definition.key for e in wb_selects] == ["ev_charge_mode"]
+        select_entity = wb_selects[0]
+        assert select_entity.current_option == "solar"
+        assert select_entity.available is True
+
+        _mqtt(wallbox).is_connected.return_value = False
+        assert select_entity.available is False
+
+    async def test_solar_mode_param_popped_before_device_data(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.ecoflow_energy.ecoflow.const import (
+            POWERPULSE2_SOLAR_MODE_PARAM_KEY,
+        )
+
+        _entry, _oceans, wallbox = _wire_entry(hass, [])
+        _apply_frame(wallbox, _standalone_hb(f16=3, f62=(1, 60)))
+
+        assert wallbox._powerpulse_solar_mode_param == (1, 60)
+        assert POWERPULSE2_SOLAR_MODE_PARAM_KEY not in wallbox._device_data
+        assert POWERPULSE2_SOLAR_MODE_PARAM_KEY not in (wallbox.data or {})
+
+        # Non-own_connection update must not overwrite `_powerpulse_solar_mode_param`.
+        wallbox._apply_data(
+            {POWERPULSE2_SOLAR_MODE_PARAM_KEY: (0, 160)}, own_connection=False
+        )
+        assert wallbox._powerpulse_solar_mode_param == (1, 60)
+        assert POWERPULSE2_SOLAR_MODE_PARAM_KEY not in wallbox._device_data
+
+    async def test_write_fast_custom_rounded_and_solar_preserved(
+        self, hass: HomeAssistant
+    ) -> None:
+        _entry, _oceans, wallbox = _wire_entry(hass, [])
+        # Start in solar with non-integer f17=15.6 A and f62=(0, 160).
+        _apply_frame(wallbox, _standalone_hb(f16=3, f17_da=156, f62=(0, 160)))
+
+        sent_pdatas: list[str] = []
+
+        async def _send_and_confirm(payload: bytes, label: str) -> bool:
+            headers, _ = decode_header_message(payload)
+            assert headers[0]["cmd_func"] == 2
+            assert headers[0]["cmd_id"] == 81
+            assert headers[0]["dest"] == 2
+            pdata_hex = headers[0]["pdata"]
+            sent_pdatas.append(pdata_hex)
+            if pdata_hex == "3801":
+                _apply_frame(wallbox, _standalone_hb(f16=1))
+            elif pdata_hex.endswith("3802"):
+                _apply_frame(wallbox, _standalone_hb(f16=2))
+            elif pdata_hex.startswith("3803"):
+                _apply_frame(wallbox, _standalone_hb(f16=3, f62=(1, 60)))
+            return True
+
+        wallbox.async_send_proto_set_command = _send_and_confirm
+
+        # 1. fast: pdata = 3801
+        await wallbox.async_set_powerpulse_charge_mode("fast")
+        assert wallbox._device_data["ev_charge_mode"] == "fast"
+
+        # 2. custom: rounds 15.6 A -> 16 A (160 dA = 28 a0 01, f7=2 = 38 02)
+        await wallbox.async_set_powerpulse_charge_mode("custom")
+        assert wallbox._device_data["ev_charge_mode"] == "custom"
+
+        # 3. solar with f62=(0, 160) -> 3803820205080010a001
+        await wallbox.async_set_powerpulse_charge_mode("solar")
+        assert wallbox._device_data["ev_charge_mode"] == "solar"
+
+        # 4. solar again after read-back updated f62=(1, 60) -> 38038202040801103c
+        await wallbox.async_set_powerpulse_charge_mode("solar")
+
+        assert sent_pdatas == [
+            "3801",
+            "28a0013802",
+            "3803820205080010a001",
+            "38038202040801103c",
+        ]
+        assert wallbox._pending_write is None
+
+    async def test_standalone_fail_closed_state_missing_and_refusals(
+        self, hass: HomeAssistant
+    ) -> None:
+        _entry, _oceans, wallbox = _wire_entry(hass, [])
+
+        # Missing f62 -> solar fails closed before publish
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await wallbox.async_set_powerpulse_charge_mode("solar")
+        assert excinfo.value.translation_key == "powerpulse_charge_mode_state_missing"
+
+        # Out-of-range f62 -> solar fails closed before publish
+        wallbox._powerpulse_solar_mode_param = (0, 50)
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await wallbox.async_set_powerpulse_charge_mode("solar")
+        assert excinfo.value.translation_key == "powerpulse_charge_mode_state_missing"
+
+        # Missing ev_charge_current_a -> custom fails closed before publish
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await wallbox.async_set_powerpulse_charge_mode("custom")
+        assert excinfo.value.translation_key == "powerpulse_charge_mode_state_missing"
+
+        # Out-of-range ev_charge_current_a -> custom fails closed before publish
+        wallbox.set_device_value("ev_charge_current_a", 2.0)
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await wallbox.async_set_powerpulse_charge_mode("custom")
+        assert excinfo.value.translation_key == "powerpulse_charge_mode_state_missing"
+
+        # smart refused before publish
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await wallbox.async_set_powerpulse_charge_mode("smart")
+        assert excinfo.value.translation_key == "powerpulse_charge_mode_smart_in_app"
+
+        # offline wallbox MQTT refused before publish
+        _mqtt(wallbox).is_connected.return_value = False
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await wallbox.async_set_powerpulse_charge_mode("fast")
+        assert excinfo.value.translation_key == "powerpulse_own_channel_offline"
+
+        assert _mqtt(wallbox).send_proto_set.call_count == 0
+
+    async def test_standalone_timeout_uses_20s_window(
+        self, hass: HomeAssistant
+    ) -> None:
+        _entry, _oceans, wallbox = _wire_entry(hass, [])
+        _apply_frame(wallbox, _standalone_hb(f16=3))
+
+        assert ecoflow_const.POWERPULSE2_STANDALONE_CHARGE_MODE_WINDOW_S == 20.0
+        with (
+            patch(
+                "custom_components.ecoflow_energy.coordinator.set_commands."
+                "POWERPULSE2_STANDALONE_CHARGE_MODE_WINDOW_S",
+                0.05,
+            ),
+            pytest.raises(HomeAssistantError) as excinfo,
+        ):
+            await wallbox.async_set_powerpulse_charge_mode("fast")
+
+        assert excinfo.value.translation_key == "powerpulse_charge_mode_not_confirmed"
+        assert excinfo.value.translation_placeholders == {"reported": "solar"}
+        assert _mqtt(wallbox).send_proto_set.call_count == 1
+        assert wallbox._pending_write is None

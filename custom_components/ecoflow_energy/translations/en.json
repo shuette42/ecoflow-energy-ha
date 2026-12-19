@@ -4226,6 +4226,9 @@
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Smart Mode needs a departure time and a charging target; set it in the EcoFlow app."
     },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "The wallbox has not reported the current setting needed for this mode yet. Wait for its next update and try again."
+    },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} is not a charging mode this wallbox reports."
     },

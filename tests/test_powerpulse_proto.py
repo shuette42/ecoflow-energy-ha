@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from ecoflow_energy.ecoflow.parsers.powerpulse_proto import (
     _decode_settings_block,
     _finalize,
@@ -1541,3 +1542,114 @@ def test_relayed_power_negative_zero_and_implausible_readings() -> None:
     assert read(0.0) == {_MASKED_SN: {"ev_charge_power_w": 0.0}}
     assert read(3.4e38) == {}
     assert read(99_000.0) == {_MASKED_SN: {"ev_charge_power_w": 99_000.0}}
+
+
+# --- Standalone HeartBeat 2/33 field 16 (work_mode) and field 62 (solar param) ---
+
+
+def _standalone_heartbeat_frame(
+    *,
+    work_mode_f16: int | None = None,
+    po_linkage_mode_f63_4: int | None = None,
+    solar_param_f62: bytes | None = None,
+    charge_current_da: int | None = None,
+    max_current_da: int | None = None,
+) -> bytes:
+    """Build an unmasked synthetic 2/33 HeartBeat frame for standalone tests."""
+    pdata = encode_field_varint(1, 1)  # plug_status = available
+    if work_mode_f16 is not None:
+        pdata += encode_field_varint(16, work_mode_f16)
+    if charge_current_da is not None:
+        pdata += encode_field_varint(17, charge_current_da)
+    if max_current_da is not None:
+        pdata += encode_field_varint(18, max_current_da)
+    if solar_param_f62 is not None:
+        pdata += encode_field_bytes(62, solar_param_f62)
+    if po_linkage_mode_f63_4 is not None:
+        pdata += encode_field_bytes(63, encode_field_varint(4, po_linkage_mode_f63_4))
+    header = (
+        encode_field_bytes(1, pdata)
+        + encode_field_varint(8, 2)
+        + encode_field_varint(9, 33)
+    )
+    return encode_field_bytes(1, header)
+
+
+@pytest.mark.parametrize(
+    ("f16", "expected_mode"),
+    [(1, "fast"), (2, "custom"), (3, "solar"), (5, "smart")],
+)
+def test_heartbeat_f16_standalone_work_mode_wins_over_f63_4(
+    f16: int, expected_mode: str
+) -> None:
+    """Standalone HeartBeat f16 (1, 2, 3, 5) sets ev_charge_mode directly,
+    even when f63.4 disagrees or is absent."""
+    # Disagrees with f63.4=1 (fast) / f63.4=2 (solar).
+    disagreeing_f63_4 = 2 if expected_mode != "solar" else 1
+    parsed_with_f63 = parse_powerpulse_message(
+        _standalone_heartbeat_frame(
+            work_mode_f16=f16, po_linkage_mode_f63_4=disagreeing_f63_4
+        )
+    )
+    assert parsed_with_f63 is not None
+    assert parsed_with_f63["ev_charge_mode"] == expected_mode
+
+    parsed_without_f63 = parse_powerpulse_message(
+        _standalone_heartbeat_frame(work_mode_f16=f16)
+    )
+    assert parsed_without_f63 is not None
+    assert parsed_without_f63["ev_charge_mode"] == expected_mode
+
+
+@pytest.mark.parametrize(
+    ("f63_4", "expected_mode"),
+    [(1, "fast"), (2, "solar"), (3, "custom"), (4, "smart")],
+)
+def test_heartbeat_f16_po_linked_falls_back_to_f63_4(
+    f63_4: int, expected_mode: str
+) -> None:
+    """Coupled wallboxes report f16=4 (po_linked) and read ev_charge_mode
+    from f63.4 unchanged."""
+    parsed = parse_powerpulse_message(
+        _standalone_heartbeat_frame(work_mode_f16=4, po_linkage_mode_f63_4=f63_4)
+    )
+    assert parsed is not None
+    assert parsed["ev_charge_mode"] == expected_mode
+
+
+def test_heartbeat_f62_solar_mode_param_valid_and_fail_closed() -> None:
+    """Field 62 emits _solar_mode_param=(keep_charging_en, keep_charging_current_da)
+    only when both sub-fields are present and valid."""
+    from ecoflow_energy.ecoflow.const import POWERPULSE2_SOLAR_MODE_PARAM_KEY
+
+    # Matches observed standalone solar frames: {1: 0, 2: 160} and {1: 1, 2: 60}.
+    for keep_en, current_da in ((0, 160), (1, 60), (1, 160)):
+        f62 = encode_field_varint(1, keep_en) + encode_field_varint(2, current_da)
+        parsed = parse_powerpulse_message(
+            _standalone_heartbeat_frame(
+                work_mode_f16=3,
+                po_linkage_mode_f63_4=2,
+                solar_param_f62=f62,
+                charge_current_da=156,
+                max_current_da=160,
+            )
+        )
+        assert parsed is not None
+        assert parsed[POWERPULSE2_SOLAR_MODE_PARAM_KEY] == (keep_en, current_da)
+        assert parsed["ev_charge_mode"] == "solar"
+        assert parsed["ev_charge_current_a"] == 15.6
+        assert parsed["ev_max_current_a"] == 16.0
+
+    # Fail-closed cases: missing sub-field 1/2, invalid keep_charging_en, zero current.
+    invalid_blocks = [
+        encode_field_varint(2, 160),
+        encode_field_varint(1, 0),
+        encode_field_varint(1, 2) + encode_field_varint(2, 160),
+        encode_field_varint(1, 1) + encode_field_varint(2, 0),
+    ]
+    for bad_f62 in invalid_blocks:
+        parsed = parse_powerpulse_message(
+            _standalone_heartbeat_frame(work_mode_f16=3, solar_param_f62=bad_f62)
+        )
+        assert parsed is not None
+        assert POWERPULSE2_SOLAR_MODE_PARAM_KEY not in parsed

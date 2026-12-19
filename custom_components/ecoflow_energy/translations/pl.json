@@ -4226,6 +4226,9 @@
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Tryb inteligentny wymaga godziny odjazdu i celu ładowania; ustaw je w aplikacji EcoFlow."
     },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "Wallbox nie zgłosił jeszcze bieżącego ustawienia wymaganego dla tego trybu. Poczekaj na kolejną aktualizację i spróbuj ponownie."
+    },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} nie jest trybem ładowania zgłaszanym przez ten wallbox."
     },
