@@ -20,6 +20,7 @@ from ecoflow_energy.ecoflow.proto_encoding import (
 
 FIXTURES = Path(__file__).parent / "fixtures" / "stream_ac5000"
 TWO_PACK = FIXTURES / "es21_two_pack_751.json"
+THREE_PACK = FIXTURES / "es21_three_pack_867.json"
 DUAL_CT = FIXTURES / "es22_dual_ct_solar_596_masked.json"
 GRID_INPUT = FIXTURES / "es22_grid_input_readback_masked.json"
 FRAMES = {
@@ -30,6 +31,10 @@ BMS = (32, 50)
 TELEMETRY = (254, 39)
 EXPANSION_SOC = "expansion_batt_1_soc_pct"
 EXPANSION_TEMP = "expansion_batt_1_temp_c"
+EXPANSION_CYCLES = "expansion_batt_1_cycles"
+EXPANSION_SOH = "expansion_batt_1_soh_pct"
+EXPANSION_2_SOC = "expansion_batt_2_soc_pct"
+PACKS_ONLINE = "ems_bp_alive_num"
 
 
 def _frame(command: tuple[int, int], pdata: bytes, *, seq: int = 0) -> bytes:
@@ -105,17 +110,25 @@ def test_bundled_heartbeat_order_does_not_change_readings(swap: bool) -> None:
     assert result["min_discharge_soc_pct"] == 0
 
 
-def test_expansion_heartbeat_reports_only_its_temperature() -> None:
-    assert parse_stream_ac5000_message(FRAMES[59]) == {EXPANSION_TEMP: 32}
+def test_expansion_heartbeat_reports_only_its_expansion_keys() -> None:
+    assert parse_stream_ac5000_message(FRAMES[59]) == {
+        EXPANSION_TEMP: 32,
+        EXPANSION_CYCLES: 0,
+        EXPANSION_SOH: 100,
+    }
 
 
 def test_expansion_heartbeat_uses_the_last_temperature() -> None:
     pdata = _bms_payload(59) + encode_field_varint(9, 37)
-    assert parse_stream_ac5000_message(_frame(BMS, pdata)) == {EXPANSION_TEMP: 37}
+    assert parse_stream_ac5000_message(_frame(BMS, pdata)) == {
+        EXPANSION_TEMP: 37,
+        EXPANSION_CYCLES: 0,
+        EXPANSION_SOH: 100,
+    }
 
 
 def test_heartbeat_uses_the_last_pack_number() -> None:
-    pdata = _bms_payload(59) + encode_field_varint(1, 2)
+    pdata = _bms_payload(59) + encode_field_varint(1, 3)
     assert parse_stream_ac5000_message(_frame(BMS, pdata)) is None
 
 
@@ -126,8 +139,11 @@ def test_heartbeat_without_num_describes_the_own_pack() -> None:
     assert parse_stream_ac5000_message(_frame(BMS, _bms_payload(61, 1))) == expected
 
 
-def test_telemetry_uses_only_the_second_pack_entry() -> None:
-    assert parse_stream_ac5000_message(FRAMES[62]) == {EXPANSION_SOC: 94}
+def test_telemetry_uses_the_second_pack_entry_for_pack_one() -> None:
+    assert parse_stream_ac5000_message(FRAMES[62]) == {
+        PACKS_ONLINE: 2,
+        EXPANSION_SOC: 94,
+    }
 
 
 def test_expansion_soc_is_zero_when_the_pack_reports_capacity_without_soc() -> None:
@@ -135,12 +151,19 @@ def test_expansion_soc_is_zero_when_the_pack_reports_capacity_without_soc() -> N
     (zero_soc_pack,) = _pack_entries(bytes.fromhex(fixture["frames"][0]["hex"]))
     own_pack, _ = _pack_entries(FRAMES[62])
     frame = _frame(TELEMETRY, _pack_block(own_pack, zero_soc_pack))
-    assert parse_stream_ac5000_message(frame) == {EXPANSION_SOC: 0}
+    assert parse_stream_ac5000_message(frame) == {
+        PACKS_ONLINE: 2,
+        EXPANSION_SOC: 0,
+    }
 
 
-def test_telemetry_ignores_a_third_pack_entry() -> None:
-    block = _pack_block(*(encode_field_varint(1, soc) for soc in (93, 94, 95)))
-    assert parse_stream_ac5000_message(_frame(TELEMETRY, block)) == {EXPANSION_SOC: 94}
+def test_telemetry_ignores_a_fourth_pack_entry() -> None:
+    block = _pack_block(*(encode_field_varint(1, soc) for soc in (93, 94, 95, 96)))
+    assert parse_stream_ac5000_message(_frame(TELEMETRY, block)) == {
+        PACKS_ONLINE: 4,
+        EXPANSION_SOC: 94,
+        EXPANSION_2_SOC: 95,
+    }
 
 
 def test_malformed_expansion_entry_preserves_other_telemetry() -> None:
@@ -161,7 +184,10 @@ def test_expansion_soc_is_reported_when_pack_field_8_is_one() -> None:
         1, encode_field_varint(1, 97) + encode_field_varint(8, 1)
     )
     frame = _frame(TELEMETRY, encode_field_bytes(38, own_pack + expansion))
-    assert parse_stream_ac5000_message(frame) == {EXPANSION_SOC: 97}
+    assert parse_stream_ac5000_message(frame) == {
+        PACKS_ONLINE: 2,
+        EXPANSION_SOC: 97,
+    }
 
 
 @pytest.mark.parametrize("soc", [None, 0])
@@ -172,18 +198,18 @@ def test_expansion_entry_without_capacity_needs_a_soc(soc: int | None) -> None:
     )
     frame = _frame(TELEMETRY, encode_field_bytes(38, own_pack + expansion))
     assert parse_stream_ac5000_message(frame) == (
-        None if soc is None else {EXPANSION_SOC: 0}
+        {PACKS_ONLINE: 2} if soc is None else {PACKS_ONLINE: 2, EXPANSION_SOC: 0}
     )
 
 
 @pytest.mark.parametrize(
     ("num", "temperature", "expected"),
-    [(2, 32, None), (1, None, None), (1, 0, {EXPANSION_TEMP: 0})],
+    [(3, 32, None), (1, None, None), (1, 0, {EXPANSION_TEMP: 0})],
 )
-def test_only_pack_one_can_report_a_temperature(
+def test_only_packs_one_and_two_can_report_a_temperature(
     num: int, temperature: int | None, expected: dict[str, int] | None
 ) -> None:
-    pdata = encode_field_varint(1, num) + _bms_payload(59, 1, 9)
+    pdata = encode_field_varint(1, num) + _bms_payload(59, 1, 9, 14, 15)
     if temperature is not None:
         pdata += encode_field_varint(9, temperature)
     assert parse_stream_ac5000_message(_frame(BMS, pdata)) == expected
@@ -224,7 +250,7 @@ def test_dual_ct_capture_reports_expansion_soc_without_temperature() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", sorted(set(FIXTURES.glob("*.json")) - {TWO_PACK, DUAL_CT})
+    "path", sorted(set(FIXTURES.glob("*.json")) - {TWO_PACK, THREE_PACK, DUAL_CT})
 )
 def test_other_captures_report_no_expansion_keys(path: Path) -> None:
     fixture = json.loads(path.read_text(encoding="utf-8"))

@@ -53,7 +53,7 @@ def _frame(inner: bytes) -> bytes:
 
 def _scalars(result: dict | None) -> dict | None:
     """The scheduled_* scalars of a parse result, without the task list."""
-    if result is None:
+    if result is None or set(result) <= {"ems_bp_alive_num"}:
         return None
     return {
         key: value
