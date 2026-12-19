@@ -8,7 +8,6 @@ role and its own range.
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import re
 import textwrap
@@ -36,7 +35,6 @@ from custom_components.ecoflow_energy.const import (
     DOMAIN,
     MODE_ENHANCED,
     MODE_STANDARD,
-    STREAM_NUMBER_CONTROLS,
     STREAM_NUMBERS,
 )
 from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
@@ -55,26 +53,6 @@ CHARGE = "stream_charge_limit"
 DISCHARGE = "stream_discharge_limit"
 LIMIT_KEYS = (CHARGE, DISCHARGE)
 REPORTED = {"max_charge_soc_pct": 95, "min_discharge_soc_pct": 20}
-
-
-def admit_bk11_soc_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Admit the two limits on the BK11 row, as the table did in the betas.
-
-    The shipped row withholds them until a write with an Ultra as main unit is
-    confirmed, so the system-setting mechanism is tested through the one-word
-    return: `soc_limits` set again. The shipped state is tested in
-    `test_stream_ultra_soc_limits_withdrawn.py`, without this fixture.
-    """
-    monkeypatch.setitem(
-        STREAM_NUMBER_CONTROLS,
-        "BK11",
-        dataclasses.replace(STREAM_NUMBER_CONTROLS["BK11"], soc_limits=True),
-    )
-
-
-@pytest.fixture(autouse=True)
-def _bk11_row_admits_the_soc_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    admit_bk11_soc_limits(monkeypatch)
 
 
 def _device(prefix: str, index: int = 1) -> dict[str, Any]:

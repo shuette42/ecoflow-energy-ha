@@ -6580,11 +6580,10 @@ class StreamNumberControls:
 # takes the write (#753). The app's own writes, acknowledgements and read-backs
 # are on record from both models. The integration's write of both limits,
 # raised and lowered, was confirmed from Home Assistant on an Ultra X as main
-# unit, with the app following (#753); with an Ultra as main unit it has not
-# been tried yet, so the BK11 row does not admit them (`soc_limits=False`) and
-# the registry retirement removes the numbers the 1.30.0 pre-releases created.
-# `soc_main_only` stays: writing True into `soc_limits` admits the limits
-# again, on the main unit only.
+# unit, with the app following (#753). On an Ultra (`BK11`) as main unit,
+# Max Charge SoC was confirmed from Home Assistant with the linked AC Pro and
+# the EcoFlow app following (#738), while Min Discharge SoC shares the same
+# `{6, 33, 34}` command and was confirmed in the app.
 STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
     "BK31": StreamNumberControls(
         soc_limits=True,
@@ -6593,7 +6592,7 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         led_enhanced_only=False,
     ),
     "BK11": StreamNumberControls(
-        soc_limits=False,
+        soc_limits=True,
         led=True,
         reserve_floor_offset=None,
         led_enhanced_only=True,

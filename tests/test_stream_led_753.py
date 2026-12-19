@@ -83,29 +83,11 @@ class TestBk61Write:
 
 
 class TestGate:
-    @pytest.mark.parametrize(
-        ("prefix", "keys"),
-        [
-            ("BK11", ("led_brightness",)),
-            (
-                "BK61",
-                ("led_brightness", "stream_charge_limit", "stream_discharge_limit"),
-            ),
-        ],
-    )
-    def test_led_and_limits_are_enhanced_mode_only(
-        self, prefix: str, keys: tuple[str, ...]
-    ) -> None:
+    @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
+    def test_led_and_limits_are_enhanced_mode_only(self, prefix: str) -> None:
         sn = f"{prefix}TEST00000001"
-        for key in keys:
+        for key in ("led_brightness", "stream_charge_limit", "stream_discharge_limit"):
             assert stream_number_allowed(sn, key), key
-            assert not stream_number_allowed(sn, key, enhanced_mode=False), key
-
-    def test_the_ultra_limits_are_withheld_in_both_modes(self) -> None:
-        """The BK11 row withholds the limits until a write on an Ultra as main works."""
-        sn = "BK11TEST00000001"
-        for key in ("stream_charge_limit", "stream_discharge_limit"):
-            assert not stream_number_allowed(sn, key), key
             assert not stream_number_allowed(sn, key, enhanced_mode=False), key
 
     def test_the_ultra_reserve_stays_out(self) -> None:

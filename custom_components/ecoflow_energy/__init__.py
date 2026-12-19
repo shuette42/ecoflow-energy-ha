@@ -46,7 +46,6 @@ from .const import (
     get_device_type,
     raw_capture_window_open,
     requires_enhanced_mode,
-    stream_number_controls,
     stream_reserve_floor_offset,
 )
 from .coordinator import EcoFlowDeviceCoordinator
@@ -306,7 +305,7 @@ def _is_stream_outside_control_gate(serial: str) -> bool:
     Asks the reserve's own predicate (`stream_reserve_floor_offset`), so the
     retirement moves with it instead of holding a second list of prefixes.
     Having a row in STREAM_NUMBER_CONTROLS is not enough: the BK11 row admits
-    the LED alone and still retires the old reserve number.
+    the LED and the two SoC limits and still retires the old reserve number.
     The BK61 row carries a reserve offset (`reserve_single_only`), so its
     reserve number is not retired here: whether a unit may have one depends on
     the entry's composition, known at runtime only (`stream_reserve_single_unit`).
@@ -351,28 +350,6 @@ def _is_ocean2(serial: str) -> bool:
     return get_device_type("", serial) == DEVICE_TYPE_OCEAN2
 
 
-# The Max Charge SoC and Min Discharge SoC numbers of a Stream Ultra (BK11)
-# as main unit, offered by the 1.30.0 pre-releases only. Their write with an
-# Ultra as main unit has not been tried yet (#753). The read-only SoC sensors
-# share the unique ids, so the domain is what keeps those.
-_STREAM_WITHDRAWN_SOC_LIMIT_KEYS_BY_DOMAIN: dict[str, frozenset[str]] = {
-    "number": frozenset({"stream_charge_limit", "stream_discharge_limit"}),
-}
-
-
-def _is_stream_without_soc_limits(serial: str) -> bool:
-    """Return True for a Stream serial whose table row withholds the SoC limits.
-
-    Reads the row (`StreamNumberControls.soc_limits`), so the retirement stops
-    by itself when the row admits the limits again: no list of models, no row
-    to delete. A prefix without a row is not matched, it never had the numbers.
-    """
-    if get_device_type("", serial) != DEVICE_TYPE_STREAM:
-        return False
-    row = stream_number_controls(serial)
-    return row is not None and not row.soc_limits
-
-
 # One row per retired-entity generation: a serial matcher paired with the
 # platform/key pairs that generation's retirement removes. Table-driven so the
 # next retirement is one more row rather than a near-duplicate helper.
@@ -384,7 +361,6 @@ _RETIRED_KEYS_BY_SERIAL: tuple[
     (_is_stream_outside_control_gate, _STREAM_UNGATED_RESERVE_KEYS_BY_DOMAIN),
     (_is_stream_micro_bk02, _BK02_RETIRED_KEYS_BY_DOMAIN),
     (_is_ocean2, _OCEAN2_POWER_SAVING_CONTROL_KEYS_BY_DOMAIN),
-    (_is_stream_without_soc_limits, _STREAM_WITHDRAWN_SOC_LIMIT_KEYS_BY_DOMAIN),
 )
 
 
@@ -414,8 +390,8 @@ def _async_remove_retired_platform_entities(
     the WAVE 3 (AC71) sensors and running flag replaced by controls under the
     same keys, the Backup Reserve number of the Streams outside the write
     gate, the battery, outlet and house-flow entities a Stream Micro `BK02`
-    once got, the Ocean 2 power saving controls of the 1.30.0 pre-releases and
-    the two SoC limit numbers of a Stream Ultra (see `_RETIRED_KEYS_BY_SERIAL`).
+    once got and the Ocean 2 power saving controls of the 1.30.0 pre-releases
+    (see `_RETIRED_KEYS_BY_SERIAL`).
     """
     registry = er.async_get(hass)
     for existing in er.async_entries_for_config_entry(registry, entry.entry_id):

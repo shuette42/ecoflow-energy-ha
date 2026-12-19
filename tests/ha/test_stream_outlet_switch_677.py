@@ -151,10 +151,14 @@ class TestSwitchSetup:
 
 
 class TestBk31OnlyControlsStayOff:
-    def test_bk11_gets_the_led_but_no_limits_and_no_reserve(self) -> None:
-        """The LED alone since #753; the limits wait for a write on an Ultra as main."""
+    def test_bk11_gets_the_led_and_the_two_limits_but_no_reserve(self) -> None:
+        """No Backup Reserve for the BK11; the LED and the limits since #753."""
         defs = _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK11"))
-        assert {d.key for d in defs} == {"led_brightness"}
+        assert {d.key for d in defs} == {
+            "led_brightness",
+            "stream_charge_limit",
+            "stream_discharge_limit",
+        }
 
     def test_bk31_numbers_are_unchanged(self) -> None:
         assert _get_number_defs(DEVICE_TYPE_STREAM, _sn("BK31"))
