@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Temp. batterie d'extension 1"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "SoH batterie d'extension 1"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Cycles batterie d'extension 1"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "SOC batterie d'extension 2"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Temp. batterie d'extension 2"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "SoH batterie d'extension 2"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Cycles batterie d'extension 2"
+      },
       "inv_out_temp_c": {
         "name": "Temp. onduleur"
       },
@@ -4225,6 +4243,9 @@
     },
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Le mode intelligent nécessite une heure de départ et un objectif de charge ; réglez-les dans l'application EcoFlow."
+    },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "La wallbox n'a pas encore signalé le réglage actuel nécessaire pour ce mode. Attendez la prochaine mise à jour et réessayez."
     },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} n'est pas un mode de charge signalé par cette wallbox."

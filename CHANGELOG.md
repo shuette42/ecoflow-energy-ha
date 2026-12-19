@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.31.0] - 2026-12-19
+
+### Added
+
+- PowerPulse 2 (`C376`), Enhanced Mode: the Wallbox Charging Mode select (`Fast charging`, `Solar Mode`, `Custom`, `Smart Mode`) now also appears on standalone installations without a PowerOcean, including setups alongside an Ocean 2. `Fast charging`, `Solar Mode` and `Custom` write directly to the wallbox and confirm on its own heartbeat report within 20 seconds, preserving the wallbox's current setting (`Custom`) and solar continuous-charging settings (`Solar Mode`). `Smart Mode` stays display-only and continues to require the EcoFlow app. Coupled PowerOcean setups, the phase setting select, `C374` and `C371` standalone setups are unchanged. (Discussion #861)
+- STREAM 5000 (`ES21`) and STREAM AC 5000 (`ES22`), Enhanced Mode: Expansion Battery 2 SOC and Expansion Battery 2 Temp sensors (enabled once reported), plus disabled-by-default diagnostic sensors for Expansion Battery 1 and 2 SOH, Expansion Battery 1 and 2 Cycles (created once reported) and Battery Packs Online. Thanks to @napalmz for the two-expansion-pack recording and screenshots. (Discussion #867)
+
 ## [1.30.0] - 2026-12-09
 
 ### Added

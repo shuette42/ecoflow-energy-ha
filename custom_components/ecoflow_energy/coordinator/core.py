@@ -480,6 +480,9 @@ class EcoFlowDeviceCoordinator(
         # report plus a mode of another. The work mode in it is a name
         # (fast, solar, custom, smart), the same words the heartbeat uses.
         self._settings_report: tuple[float, dict[str, Any]] | None = None
+        # Standalone PowerPulse 2 HeartBeat field 62 (keep_charging_en,
+        # keep_charging_current_da) snapshot, popped before `_device_data`.
+        self._powerpulse_solar_mode_param: tuple[int, int] | None = None
         # #495: the settings writes that wait behind each other. `_settings_calls`
         # lists the calls in flight, ticket -> write target (the action): a call
         # whose ticket is gone was replaced by a newer call for the same target

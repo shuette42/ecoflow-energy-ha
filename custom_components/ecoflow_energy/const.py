@@ -263,6 +263,9 @@ POWERPULSE2_MAX_CURRENT_WINDOW_S: float = 20.0
 # same generous Home Assistant service-call allowance as the maximum-current
 # window above, for the same reason - not a measured worst case.
 POWERPULSE2_CHARGE_CURRENT_WINDOW_S: float = 20.0
+# Standalone PowerPulse 2 charging-mode confirmation window (2/81 -> 2/33).
+# Observed read-back is < 0.5 s; 20 s matches the other PowerPulse 2 windows.
+POWERPULSE2_STANDALONE_CHARGE_MODE_WINDOW_S: float = 20.0
 # PLAN-190: the confirmation window for a PowerGlow heating rod write. The rod
 # reports the new value on its next 212/8 report; the read-back measured 0.5 to
 # 5.1 s over the recorded writes, so 20 s leaves the same generous Home
@@ -852,6 +855,10 @@ class EcoFlowSelectDef:
     accessory: bool = False
     # Same meaning as on the number definition ("config" or "diagnostic").
     entity_category: str | None = None
+    # Which PowerPulse 2 write route exposes this select: "sibling" (via a
+    # coupled PowerOcean), "own" (standalone wallbox channel), or None (both,
+    # subject to variant capability checks).
+    powerpulse_route: Literal["sibling", "own"] | None = None
 
 
 # =====================================================================
@@ -5927,6 +5934,86 @@ STREAMAC5000_SENSORS: list[EcoFlowSensorDef] = [
         accessory=True,
     ),
     EcoFlowSensorDef(
+        "expansion_batt_1_soh_pct",
+        "Expansion Battery 1 SOH",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery-heart-variant",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "expansion_batt_1_cycles",
+        "Expansion Battery 1 Cycles",
+        None,
+        None,
+        "total_increasing",
+        "mdi:counter",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        accessory=True,
+    ),
+    # Keep the system SoC as the battery-class sensor on the device card.
+    EcoFlowSensorDef(
+        "expansion_batt_2_soc_pct",
+        "Expansion Battery 2 SOC",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery",
+        suggested_display_precision=0,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "expansion_batt_2_temp_c",
+        "Expansion Battery 2 Temp",
+        "°C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        suggested_display_precision=0,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "expansion_batt_2_soh_pct",
+        "Expansion Battery 2 SOH",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery-heart-variant",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "expansion_batt_2_cycles",
+        "Expansion Battery 2 Cycles",
+        None,
+        None,
+        "total_increasing",
+        "mdi:counter",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+        accessory=True,
+    ),
+    EcoFlowSensorDef(
+        "ems_bp_alive_num",
+        "Battery Packs Online",
+        None,
+        None,
+        "measurement",
+        "mdi:battery-check",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
         "batt_max_cell_temp_c",
         "Max Cell Temp",
         "°C",
@@ -6646,6 +6733,12 @@ def powerpulse_control_allowed(device_sn: str, key: str) -> bool:
     if row is None:
         return False
     return row.settings_controls or key not in POWERPULSE2_SETTINGS_CONTROL_KEYS
+
+
+def powerpulse_own_charge_mode_allowed(device_sn: str) -> bool:
+    """Return whether this PowerPulse 2 variant may write mode on its own channel."""
+    row = powerpulse_controls(device_sn)
+    return row is not None and row.own_route and row.own_charge_mode
 
 
 def supports_stream_ac5000_controls(device_sn: str) -> bool:
@@ -11395,6 +11488,7 @@ POWERPULSE2_SELECTS: list[EcoFlowSelectDef] = [
             wire: option for option, wire in POWERPULSE2_PHASE_SETTING_WIRE.items()
         },
         accessory=True,
+        powerpulse_route="sibling",
     ),
 ]
 

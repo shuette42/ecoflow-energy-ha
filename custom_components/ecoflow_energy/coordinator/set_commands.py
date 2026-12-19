@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import json
 import logging
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -39,9 +40,11 @@ from ..const import (
     POWERPULSE2_SETTINGS_FRESH_WAIT_S,
     POWERPULSE2_SETTINGS_MAX_AGE_S,
     POWERPULSE2_SETTINGS_WINDOW_S,
+    POWERPULSE2_STANDALONE_CHARGE_MODE_WINDOW_S,
     STREAM_MAIN_SOC_BOUNDS,
     ocean2_controls,
     powerpulse_control_allowed,
+    powerpulse_own_charge_mode_allowed,
     stream_number_controls,
 )
 from ..ecoflow.const import (
@@ -3051,7 +3054,10 @@ class SetCommandsMixin(_Base):
         heartbeat can confirm it only while no settings report from the last
         ten seconds (`POWERPULSE2_SETTINGS_MAX_AGE_S`) owns the key.
         """
-        from ..ecoflow.energy_stream import build_powerpulse_param_set_mode_payload
+        from ..ecoflow.energy_stream import (
+            build_powerpulse_param_set_mode_payload,
+            build_powerpulse_standalone_mode_ctrl_payload,
+        )
         from .core import PendingDeviceWrite
 
         async with self._pending_write_lock:
@@ -3088,53 +3094,110 @@ class SetCommandsMixin(_Base):
                     translation_key="powerpulse_sibling_missing",
                 )
             if route == "own":
-                # The write path on the wallbox's own channel is unevidenced
-                # (PLAN-147 decision 2, the same reasoning
-                # async_set_powerpulse_max_current gives) - no recording
-                # shows the app doing this without a PowerOcean in the loop.
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="powerpulse_charge_mode_needs_powerocean",
-                )
-            sibling = self.powerocean_sibling()
-            if sibling is None:
-                # Unreachable within one event-loop tick: same guard as
-                # `async_set_powerpulse_max_current` above.
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="powerpulse_action_not_delivered",
-                )
-            sibling_mqtt = sibling._mqtt_client
-            if sibling_mqtt is None or not sibling_mqtt.is_connected():
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="powerpulse_sibling_offline",
-                )
-            dev_addr = self._device_data.get("ev_charger_dev_addr")
-            dev_sn = self._device_data.get("ev_charger_sn")
-            if (
-                not isinstance(dev_addr, int)
-                or not isinstance(dev_sn, str)
-                or len(dev_sn) != 16
-            ):
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="powerpulse_descriptor_missing",
-                )
-            work_mode = POWERPULSE2_CHARGE_MODE_WIRE[option]
-            try:
-                payload = build_powerpulse_param_set_mode_payload(
-                    work_mode, dev_addr, dev_sn, sibling.device_sn
-                )
-            except ValueError:
-                # The option and its wire value are already validated above;
-                # a ValueError here can only be a malformed serial
-                # (dev_sn/sibling.device_sn) - the same failure mode as the
-                # descriptor check just above.
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="powerpulse_descriptor_missing",
-                ) from None
+                if not powerpulse_own_charge_mode_allowed(self.device_sn):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="powerpulse_charge_mode_needs_powerocean",
+                    )
+                if self._mqtt_client is None or not self._mqtt_client.is_connected():
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="powerpulse_own_channel_offline",
+                    )
+                if option == "fast":
+                    payload = build_powerpulse_standalone_mode_ctrl_payload(
+                        "fast", self.device_sn
+                    )
+                elif option == "custom":
+                    raw_current = self._device_data.get("ev_charge_current_a")
+                    if (
+                        not isinstance(raw_current, (int, float))
+                        or isinstance(raw_current, bool)
+                        or not math.isfinite(raw_current)
+                    ):
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="powerpulse_charge_mode_state_missing",
+                        )
+                    current_a = round(raw_current)
+                    low, high = self._powerpulse_current_range_a()
+                    if not (low <= current_a <= high):
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="powerpulse_charge_mode_state_missing",
+                        )
+                    payload = build_powerpulse_standalone_mode_ctrl_payload(
+                        "custom", self.device_sn, current_a=current_a
+                    )
+                else:
+                    solar_param = self._powerpulse_solar_mode_param
+                    if solar_param is None:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="powerpulse_charge_mode_state_missing",
+                        )
+                    keep_charging_en, solar_current_da = solar_param
+                    low_a, high_a = self._powerpulse_solar_min_range_a()
+                    if (
+                        type(keep_charging_en) is not int
+                        or keep_charging_en not in (0, 1)
+                        or type(solar_current_da) is not int
+                        or not (low_a * 10 <= solar_current_da <= high_a * 10)
+                    ):
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN,
+                            translation_key="powerpulse_charge_mode_state_missing",
+                        )
+                    payload = build_powerpulse_standalone_mode_ctrl_payload(
+                        "solar",
+                        self.device_sn,
+                        keep_charging_en=keep_charging_en,
+                        solar_current_da=solar_current_da,
+                    )
+                target = self
+                timeout_s = POWERPULSE2_STANDALONE_CHARGE_MODE_WINDOW_S
+            else:
+                sibling = self.powerocean_sibling()
+                if sibling is None:
+                    # Unreachable within one event-loop tick: same guard as
+                    # `async_set_powerpulse_max_current` above.
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="powerpulse_action_not_delivered",
+                    )
+                sibling_mqtt = sibling._mqtt_client
+                if sibling_mqtt is None or not sibling_mqtt.is_connected():
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="powerpulse_sibling_offline",
+                    )
+                dev_addr = self._device_data.get("ev_charger_dev_addr")
+                dev_sn = self._device_data.get("ev_charger_sn")
+                if (
+                    not isinstance(dev_addr, int)
+                    or not isinstance(dev_sn, str)
+                    or len(dev_sn) != 16
+                ):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="powerpulse_descriptor_missing",
+                    )
+                work_mode = POWERPULSE2_CHARGE_MODE_WIRE[option]
+                try:
+                    payload = build_powerpulse_param_set_mode_payload(
+                        work_mode, dev_addr, dev_sn, sibling.device_sn
+                    )
+                except ValueError:
+                    # The option and its wire value are already validated above;
+                    # a ValueError here can only be a malformed serial
+                    # (dev_sn/sibling.device_sn) - the same failure mode as the
+                    # descriptor check just above.
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="powerpulse_descriptor_missing",
+                    ) from None
+                target = sibling
+                timeout_s = self._settings_limits()[1]
             future: asyncio.Future[str | float] = self.hass.loop.create_future()
             record = PendingDeviceWrite(
                 action="charge_mode",
@@ -3148,7 +3211,7 @@ class SetCommandsMixin(_Base):
             # every exit in the `finally` below.
             self._pending_write = record
             try:
-                delivered = await sibling.async_send_proto_set_command(
+                delivered = await target.async_send_proto_set_command(
                     payload, "powerpulse_charge_mode"
                 )
                 # A report during the publish wait settles the write.
@@ -3163,7 +3226,7 @@ class SetCommandsMixin(_Base):
                 raise
 
         try:
-            confirmed_value = await asyncio.wait_for(future, self._settings_limits()[1])
+            confirmed_value = await asyncio.wait_for(future, timeout_s)
         except TimeoutError:
             last_reported = self._device_data.get("ev_charge_mode")
             self._log_event("powerpulse_charge_mode_unconfirmed", str(last_reported))

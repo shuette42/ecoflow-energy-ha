@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Batterietemperatur Erweiterungsbatterie 1"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "Batteriezustand (SOH) Erweiterungsbatterie 1"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Batteriezyklen Erweiterungsbatterie 1"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "Batterieladezustand Erweiterungsbatterie 2"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Batterietemperatur Erweiterungsbatterie 2"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "Batteriezustand (SOH) Erweiterungsbatterie 2"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Batteriezyklen Erweiterungsbatterie 2"
+      },
       "inv_out_temp_c": {
         "name": "Wechselrichtertemperatur"
       },
@@ -4225,6 +4243,9 @@
     },
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Der Smart Modus braucht eine Abfahrtszeit und ein Ladeziel; das wird in der EcoFlow-App eingestellt."
+    },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "Die Wallbox hat die aktuelle Einstellung für diesen Modus noch nicht gemeldet. Bitte warte auf die nächste Meldung und versuche es erneut."
     },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} ist kein Lademodus, den diese Wallbox meldet."

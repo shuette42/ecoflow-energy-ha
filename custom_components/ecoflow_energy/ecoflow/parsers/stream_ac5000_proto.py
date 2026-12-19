@@ -54,10 +54,12 @@ Data shape:
   the coordinator keyed by serial: see `_decode_pv_entry`.
 
 The own-pack BMS keys come only from ``32/50`` with ``num`` 0. Expansion
-SoC comes from ``f38.1[1].1`` and defaults to zero when the entry carries
-capacity in ``.5`` and omits SoC. Expansion temperature comes only from
-``32/50`` with ``num`` 1 (#751). The first ``f38.1`` entry, ``f38.1.3``
-and ``f44`` publish no readings.
+SoC for packs 1 and 2 comes from ``f38.1[1].1`` and ``f38.1[2].1``,
+defaulting to zero when an entry carries capacity in ``.5`` and omits SoC;
+``len(f38.1)`` gives ``ems_bp_alive_num``. Expansion temperature (``f9``),
+cycles (``f14``) and state of health (``f15``) come only from ``32/50``
+with ``num`` 1 or 2 (#751, Discussion #867). The first ``f38.1`` entry,
+``f38.1.3`` and ``f44`` publish no readings.
 
 Not mapped: ``f50.1.4`` latches at rest (see the field map) and only lends
 its sign to the unsigned per-unit ``f54.1.4``. The scheduled charge power
@@ -89,7 +91,9 @@ _CMD_TELEMETRY = (254, 39)
 _BMS_HEARTBEAT = (32, 50)
 _BMS_PACK_NUM_FIELD = 1
 _EXPANSION_TEMP_FIELD = 9
-_MAX_EXPANSION_PACK = 1  # Only pack 1 has an app reading to compare (#751).
+_EXPANSION_CYCLES_FIELD = 14
+_EXPANSION_SOH_FIELD = 15
+_MAX_EXPANSION_PACK = 2  # Packs 1 and 2 observed on ES21 (#751, Discussion #867).
 # `f54` holds one `.1` entry per linked unit: `.1` the unit serial, `.2` its
 # state of charge in percent, `.4` its battery power in half-watts.
 _UNIT_BLOCK_FIELD = 54
@@ -1518,12 +1522,23 @@ def _read_expansion_heartbeat(
 ) -> dict[str, int]:
     if not 1 <= num <= _MAX_EXPANSION_PACK:
         return {}
-    for number, wire_type, raw in reversed(fields):
-        if number == _EXPANSION_TEMP_FIELD and wire_type == 0:
+    decoded: dict[str, int] = {}
+    for number, wire_type, raw in fields:
+        if wire_type != 0:
+            continue
+        if number == _EXPANSION_TEMP_FIELD:
             value = _decode_scalar(0, raw, _TYPE_INT)
             if isinstance(value, int):
-                return {f"expansion_batt_{num}_temp_c": value}
-    return {}
+                decoded[f"expansion_batt_{num}_temp_c"] = value
+        elif number == _EXPANSION_CYCLES_FIELD:
+            value = _decode_scalar(0, raw, _TYPE_INT)
+            if isinstance(value, int) and value >= 0:
+                decoded[f"expansion_batt_{num}_cycles"] = value
+        elif number == _EXPANSION_SOH_FIELD:
+            value = _decode_scalar(0, raw, _TYPE_INT)
+            if isinstance(value, int) and 0 <= value <= 100:
+                decoded[f"expansion_batt_{num}_soh_pct"] = value
+    return decoded
 
 
 def _serial_text(value: bytes) -> str | None:
@@ -1691,6 +1706,8 @@ def parse_stream_ac5000_message(
                     if by_serial:
                         decoded[UNIT_PV_BY_SN_KEY] = by_serial
                 pack_blocks = decoded.pop("_pack_blocks", [])
+                if pack_blocks:
+                    decoded["ems_bp_alive_num"] = len(pack_blocks)
                 for i, block in enumerate(pack_blocks[1 : _MAX_EXPANSION_PACK + 1], 1):
                     pack: dict[str, Any] = {}
                     try:

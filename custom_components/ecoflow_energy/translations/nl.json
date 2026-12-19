@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Uitbreidingsbatterij 1 temperatuur"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "Uitbreidingsbatterij 1 SoH"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Uitbreidingsbatterij 1 cycli"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "Uitbreidingsbatterij 2 SOC"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Uitbreidingsbatterij 2 temperatuur"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "Uitbreidingsbatterij 2 SoH"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Uitbreidingsbatterij 2 cycli"
+      },
       "inv_out_temp_c": {
         "name": "Omvormertemperatuur"
       },
@@ -4225,6 +4243,9 @@
     },
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Smart-modus heeft een vertrektijd en een laaddoel nodig; stel deze modus in via de EcoFlow-app."
+    },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "De laadpaal heeft de huidige instelling die nodig is voor deze modus nog niet gemeld. Wacht op de volgende update en probeer het opnieuw."
     },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} is geen laadmodus die deze laadpaal meldt."

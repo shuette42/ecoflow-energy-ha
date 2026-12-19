@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Temperatura batteria di espansione 1"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "SoH batteria di espansione 1"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Cicli batteria di espansione 1"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "SOC batteria di espansione 2"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Temperatura batteria di espansione 2"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "SoH batteria di espansione 2"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Cicli batteria di espansione 2"
+      },
       "inv_out_temp_c": {
         "name": "Temperatura inverter"
       },
@@ -4225,6 +4243,9 @@
     },
     "powerpulse_charge_mode_smart_in_app": {
       "message": "La modalità smart richiede un orario di partenza e un obiettivo di ricarica; impostali nell'app EcoFlow."
+    },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "La wallbox non ha ancora riportato l'impostazione corrente necessaria per questa modalità. Attendi il prossimo aggiornamento e riprova."
     },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} non è una modalità di ricarica riportata da questa wallbox."

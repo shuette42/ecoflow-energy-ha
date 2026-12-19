@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Temp. dodatkowej baterii 1"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "SoH dodatkowej baterii 1"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Cykle dodatkowej baterii 1"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "SOC dodatkowej baterii 2"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Temp. dodatkowej baterii 2"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "SoH dodatkowej baterii 2"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Cykle dodatkowej baterii 2"
+      },
       "inv_out_temp_c": {
         "name": "Temp. falownika"
       },
@@ -4225,6 +4243,9 @@
     },
     "powerpulse_charge_mode_smart_in_app": {
       "message": "Tryb inteligentny wymaga godziny odjazdu i celu ładowania; ustaw je w aplikacji EcoFlow."
+    },
+    "powerpulse_charge_mode_state_missing": {
+      "message": "Wallbox nie zgłosił jeszcze bieżącego ustawienia wymaganego dla tego trybu. Poczekaj na kolejną aktualizację i spróbuj ponownie."
     },
     "powerpulse_charge_mode_unknown": {
       "message": "{option} nie jest trybem ładowania zgłaszanym przez ten wallbox."

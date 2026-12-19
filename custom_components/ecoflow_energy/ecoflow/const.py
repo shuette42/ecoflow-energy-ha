@@ -92,6 +92,10 @@ POWERPULSE2_DISPLAY_SWITCH_KEYS: frozenset[str] = frozenset(
 # to the form a report used.
 POWERPULSE2_DISPLAY_BLOCK_LENGTHS: tuple[int, ...] = (6, 32)
 POWERPULSE2_DISPLAY_BLOCK_LEN_KEY = "_display_block_len"
+# Internal parser-to-coordinator hand-off key for HeartBeat field 62
+# (SolarModeParameter: keep_charging_en, keep_charging_current_da).
+# Popped before `_device_data` so it never reaches entities or diagnostics.
+POWERPULSE2_SOLAR_MODE_PARAM_KEY = "_solar_mode_param"
 
 
 def powerpulse2_display_value_valid(key: str, value: Any) -> bool:
