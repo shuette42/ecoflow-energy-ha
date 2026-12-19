@@ -428,6 +428,12 @@ _SN_PREFIX_MAP = {
     # (254/25) both decode, and grid/PV/battery close the panel's own power
     # balance exactly on multiple frames.
     "HR61": DEVICE_TYPE_SMART_PANEL_40,
+    # OCEAN Smart Panel paired with a US OCEAN Pro (`HR62`). Its 254/21
+    # property push uses the HR61 panel's field layout: a captured frame decodes
+    # grid L1/L2, the system totals and circuit blocks 33-40 (four two-pole
+    # circuits) on the HR61 table unchanged, and the solar circuit pair matches
+    # the system PV total, so it routes to the same parser.
+    "HR62": DEVICE_TYPE_SMART_PANEL_40,
     # OCEAN Pro inverter and battery (#427). Mapped from two recordings of a
     # live installation (52 frames plus a second day): the panel's six system
     # figures decode on the shared 254/21 table and the pack heartbeat on
@@ -484,6 +490,7 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     "RE42": "Ocean 2",
     "RE43": "Ocean 2 Plus",
     "HR61": "OCEAN Smart Electrical Panel 40",
+    "HR62": "OCEAN Smart Panel",
     # The name the EcoFlow app shows for the unit (owner screenshots on #427).
     "HR51": "OCEAN Pro",
     "Y711": "DELTA Pro Ultra",
