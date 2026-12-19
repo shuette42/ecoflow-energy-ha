@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Temp. batterie d'extension 1"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "SoH batterie d'extension 1"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Cycles batterie d'extension 1"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "SOC batterie d'extension 2"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Temp. batterie d'extension 2"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "SoH batterie d'extension 2"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Cycles batterie d'extension 2"
+      },
       "inv_out_temp_c": {
         "name": "Temp. onduleur"
       },

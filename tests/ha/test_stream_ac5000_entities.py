@@ -95,6 +95,12 @@ ACCESSORY_KEYS = {
     "grid_phase_c_current_a",
     "expansion_batt_1_soc_pct",
     "expansion_batt_1_temp_c",
+    "expansion_batt_1_soh_pct",
+    "expansion_batt_1_cycles",
+    "expansion_batt_2_soc_pct",
+    "expansion_batt_2_temp_c",
+    "expansion_batt_2_soh_pct",
+    "expansion_batt_2_cycles",
 }
 
 
@@ -407,8 +413,9 @@ class TestStreamAC5000Definitions:
         # charge/discharge split and the two kWh counters integrating it, 64
         # since AC Grid Connection Power (`f50.1.7`), 65 since Scheduled Tasks
         # (#681).
-        # 66 since Third-Party Solar Energy for the Dual CT solar clamp (#596).
-        assert len(STREAMAC5000_SENSORS) == 70
+        # 66 since Third-Party Solar Energy for the Dual CT solar clamp (#596),
+        # 70 since #751, 77 since Discussion #867 (expansion pack 2 & diagnostics).
+        assert len(STREAMAC5000_SENSORS) == 77
         # 8 since the Dual CT solar clamp counter (#596).
         assert len(STREAMAC5000_POWER_TO_ENERGY) == 9
 

@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Uitbreidingsbatterij 1 temperatuur"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "Uitbreidingsbatterij 1 SoH"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Uitbreidingsbatterij 1 cycli"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "Uitbreidingsbatterij 2 SOC"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Uitbreidingsbatterij 2 temperatuur"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "Uitbreidingsbatterij 2 SoH"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Uitbreidingsbatterij 2 cycli"
+      },
       "inv_out_temp_c": {
         "name": "Omvormertemperatuur"
       },

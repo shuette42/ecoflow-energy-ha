@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Batterietemperatur Erweiterungsbatterie 1"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "Batteriezustand (SOH) Erweiterungsbatterie 1"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Batteriezyklen Erweiterungsbatterie 1"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "Batterieladezustand Erweiterungsbatterie 2"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Batterietemperatur Erweiterungsbatterie 2"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "Batteriezustand (SOH) Erweiterungsbatterie 2"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Batteriezyklen Erweiterungsbatterie 2"
+      },
       "inv_out_temp_c": {
         "name": "Wechselrichtertemperatur"
       },

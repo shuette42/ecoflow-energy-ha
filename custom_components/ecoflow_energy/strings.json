@@ -797,6 +797,24 @@
       "expansion_batt_1_temp_c": {
         "name": "Expansion Battery 1 Temp"
       },
+      "expansion_batt_1_soh_pct": {
+        "name": "Expansion Battery 1 SOH"
+      },
+      "expansion_batt_1_cycles": {
+        "name": "Expansion Battery 1 Cycles"
+      },
+      "expansion_batt_2_soc_pct": {
+        "name": "Expansion Battery 2 SOC"
+      },
+      "expansion_batt_2_temp_c": {
+        "name": "Expansion Battery 2 Temp"
+      },
+      "expansion_batt_2_soh_pct": {
+        "name": "Expansion Battery 2 SOH"
+      },
+      "expansion_batt_2_cycles": {
+        "name": "Expansion Battery 2 Cycles"
+      },
       "inv_out_temp_c": {
         "name": "Inverter Temp"
       },
