@@ -42,7 +42,6 @@ from .test_stream_system_soc_limits_entities_753 import (
     _platform,
     _set_value,
     _state,
-    admit_bk11_soc_limits,
 )
 
 REPORTED = {
@@ -408,10 +407,6 @@ def _custom(enable_custom_integrations: Any) -> None:
 class TestWholeNumbers:
     """A new control refuses a fraction, a shipped one keeps its rounding and
     shows what it sent (#753)."""
-
-    @pytest.fixture(autouse=True)
-    def _bk11_row_admits_the_soc_limits(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        admit_bk11_soc_limits(monkeypatch)
 
     @pytest.mark.parametrize("prefix", ["BK11", "BK61"])
     @pytest.mark.parametrize(("key", "value"), [(CHARGE, 90.5), (DISCHARGE, 15.5)])
