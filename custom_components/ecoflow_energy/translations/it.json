@@ -4172,8 +4172,8 @@
     "set_command_not_main_unit": {
       "message": "{entity} non è stato modificato - questa impostazione appartiene all'unità principale del sistema collegato, e questa unità al momento non si segnala come principale. Vedi Ruolo nel sistema collegato."
     },
-    "set_command_not_single_unit": {
-      "message": "{entity} non è stato modificato - la riserva di backup si può modificare solo su un singolo Stream Ultra X che è l'unico Stream in questa configurazione."
+    "set_command_reserve_blocked_by_stream5000": {
+      "message": "{entity} non è stato modificato - la riserva di backup di uno Stream Ultra X non si può modificare finché uno STREAM 5000 o STREAM AC 5000 è configurato in Home Assistant."
     },
     "set_command_once_task_date_passed": {
       "message": "{entity} non è stato attivato - questa attività singola è datata {date}. Attivare un'attività singola con una data così lontana nel passato ha terminato l'attività sul dispositivo invece di eseguirla. Crea di nuovo l'attività nell'app EcoFlow."

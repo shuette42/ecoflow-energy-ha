@@ -64,7 +64,7 @@ from ..ecoflow.const import (
 from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
 from ..ecoflow.stream_ac5000_commands import ChargeTaskMember
-from ..entity import as_known_int, stream_is_main, stream_reserve_single_unit
+from ..entity import as_known_int, stream_is_main, stream_reserve_bk_main
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -262,14 +262,15 @@ class StreamNotMainUnit(Exception):
     """
 
 
-class StreamReserveNotSingleUnit(Exception):
-    """A single-unit Backup Reserve was written on a unit that is no longer alone.
+class StreamReserveBlockedByStream5000(Exception):
+    """A Stream Ultra X Backup Reserve was written beside a STREAM 5000.
 
-    The reserve of a Stream Ultra X is offered to a lone unit only. The
-    number goes unavailable when a second Stream appears or the role drops,
-    but a service call can still reach it, so the write judges the unit again
-    at the moment it runs. Nothing was sent. Platforms translate it into
-    `raise_set_not_single_unit`.
+    The reserve of a Stream Ultra X is offered on the main unit of a BK-only
+    system. The number goes unavailable when a STREAM 5000 or STREAM AC 5000
+    shows up in Home Assistant (#561), but a service call can still reach it,
+    so the write judges the unit again at the moment it runs. Nothing was
+    sent. Platforms translate it into
+    `raise_set_reserve_blocked_by_stream5000`.
     """
 
 
@@ -1147,26 +1148,34 @@ class SetCommandsMixin(_Base):
     async def async_set_stream_backup_reserve(self, reserve_pct: int) -> bool:
         """Write Stream backup reserve without racing a grouped limit write.
 
-        A model whose row says `reserve_single_only` (Stream Ultra X) is
-        judged again under the lock, by the entry as it is now: the number
-        goes unavailable when a second Stream joins or the role drops, yet a
-        service call can still reach it, and nothing may be sent then. A
+        A model whose row says `reserve_bk_main_only` (Stream Ultra X) is
+        judged again under the lock: the number goes unavailable when the
+        role moves to another unit or a STREAM 5000 / AC 5000 shows up, yet
+        a service call can still reach it, and nothing may be sent then. A
         model without that flag takes no new check.
+
+        A teardown that began while the call waited sends nothing.
         """
         from ..ecoflow.energy_stream import build_stream_backup_reserve_payload
 
         async with self._device_config_lock:
+            if self._shutdown:
+                return False
             row = stream_number_controls(self.device_sn)
-            if (
-                row is not None
-                and row.reserve_single_only
-                and not stream_reserve_single_unit(self)
-            ):
-                _LOGGER.debug(
-                    "Stream backup reserve refused for %s: not a single unit",
-                    self.device_tag,
-                )
-                raise StreamReserveNotSingleUnit(self.device_tag)
+            if row is not None and row.reserve_bk_main_only:
+                if not stream_is_main(self):
+                    _LOGGER.debug(
+                        "Stream backup reserve refused for %s: not the main unit",
+                        self.device_tag,
+                    )
+                    raise StreamNotMainUnit(self.device_tag)
+                if not stream_reserve_bk_main(self):
+                    _LOGGER.debug(
+                        "Stream backup reserve refused for %s: "
+                        "STREAM 5000 / AC 5000 in Home Assistant",
+                        self.device_tag,
+                    )
+                    raise StreamReserveBlockedByStream5000(self.device_tag)
 
             payload = build_stream_backup_reserve_payload(reserve_pct, self.device_sn)
             if not await self.async_send_proto_set_command(
