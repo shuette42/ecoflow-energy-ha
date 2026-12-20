@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
+    CONF_DEVICES,
     DEVICE_TYPE_POWEROCEAN,
-    DEVICE_TYPE_STREAM,
     DEVICE_TYPE_STREAM_AC5000,
+    DEVICE_TYPE_UNKNOWN,
     DOMAIN,
     POWERPULSE1_CONTROL_KEYS,
     POWERPULSE1_SN_PREFIX,
+    get_device_type,
 )
 
 if TYPE_CHECKING:
@@ -50,22 +53,26 @@ def stream_is_main(coordinator: Any) -> bool:
     return (coordinator.data or {}).get("linked_system_role") == "main"
 
 
-def stream_reserve_single_unit(coordinator: Any) -> bool:
-    """Return whether this Stream unit stands alone, so its Backup Reserve is its own.
+def stream_reserve_bk_main(coordinator: Any) -> bool:
+    """Return whether this Stream unit may offer and write its Backup Reserve.
 
-    No field of the unit's own frames says "alone": a linked master reports
-    `main` as well, and a single unit carries a group id too. So two things
-    must hold together. The unit reports `main` on this connection, and no
-    config entry of this Home Assistant holds another Stream-family device: no
-    other BK battery unit or Stream Micro (`DEVICE_TYPE_STREAM`) and no STREAM
-    AC 5000. A Smart Meter and non-Stream devices do not count, nor does the
-    unit itself. A table that is gone (teardown) is not "alone".
+    For a model whose row says `reserve_bk_main_only` (Stream Ultra X). Two
+    things must hold together. The unit reports `main` on this connection
+    (`stream_is_main`): in a linked BK-only system the app writes the reserve
+    to the main unit only and the linked units follow (#865). And no config
+    entry of this Home Assistant holds a STREAM 5000 or STREAM AC 5000
+    (`DEVICE_TYPE_STREAM_AC5000`): there the app writes the reserve to the
+    5000 with another command, and the flat write on the Ultra X fell back
+    to 3 % with the reserve off (#561). Other BK units, a Stream Micro and a
+    Smart Meter are allowed. A table that is gone (teardown) is not allowed.
 
-    Known gap: members of a linked system that sit in another account, or in
-    an entry that loads later, are invisible here, so such a master passes
-    until the next update. The Backup Reserve of a linked system is a system
-    setting, which is why the number stays a beta control for the single
-    unit and every write is judged again.
+    Both the loaded coordinator tables and the persisted config entries are
+    read: an entry that is still in its first refresh, reloading or waiting
+    for a setup retry has published no table yet, yet its 5000 is just as
+    configured.
+
+    Known gap: a STREAM 5000 that sits in another EcoFlow account and is not
+    configured in this Home Assistant is invisible here.
     """
     if not stream_is_main(coordinator):
         return False
@@ -76,14 +83,47 @@ def stream_reserve_single_unit(coordinator: Any) -> bool:
     domain_data = hass.data.get(DOMAIN, {})
     if not isinstance(domain_data.get(entry.entry_id), dict):
         return False
-    return not any(
-        other is not coordinator
-        and getattr(other, "device_type", None)
-        in (DEVICE_TYPE_STREAM, DEVICE_TYPE_STREAM_AC5000)
+    if any(
+        getattr(other, "device_type", None) == DEVICE_TYPE_STREAM_AC5000
         for table in domain_data.values()
         if isinstance(table, dict)
         for other in table.values()
+    ):
+        return False
+    return not _stream5000_configured(hass)
+
+
+def _stream5000_configured(hass: Any) -> bool:
+    """Return whether any config entry of this domain lists a 5000.
+
+    Classified the way setup classifies a device (`__init__.py`): product
+    name and serial first, the stored type when that yields nothing.
+    """
+    async_entries = getattr(
+        getattr(hass, "config_entries", None), "async_entries", None
     )
+    if not callable(async_entries):
+        return False
+    entries = async_entries(DOMAIN)
+    if not isinstance(entries, (list, tuple)):
+        return False
+    for cfg_entry in entries:
+        data = getattr(cfg_entry, "data", None) or {}
+        devices = data.get(CONF_DEVICES, ()) if isinstance(data, Mapping) else ()
+        if not isinstance(devices, (list, tuple)):
+            continue
+        for device_info in devices:
+            if not isinstance(device_info, dict):
+                continue
+            device_type = get_device_type(
+                str(device_info.get("product_name") or ""),
+                str(device_info.get("sn") or ""),
+            )
+            if device_type == DEVICE_TYPE_UNKNOWN:
+                device_type = device_info.get("device_type", "")
+            if device_type == DEVICE_TYPE_STREAM_AC5000:
+                return True
+    return False
 
 
 def raise_set_failed(entity_id: str) -> NoReturn:
@@ -141,17 +181,16 @@ def raise_set_not_main_unit(entity_id: str) -> NoReturn:
     )
 
 
-def raise_set_not_single_unit(entity_id: str) -> NoReturn:
-    """Report a single-unit Backup Reserve written on a unit that is not alone.
+def raise_set_reserve_blocked_by_stream5000(entity_id: str) -> NoReturn:
+    """Report a Stream Ultra X Backup Reserve write refused beside a STREAM 5000.
 
-    Nothing was sent. The number is offered to a lone Stream Ultra X only; a
-    second Stream in the entry, or a role other than main, appeared after the
-    number was created, and the Backup Reserve of a linked system is a system
-    setting that one unit's number must not write.
+    Nothing was sent. A STREAM 5000 or STREAM AC 5000 is configured in this
+    Home Assistant (or the entry is being torn down), and in such a system
+    the reserve is not the Ultra X's to write (#561).
     """
     raise HomeAssistantError(
         translation_domain=DOMAIN,
-        translation_key="set_command_not_single_unit",
+        translation_key="set_command_reserve_blocked_by_stream5000",
         translation_placeholders={"entity": entity_id},
     )
 

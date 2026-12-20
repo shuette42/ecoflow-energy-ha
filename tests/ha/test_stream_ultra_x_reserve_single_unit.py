@@ -1,19 +1,23 @@
-"""Backup Reserve number of a single, unlinked Stream Ultra X (BK61), entity side.
+"""Backup Reserve number of a Stream Ultra X (BK61), single or linked BK-only.
 
-The number is offered to a lone unit only: the unit reports itself as main on
-this connection and the config entry holds no other Stream-family device (no BK
-battery unit, no Stream Micro, no STREAM AC 5000). A Smart Meter does not
-count. A linked master also reports main, so the role alone cannot tell the two
-apart; the entry's composition does (`stream_reserve_single_unit`).
+The number is offered while the unit reports itself as main on this
+connection and no config entry of this Home Assistant holds a STREAM 5000 or
+STREAM AC 5000 (`stream_reserve_bk_main`). Other BK units, a Stream Micro and a
+Smart Meter are allowed: in a linked BK-only system the app writes the reserve
+to the main unit alone and the reporting linked units follow (#865). Beside a STREAM
+5000 the same write fell back to 3 % with the reserve off (#561).
 
-Entry shapes follow three owner recordings, reduced to what the gate reads:
-an entry of one Smart Meter plus one Ultra X reporting main (the single unit),
-a system with an Ultra X master next to other Streams, and an Ultra X
-reporting secondary beside a STREAM AC 5000 and a Stream Micro.
+Entry shapes follow owner recordings, reduced to what the gate reads: one
+Smart Meter plus one Ultra X reporting main (the single unit), the #865
+five-unit system (two Ultra X, an Ultra, an AC Pro and a Micro), and an Ultra
+X beside a STREAM 5000.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -41,12 +45,19 @@ from custom_components.ecoflow_energy.const import (
 )
 from custom_components.ecoflow_energy.coordinator import (
     EcoFlowDeviceCoordinator,
-    StreamReserveNotSingleUnit,
+    StreamNotMainUnit,
+    StreamReserveBlockedByStream5000,
+)
+from custom_components.ecoflow_energy.ecoflow.energy_stream import (
+    build_stream_backup_reserve_payload,
+)
+from custom_components.ecoflow_energy.ecoflow.parsers.stream_proto import (
+    parse_stream_proto_message,
 )
 from custom_components.ecoflow_energy.ecoflow.proto.decoder import (
     decode_header_message,
 )
-from custom_components.ecoflow_energy.entity import stream_reserve_single_unit
+from custom_components.ecoflow_energy.entity import stream_reserve_bk_main
 from custom_components.ecoflow_energy.number import EcoFlowNumber, _get_number_defs
 from custom_components.ecoflow_energy.number import async_setup_entry as number_setup
 
@@ -57,11 +68,29 @@ RESERVE = "backup_reserve"
 STREAM = DEVICE_TYPE_STREAM
 AC5000 = DEVICE_TYPE_STREAM_AC5000
 METER = DEVICE_TYPE_SMART_METER
+BLOCKED = "set_command_reserve_blocked_by_stream5000"
+NOT_MAIN = "set_command_not_main_unit"
+
+FIXTURE = (
+    Path(__file__).parent.parent
+    / "fixtures"
+    / "stream"
+    / "bk61_linked_backup_reserve_865.json"
+)
 
 # (serial prefix, device type, reported role or None for "not reported yet")
 Unit = tuple[str, str, str | None]
 
 SINGLE = [("BK21", METER, None), ("BK61", STREAM, "main")]
+
+# The #865 system: index 1 is the Ultra X main, index 3 the second Ultra X.
+LINKED: list[Unit] = [
+    ("BK01", STREAM, None),
+    ("BK61", STREAM, "main"),
+    ("BK11", STREAM, "secondary"),
+    ("BK61", STREAM, "secondary"),
+    ("BK31", STREAM, "not_leading"),
+]
 
 
 def _serial(prefix: str, index: int) -> str:
@@ -136,6 +165,10 @@ def _reserves(created: list[Any]) -> list[EcoFlowNumber]:
     ]
 
 
+def _reserve_of(created: list[Any], serial: str) -> list[EcoFlowNumber]:
+    return [e for e in _reserves(created) if e.unique_id == f"{serial}_{RESERVE}"]
+
+
 async def _report(
     hass: HomeAssistant, coordinator: EcoFlowDeviceCoordinator, role: str | None
 ) -> None:
@@ -144,85 +177,147 @@ async def _report(
     await hass.async_block_till_done()
 
 
+def _device(prefix: str, device_type: str, index: int = 9) -> dict[str, Any]:
+    return {
+        "sn": _serial(prefix, index),
+        "name": "Late unit",
+        "product_name": "",
+        "device_type": device_type,
+        "online": 1,
+    }
+
+
+def _joins(hass: HomeAssistant, entry: MockConfigEntry, prefix: str, device_type: str):
+    """Register one more device of the entry after the number was created."""
+    late = EcoFlowDeviceCoordinator(hass, entry, _device(prefix, device_type))
+    hass.data[DOMAIN][entry.entry_id][late.device_sn] = late
+    return late
+
+
+def _joins_other_entry(hass: HomeAssistant, prefix: str, device_type: str):
+    """Load a device as a second config entry of the same Home Assistant."""
+    other_entry = MockConfigEntry(domain=DOMAIN, entry_id="other_entry", data={})
+    late = EcoFlowDeviceCoordinator(hass, other_entry, _device(prefix, device_type))
+    hass.data[DOMAIN]["other_entry"] = {late.device_sn: late}
+    return late
+
+
+def _armed(entity: Any, coordinator: EcoFlowDeviceCoordinator) -> AsyncMock:
+    """Stub the one send point and the state write; return the send mock."""
+    entity.async_write_ha_state = MagicMock()
+    send = AsyncMock(return_value=True)
+    coordinator.async_send_proto_set_command = send  # type: ignore[method-assign]
+    return send
+
+
+def _assert_reserve_frame(send: AsyncMock, serial: str, field_102: bytes) -> None:
+    send.assert_awaited_once()
+    assert send.await_args is not None
+    payload = send.await_args.args[0]
+    headers, _ = decode_header_message(payload)
+    assert (int(headers[0]["cmd_func"]), int(headers[0]["cmd_id"])) == (254, 17)
+    assert field_102 in bytes.fromhex(headers[0]["pdata"])
+    assert serial.encode("ascii") in payload
+
+
+def _fixture_frames() -> dict[str, bytes]:
+    frames = json.loads(FIXTURE.read_text())["frames"]
+    return {f["label"]: bytes.fromhex(f["hex"]) for f in frames}
+
+
+class TestPredicate:
+    """Each clause of `stream_reserve_bk_main` fails on its own."""
+
+    async def test_single_unit_reporting_main_passes(self, hass: HomeAssistant) -> None:
+        _, coordinators, _ = await _setup(hass, SINGLE)
+
+        assert stream_reserve_bk_main(coordinators[1]) is True
+
+    async def test_linked_bk_only_main_passes(self, hass: HomeAssistant) -> None:
+        _, coordinators, _ = await _setup(hass, LINKED)
+
+        assert stream_reserve_bk_main(coordinators[1]) is True
+
+    async def test_clause_one_a_unit_not_reporting_main_fails(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, coordinators, _ = await _setup(hass, LINKED)
+
+        assert stream_reserve_bk_main(coordinators[3]) is False
+
+    @pytest.mark.parametrize("prefix", ["ES21", "ES22"])
+    async def test_clause_two_a_stream_5000_fails_a_main_unit(
+        self, hass: HomeAssistant, prefix: str
+    ) -> None:
+        _, coordinators, _ = await _setup(
+            hass, [("BK61", STREAM, "main"), (prefix, AC5000, None)]
+        )
+
+        assert stream_reserve_bk_main(coordinators[0]) is False
+
+    async def test_a_torn_down_entry_fails(self, hass: HomeAssistant) -> None:
+        entry, coordinators, _ = await _setup(hass, SINGLE)
+        del hass.data[DOMAIN][entry.entry_id]
+
+        assert stream_reserve_bk_main(coordinators[1]) is False
+
+
 class TestAdmission:
     async def test_single_unit_reporting_main_gets_the_number(
         self, hass: HomeAssistant
     ) -> None:
-        _, coordinators, created = await _setup(hass, SINGLE)
+        _, _, created = await _setup(hass, SINGLE)
 
         (entity,) = _reserves(created)
         assert entity.unique_id == f"{_serial('BK61', 2)}_{RESERVE}"
         assert entity.available is True
-        assert stream_reserve_single_unit(coordinators[1]) is True
 
-    async def test_linked_master_with_other_streams_gets_none(
+    async def test_the_865_system_gives_the_ultra_x_main_and_the_ac_pro_one_each(
         self, hass: HomeAssistant
     ) -> None:
-        """An Ultra X reporting main next to a BK11, an AC Pro and a second Ultra X."""
-        units: list[Unit] = [
-            ("BK11", STREAM, "secondary"),
-            ("BK31", STREAM, "secondary"),
-            ("BK61", STREAM, "main"),
-            ("BK61", STREAM, "secondary"),
-        ]
-        _, coordinators, created = await _setup(hass, units)
+        """The second Ultra X waits, the Ultra and the Micro get none."""
+        _, _, created = await _setup(hass, LINKED)
 
-        assert [e.unique_id for e in _reserves(created)] == [
-            f"{_serial('BK31', 2)}_{RESERVE}"
-        ]
-        assert stream_reserve_single_unit(coordinators[2]) is False
+        assert {e.unique_id for e in _reserves(created)} == {
+            f"{_serial('BK61', 2)}_{RESERVE}",
+            f"{_serial('BK31', 5)}_{RESERVE}",
+        }
+        (main,) = _reserve_of(created, _serial("BK61", 2))
+        assert main.available is True
 
-    async def test_ultra_x_beside_a_stream_5000_and_a_micro_gets_none(
-        self, hass: HomeAssistant
+    @pytest.mark.parametrize("role", ["secondary", "main"])
+    @pytest.mark.parametrize("prefix", ["ES21", "ES22"])
+    async def test_ultra_x_beside_a_stream_5000_gets_none(
+        self, hass: HomeAssistant, prefix: str, role: str
     ) -> None:
         units: list[Unit] = [
-            ("BK61", STREAM, "secondary"),
-            ("ES21", AC5000, None),
+            ("BK61", STREAM, role),
+            (prefix, AC5000, None),
             ("BK02", STREAM, None),
         ]
         _, _, created = await _setup(hass, units)
 
-        assert not [e for e in _reserves(created) if "BK61" in (e.unique_id or "")]
+        assert _reserve_of(created, _serial("BK61", 1)) == []
 
-    async def test_main_role_does_not_override_the_entry_rule(
+    async def test_a_stream_5000_in_a_second_entry_withholds_it(
         self, hass: HomeAssistant
     ) -> None:
-        units: list[Unit] = [
-            ("BK61", STREAM, "main"),
-            ("ES21", AC5000, None),
-            ("BK02", STREAM, None),
-        ]
-        _, _, created = await _setup(hass, units)
+        hass.data.setdefault(DOMAIN, {})
+        _joins_other_entry(hass, "ES21", AC5000)
 
-        assert not [e for e in _reserves(created) if "BK61" in (e.unique_id or "")]
+        _, _, created = await _setup(hass, SINGLE)
 
-    async def test_a_second_stream_alone_blocks_a_main_unit(
-        self, hass: HomeAssistant
-    ) -> None:
-        _, _, created = await _setup(
-            hass, [("BK61", STREAM, "main"), ("BK02", STREAM, None)]
-        )
-
-        assert not [e for e in _reserves(created) if "BK61" in (e.unique_id or "")]
+        assert _reserves(created) == []
 
     @pytest.mark.parametrize("role", ["secondary", "slave", "unknown"])
     async def test_a_single_unit_not_reporting_main_gets_none(
         self, hass: HomeAssistant, role: str
     ) -> None:
-        """Clause one is observable: the entry is single, the role is not main."""
         _, _, created = await _setup(
             hass, [("BK21", METER, None), ("BK61", STREAM, role)]
         )
 
         assert _reserves(created) == []
-
-    async def test_a_non_stream_device_does_not_count(
-        self, hass: HomeAssistant
-    ) -> None:
-        units: list[Unit] = [("BK21", METER, None), ("BK61", STREAM, "main")]
-        _, coordinators, _ = await _setup(hass, units)
-
-        assert stream_reserve_single_unit(coordinators[1]) is True
 
     async def test_standard_mode_ultra_x_gets_none(self, hass: HomeAssistant) -> None:
         _, _, created = await _setup(hass, SINGLE, mode=MODE_STANDARD)
@@ -241,12 +336,25 @@ class TestAdmission:
         assert RESERVE not in standard
 
     @pytest.mark.parametrize("prefix", ["BK11", "BK41", "BK51"])
-    async def test_other_ultra_models_get_none_even_when_single(
+    async def test_other_ultra_models_get_none_even_when_main(
         self, hass: HomeAssistant, prefix: str
     ) -> None:
         _, _, created = await _setup(hass, [(prefix, STREAM, "main")])
 
         assert _reserves(created) == []
+
+    async def test_the_ac_pro_beside_a_stream_5000_keeps_its_number(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Control: the BK31 reserve is a per-unit setting, untouched by the gate."""
+        units: list[Unit] = [("BK31", STREAM, "secondary"), ("ES21", AC5000, None)]
+        _, coordinators, created = await _setup(hass, units)
+        (entity,) = _reserve_of(created, _serial("BK31", 1))
+        send = _armed(entity, coordinators[0])
+
+        await entity.async_set_native_value(40.0)
+
+        _assert_reserve_frame(send, coordinators[0].device_sn, b"\xb0\x06\x28")
 
 
 class TestPending:
@@ -275,6 +383,73 @@ class TestPending:
         assert len(_reserves(created)) == 1
 
 
+class TestRoleRotation:
+    """Main moves BK61 #1 -> BK61 #2 -> BK11 -> BK61 #1 in the #865 system."""
+
+    async def test_each_ultra_x_follows_the_main_role(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, coordinators, created = await _setup(hass, LINKED)
+        first_sn, second_sn = _serial("BK61", 2), _serial("BK61", 4)
+        first, ultra_x_2, ultra = coordinators[1], coordinators[3], coordinators[2]
+        (first_entity,) = _reserve_of(created, first_sn)
+        assert _reserve_of(created, second_sn) == []
+
+        # BK61 #2 takes over: #1 stays registered but goes unavailable.
+        await _report(hass, first, "secondary")
+        await _report(hass, ultra_x_2, "main")
+        assert first_entity.available is False
+        (second_entity,) = _reserve_of(created, second_sn)
+        assert second_entity.available is True
+
+        send = _armed(second_entity, ultra_x_2)
+        await second_entity.async_set_native_value(18.0)
+        _assert_reserve_frame(send, second_sn, b"\xb0\x06\x12")
+
+        # The Ultra (BK11) takes over: neither Ultra X is usable, BK11 gets none.
+        await _report(hass, ultra_x_2, "secondary")
+        await _report(hass, ultra, "main")
+        assert first_entity.available is False
+        assert second_entity.available is False
+        assert _reserve_of(created, _serial("BK11", 3)) == []
+
+        # BK61 #1 is main again: its own entity comes back, no duplicate.
+        await _report(hass, ultra, "secondary")
+        await _report(hass, first, "main")
+        assert first_entity.available is True
+        assert second_entity.available is False
+        assert len(_reserve_of(created, first_sn)) == 1
+        assert len(_reserve_of(created, second_sn)) == 1
+
+    async def test_a_former_main_refuses_the_write_as_not_main(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, coordinators, created = await _setup(hass, LINKED)
+        (entity,) = _reserve_of(created, _serial("BK61", 2))
+        send = _armed(entity, coordinators[1])
+        await _report(hass, coordinators[1], "secondary")
+        await _report(hass, coordinators[3], "main")
+        assert entity.available is False
+
+        with pytest.raises(HomeAssistantError) as err:
+            await entity.async_set_native_value(15.0)
+
+        assert err.value.translation_key == NOT_MAIN
+        send.assert_not_awaited()
+
+    async def test_the_coordinator_raises_not_main_before_building_a_frame(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, coordinators, _ = await _setup(hass, LINKED)
+        send = _armed(MagicMock(), coordinators[3])
+
+        with pytest.raises(StreamNotMainUnit):
+            await coordinators[3].async_set_stream_backup_reserve(15)
+
+        send.assert_not_awaited()
+        assert "backup_reserve_pct" not in coordinators[3].device_data
+
+
 class TestAvailabilityAfterCreation:
     async def test_a_role_drop_makes_it_unavailable_and_main_brings_it_back(
         self, hass: HomeAssistant
@@ -289,19 +464,17 @@ class TestAvailabilityAfterCreation:
         await _report(hass, coordinators[1], "main")
         assert entity.available is True
 
-    async def test_a_registered_number_survives_a_second_stream(
+    async def test_a_registered_number_beside_a_stream_5000_is_unavailable(
         self, hass: HomeAssistant
     ) -> None:
-        """Registered earlier, a second Stream now sits in the entry: unavailable."""
         known = f"{_serial('BK61', 1)}_{RESERVE}"
         _, _, created = await _setup(
             hass,
-            [("BK61", STREAM, "main"), ("BK02", STREAM, None)],
+            [("BK61", STREAM, "main"), ("ES22", AC5000, None)],
             registered=(known,),
         )
 
-        (entity,) = [e for e in _reserves(created) if "BK61" in (e.unique_id or "")]
-        assert entity.unique_id == known
+        (entity,) = _reserve_of(created, _serial("BK61", 1))
         assert entity.available is False
 
     async def test_a_registered_number_waits_unavailable_for_the_role(
@@ -338,152 +511,265 @@ class TestFloor:
 
 
 class TestWrite:
-    async def test_the_write_is_the_ac_pro_frame_to_the_own_serial(
-        self, hass: HomeAssistant
-    ) -> None:
-        _, coordinators, created = await _setup(hass, SINGLE)
-        (entity,) = _reserves(created)
-        entity.async_write_ha_state = MagicMock()  # type: ignore[misc]
-        coordinator = coordinators[1]
-        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
-
-        await entity.async_set_native_value(40.0)
-
-        payload = coordinator.async_send_proto_set_command.call_args[0][0]
-        headers, _ = decode_header_message(payload)
-        header = headers[0]
-        assert (int(header["cmd_func"]), int(header["cmd_id"])) == (254, 17)
-        assert b"\xb0\x06\x28" in bytes.fromhex(header["pdata"])  # field 102 = 40
-        assert coordinator.device_sn.encode("ascii") in payload
-
-
-def _joins(hass: HomeAssistant, entry: MockConfigEntry, prefix: str, device_type: str):
-    """Register one more device of the entry after the number was created."""
-    device = {
-        "sn": _serial(prefix, 9),
-        "name": "Late unit",
-        "product_name": "",
-        "device_type": device_type,
-        "online": 1,
-    }
-    late = EcoFlowDeviceCoordinator(hass, entry, device)
-    hass.data[DOMAIN][entry.entry_id][late.device_sn] = late
-    return late
-
-
-def _armed(entity: EcoFlowNumber, coordinator: EcoFlowDeviceCoordinator) -> AsyncMock:
-    """Stub the one send point and the state write; return the send mock."""
-    entity.async_write_ha_state = MagicMock()  # type: ignore[misc]
-    send = AsyncMock(return_value=True)
-    coordinator.async_send_proto_set_command = send  # type: ignore[method-assign]
-    return send
-
-
-class TestWriteIsJudgedAgain:
-    """An unavailable number can still receive a service call: nothing is sent."""
-
-    async def test_a_second_stream_after_creation_refuses_the_write(
+    async def test_single_unit_sends_one_frame_to_its_own_serial(
         self, hass: HomeAssistant
     ) -> None:
         entry, coordinators, created = await _setup(hass, SINGLE)
         (entity,) = _reserves(created)
         send = _armed(entity, coordinators[1])
-        write_state = MagicMock()
-        entity.async_write_ha_state = write_state  # type: ignore[misc]
-        _joins(hass, entry, "BK02", STREAM)
+        # A Smart Meter joining changes nothing.
+        _joins(hass, entry, "BK21", METER)
 
-        with pytest.raises(HomeAssistantError) as err:
-            await entity.async_set_native_value(40.0)
+        await entity.async_set_native_value(40.0)
 
-        assert err.value.translation_key == "set_command_not_single_unit"
-        send.assert_not_awaited()
-        write_state.assert_not_called()
+        _assert_reserve_frame(send, coordinators[1].device_sn, b"\xb0\x06\x28")
 
-    async def test_a_role_drop_after_creation_refuses_the_write(
+    async def test_linked_main_sends_one_frame_to_its_own_serial(
         self, hass: HomeAssistant
     ) -> None:
-        _, coordinators, created = await _setup(hass, SINGLE)
+        _, coordinators, created = await _setup(hass, LINKED)
+        (entity,) = _reserve_of(created, _serial("BK61", 2))
+        send = _armed(entity, coordinators[1])
+        others = [c for i, c in enumerate(coordinators) if i != 1]
+        other_sends: list[AsyncMock] = []
+        for other in others:
+            mock_send = AsyncMock(return_value=True)
+            other.async_send_proto_set_command = mock_send  # type: ignore[method-assign]
+            other_sends.append(mock_send)
+
+        await entity.async_set_native_value(15.0)
+
+        _assert_reserve_frame(send, coordinators[1].device_sn, b"\xb0\x06\x0f")
+        for mock_send in other_sends:
+            mock_send.assert_not_awaited()
+
+    @pytest.mark.parametrize("prefix", ["BK02", "BK11", "BK31"])
+    @pytest.mark.parametrize("second_entry", [False, True])
+    async def test_a_late_bk_sibling_does_not_block(
+        self, hass: HomeAssistant, prefix: str, second_entry: bool
+    ) -> None:
+        entry, coordinators, created = await _setup(hass, SINGLE)
         (entity,) = _reserves(created)
         send = _armed(entity, coordinators[1])
-        await _report(hass, coordinators[1], "secondary")
+        if second_entry:
+            _joins_other_entry(hass, prefix, STREAM)
+        else:
+            _joins(hass, entry, prefix, STREAM)
+
+        assert entity.available is True
+        await entity.async_set_native_value(40.0)
+
+        _assert_reserve_frame(send, coordinators[1].device_sn, b"\xb0\x06\x28")
+
+
+class TestStream5000IsJudgedAgain:
+    """An unavailable number can still receive a service call: nothing is sent."""
+
+    @pytest.mark.parametrize("prefix", ["ES21", "ES22"])
+    @pytest.mark.parametrize("second_entry", [False, True])
+    async def test_a_late_stream_5000_refuses_the_write(
+        self, hass: HomeAssistant, prefix: str, second_entry: bool
+    ) -> None:
+        entry, coordinators, created = await _setup(hass, LINKED)
+        (entity,) = _reserve_of(created, _serial("BK61", 2))
+        send = _armed(entity, coordinators[1])
+        write_state = MagicMock()
+        entity.async_write_ha_state = write_state  # type: ignore[method-assign,misc]
+        if second_entry:
+            _joins_other_entry(hass, prefix, AC5000)
+        else:
+            _joins(hass, entry, prefix, AC5000)
         assert entity.available is False
 
         with pytest.raises(HomeAssistantError) as err:
             await entity.async_set_native_value(40.0)
 
-        assert err.value.translation_key == "set_command_not_single_unit"
+        assert err.value.translation_key == BLOCKED
         send.assert_not_awaited()
+        write_state.assert_not_called()
 
+    @pytest.mark.parametrize("second_entry", [False, True])
     async def test_the_coordinator_refuses_before_it_builds_a_frame(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, second_entry: bool
     ) -> None:
         entry, coordinators, _ = await _setup(hass, SINGLE)
         send = _armed(MagicMock(), coordinators[1])
-        _joins(hass, entry, "BK02", STREAM)
+        if second_entry:
+            _joins_other_entry(hass, "ES21", AC5000)
+        else:
+            _joins(hass, entry, "ES21", AC5000)
 
-        with pytest.raises(StreamReserveNotSingleUnit):
+        with pytest.raises(StreamReserveBlockedByStream5000):
             await coordinators[1].async_set_stream_backup_reserve(40)
 
         send.assert_not_awaited()
         assert "backup_reserve_pct" not in coordinators[1].device_data
 
-    async def test_a_stream_in_another_entry_refuses_the_write(
+    async def test_a_torn_down_entry_refuses_the_write(
         self, hass: HomeAssistant
     ) -> None:
-        """Partners loaded as a second entry of the same Home Assistant count."""
         entry, coordinators, _ = await _setup(hass, SINGLE)
         send = _armed(MagicMock(), coordinators[1])
-        other_entry = MockConfigEntry(domain=DOMAIN, entry_id="other_entry", data={})
-        late = EcoFlowDeviceCoordinator(
-            hass,
-            other_entry,
-            {
-                "sn": _serial("BK31", 9),
-                "name": "Partner",
-                "product_name": "",
-                "device_type": STREAM,
-                "online": 1,
-            },
-        )
-        hass.data[DOMAIN]["other_entry"] = {late.device_sn: late}
+        del hass.data[DOMAIN][entry.entry_id]
 
-        with pytest.raises(StreamReserveNotSingleUnit):
+        with pytest.raises(StreamReserveBlockedByStream5000):
             await coordinators[1].async_set_stream_backup_reserve(40)
 
         send.assert_not_awaited()
 
-    async def test_a_lone_unit_sends_exactly_one_frame_to_its_own_serial(
-        self, hass: HomeAssistant
+
+STREAM_5000_PRODUCTS = [("ES21", "STREAM 5000"), ("ES22", "STREAM AC 5000")]
+
+
+def _configured_not_loaded(hass: HomeAssistant, prefix: str, product: str) -> None:
+    """Add a second entry holding a 5000 that has published no table yet.
+
+    The state of an entry in its first refresh, reloading, or waiting for a
+    setup retry: persisted in the config entries, absent from `hass.data`.
+    """
+    MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="configured_not_loaded",
+        unique_id="configured_not_loaded",
+        data={CONF_DEVICES: [{"sn": _serial(prefix, 8), "product_name": product}]},
+    ).add_to_hass(hass)
+
+
+class TestConfiguredButNotLoadedStream5000:
+    """A 5000 in a persisted entry without a coordinator table still blocks."""
+
+    @pytest.mark.parametrize(("prefix", "product"), STREAM_5000_PRODUCTS)
+    async def test_the_predicate_fails(
+        self, hass: HomeAssistant, prefix: str, product: str
     ) -> None:
-        entry, coordinators, created = await _setup(hass, SINGLE)
+        _, coordinators, _ = await _setup(hass, SINGLE)
+        _configured_not_loaded(hass, prefix, product)
+
+        assert "configured_not_loaded" not in hass.data[DOMAIN]
+        assert stream_reserve_bk_main(coordinators[1]) is False
+
+    @pytest.mark.parametrize(("prefix", "product"), STREAM_5000_PRODUCTS)
+    async def test_the_number_is_withheld_at_setup(
+        self, hass: HomeAssistant, prefix: str, product: str
+    ) -> None:
+        _configured_not_loaded(hass, prefix, product)
+
+        _, _, created = await _setup(hass, SINGLE)
+
+        assert _reserves(created) == []
+
+    @pytest.mark.parametrize(("prefix", "product"), STREAM_5000_PRODUCTS)
+    async def test_an_existing_number_is_unavailable_and_refuses_the_write(
+        self, hass: HomeAssistant, prefix: str, product: str
+    ) -> None:
+        _, coordinators, created = await _setup(hass, SINGLE)
         (entity,) = _reserves(created)
         send = _armed(entity, coordinators[1])
-        # A Smart Meter joining does not make it a system.
-        _joins(hass, entry, "BK21", METER)
+        _configured_not_loaded(hass, prefix, product)
 
-        await entity.async_set_native_value(40.0)
+        assert entity.available is False
+        with pytest.raises(HomeAssistantError) as err:
+            await entity.async_set_native_value(40.0)
 
-        send.assert_awaited_once()
-        assert send.await_args is not None
-        payload = send.await_args.args[0]
-        headers, _ = decode_header_message(payload)
-        assert (int(headers[0]["cmd_func"]), int(headers[0]["cmd_id"])) == (254, 17)
-        assert b"\xb0\x06\x28" in bytes.fromhex(headers[0]["pdata"])
-        assert coordinators[1].device_sn.encode("ascii") in payload
+        assert err.value.translation_key == BLOCKED
+        send.assert_not_awaited()
 
-    async def test_the_ac_pro_write_takes_no_such_check(
+    @pytest.mark.parametrize(("prefix", "product"), STREAM_5000_PRODUCTS)
+    async def test_the_coordinator_refuses_before_it_builds_a_frame(
+        self, hass: HomeAssistant, prefix: str, product: str
+    ) -> None:
+        _, coordinators, _ = await _setup(hass, SINGLE)
+        send = _armed(MagicMock(), coordinators[1])
+        _configured_not_loaded(hass, prefix, product)
+
+        with pytest.raises(StreamReserveBlockedByStream5000):
+            await coordinators[1].async_set_stream_backup_reserve(40)
+
+        send.assert_not_awaited()
+        assert "backup_reserve_pct" not in coordinators[1].device_data
+
+    async def test_a_configured_bk_unit_does_not_block(
         self, hass: HomeAssistant
     ) -> None:
-        """Control: a BK31 reserve is a per-unit setting, role and company are moot."""
-        units: list[Unit] = [("BK31", STREAM, "secondary"), ("BK02", STREAM, None)]
-        _, coordinators, created = await _setup(hass, units)
-        (entity,) = [e for e in _reserves(created) if "BK31" in (e.unique_id or "")]
-        send = _armed(entity, coordinators[0])
-        assert stream_reserve_single_unit(coordinators[0]) is False
+        """Control: only a 5000 in the persisted entry blocks."""
+        _, coordinators, _ = await _setup(hass, SINGLE)
+        _configured_not_loaded(hass, "BK11", "STREAM Ultra")
 
-        await entity.async_set_native_value(40.0)
+        assert stream_reserve_bk_main(coordinators[1]) is True
 
-        send.assert_awaited_once()
+
+class TestJudgedAgainUnderTheLock:
+    """A write queued behind the device lock is judged on the state it finds."""
+
+    async def test_a_shutdown_while_waiting_sends_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, coordinators, _ = await _setup(hass, SINGLE)
+        main = coordinators[1]
+        send = _armed(MagicMock(), main)
+
+        async with main._device_config_lock:
+            task = hass.async_create_task(main.async_set_stream_backup_reserve(40))
+            await asyncio.sleep(0)
+            main._shutdown = True
+
+        assert await task is False
+        send.assert_not_awaited()
+        assert "backup_reserve_pct" not in main.device_data
+
+
+class TestRecordedLinkedSystem:
+    """The #865 recording: the app's writes and the linked units' read-backs."""
+
+    def test_the_app_writes_carry_the_builders_field_102(self) -> None:
+        frames = _fixture_frames()
+        for value in (15, 18, 13):
+            headers, _ = decode_header_message(frames[f"bk61_main_app_write_{value}"])
+            assert (int(headers[0]["cmd_func"]), int(headers[0]["cmd_id"])) == (254, 17)
+            built, _ = decode_header_message(
+                build_stream_backup_reserve_payload(value, _serial("BK61", 1))
+            )
+            assert bytes.fromhex(built[0]["pdata"]) in bytes.fromhex(
+                headers[0]["pdata"]
+            )
+
+    def test_field_461_reads_13_15_18_13_across_the_linked_units(self) -> None:
+        frames = _fixture_frames()
+        labels = [
+            "bk31_property_reserve_13",
+            "bk31_property_reserve_15",
+            "bk61_main_property_reserve_18",
+            "bk31_property_reserve_18",
+            "bk11_property_reserve_13",
+        ]
+        values = [
+            (parse_stream_proto_message(frames[label]) or {}).get("backup_reserve_pct")
+            for label in labels
+        ]
+
+        assert values == [13, 15, 18, 18, 13]
+
+    async def test_the_read_back_moves_the_main_units_number(
+        self, hass: HomeAssistant
+    ) -> None:
+        frames = _fixture_frames()
+        _, coordinators, created = await _setup(hass, LINKED)
+        (entity,) = _reserve_of(created, _serial("BK61", 2))
+        main = coordinators[1]
+
+        seen = []
+        for label in (
+            "bk31_property_reserve_13",
+            "bk31_property_reserve_15",
+            "bk61_main_property_reserve_18",
+            "bk11_property_reserve_13",
+        ):
+            parsed = parse_stream_proto_message(frames[label]) or {}
+            main.set_device_value("backup_reserve_pct", parsed["backup_reserve_pct"])
+            main.async_set_updated_data(dict(main.device_data))
+            seen.append(entity.native_value)
+
+        assert seen == [13, 15, 18, 13]
 
 
 class TestRetirement:

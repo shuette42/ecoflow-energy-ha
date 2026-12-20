@@ -1,0 +1,75 @@
+{
+ "source": "Discussion #865 diagnostics recorded by StudioCuda on 2026-12-19 (integration 1.30.0, Enhanced Mode): a linked BK-only Stream system of two Stream Ultra X (BK61), one Stream Ultra (BK11), one Stream AC Pro (BK31) and one Stream Micro (BK01). The app set the Backup Reserve 13 -> 15 -> 18 -> 13 percent, each write going to the BK61 that reports itself as main only. Kept: the app writes (254/17, field 102), the main unit acknowledgements (254/18) and the short 254/21 reports carrying field 461 from the main unit and its linked units. Frames as recorded, run through sanitize_frame. The full status reports also carry the units network address, so they are left out.",
+ "frames": [
+  {
+   "label": "bk31_property_reserve_13",
+   "frame_index": 2,
+   "ts_iso": "2026-12-19T19:54:24.835686+00:00",
+   "topic": "property",
+   "hex": "0aa0040afd03980178b50400000000bd0400000000da0400a80864b2080d4575726f70652f585858585858b80801950f000050419d0f0000c842c00f800ff00f8c0ef80fb32e90100c98100ca0100da8100db51000000000bd100000c842e0108c0ee810b32ef01060f8100a981101c81100d01100cd1600000000d01600e51700000000ed1700000000ca18020801a81a00d51b00000000d81c00e01c00e81c0df01c009d2000000000a52000000000ad2000000000b52000000000c02002c820b009c22400d52500000cc2ad2691c56a43bd26fa004842c52600000000d826019a2700b82db009c82d00d02d01d82d914eb02f04ba2f00c02f028a3116080110061a1058585858585858585858585858585858823d150a090890b7a1dd0610c8010a080890e299e6061064883d00923d00a03d00a83d01b03d00b83d01c03d8080808000c83db009d83d00e03d00e83d00f03d00f83d02853e000000008d3e00000000903e00983e01a53e00000000ad3e00000000b53e00000000bd3e00000000c53e00000000cd3e00000000d53e00000000dd3e00000000e53e00000000d54b00000000dd4b00000000e04b00f04f008050fc118850b0099050b00998509a08a050b009a85002e05000ea5000f25000fa5000805100b85db817c05d00c85d00b86000ea6000e26900c06a01c86a00d06a00d86a00e06a01e86a00f06a00f86a001002182020012801380340fe01481550fd037097d88204788274800103880101"
+  },
+  {
+   "label": "bk61_main_app_write_15",
+   "frame_index": 11,
+   "ts_iso": "2026-12-19T19:55:03.795408+00:00",
+   "topic": "set",
+   "hex": "0a330a093097c29bd906b0060f102018022001280140fe0148115009580170e6ad89407838800103880101ba0107416e64726f6964"
+  },
+  {
+   "label": "bk61_main_ack_15",
+   "frame_index": 12,
+   "ts_iso": "2026-12-19T19:55:04.017454+00:00",
+   "topic": "set_reply",
+   "hex": "0a2a0a0708661001b0060f100218202001280140fe01481250075801600170e6ad8940788270800103880101"
+  },
+  {
+   "label": "bk31_property_reserve_15",
+   "frame_index": 6,
+   "ts_iso": "2026-12-19T19:55:04.557840+00:00",
+   "topic": "property",
+   "hex": "0a1c0a03e81c0f100218202001280140fe01481550035801800103880101"
+  },
+  {
+   "label": "bk61_main_app_write_18",
+   "frame_index": 29,
+   "ts_iso": "2026-12-19T19:57:53.937694+00:00",
+   "topic": "set",
+   "hex": "0a340a0930c1c39bd906b00612102018022001280140fe01481150095801709bceadff017838800103880101ba0107416e64726f6964"
+  },
+  {
+   "label": "bk61_main_property_reserve_18",
+   "frame_index": 31,
+   "ts_iso": "2026-12-19T19:57:54.986311+00:00",
+   "topic": "property",
+   "hex": "0a1c0a03e81c12100218202001280140fe01481550035801800103880101"
+  },
+  {
+   "label": "bk31_property_reserve_18",
+   "frame_index": 20,
+   "ts_iso": "2026-12-19T19:57:55.752443+00:00",
+   "topic": "property",
+   "hex": "0a1c0a03e81c12100218202001280140fe01481550035801800103880101"
+  },
+  {
+   "label": "bk61_main_app_write_13",
+   "frame_index": 41,
+   "ts_iso": "2026-12-19T19:59:33.150930+00:00",
+   "topic": "set",
+   "hex": "0a340a0930a4c49bd906b0060d102018022001280140fe01481150095801709eeaa99c017838800103880101ba0107416e64726f6964"
+  },
+  {
+   "label": "bk61_main_ack_13",
+   "frame_index": 42,
+   "ts_iso": "2026-12-19T19:59:33.371882+00:00",
+   "topic": "set_reply",
+   "hex": "0a2b0a0708661001b0060d100218202001280140fe014812500758016001709eeaa99c01788270800103880101"
+  },
+  {
+   "label": "bk11_property_reserve_13",
+   "frame_index": 30,
+   "ts_iso": "2026-12-19T19:59:34.548981+00:00",
+   "topic": "property",
+   "hex": "0a1c0a03e81c0d100218202001280140fe01481550035801800103880101"
+  }
+ ]
+}

@@ -6627,10 +6627,11 @@ class StreamNumberControls:
     Enhanced Mode alone. `soc_main_only` makes the two limits a system
     setting: offered on the unit that reports itself as main only, Enhanced
     Mode only, written to that unit as the two-limit frame (#753).
-    `reserve_single_only` offers the Backup Reserve number only while the unit
-    stands alone: role main reported and no other Stream-family device in the
-    config entry (`stream_reserve_single_unit`), Enhanced Mode only. A system
-    setting of a linked system is not written from one unit's number.
+    `reserve_bk_main_only` offers the Backup Reserve number only while the unit
+    reports itself as main and no STREAM 5000 / STREAM AC 5000 is configured
+    in Home Assistant (`stream_reserve_bk_main`), Enhanced Mode only. Single
+    units and BK-only linked systems qualify (#865); a 5000 system does not
+    (#561).
     """
 
     soc_limits: bool
@@ -6638,7 +6639,7 @@ class StreamNumberControls:
     reserve_floor_offset: int | None
     led_enhanced_only: bool
     soc_main_only: bool = False
-    reserve_single_only: bool = False
+    reserve_bk_main_only: bool = False
 
 
 # Stream (BK-series) number controls, admitted per model and per control (ADR-039).
@@ -6657,11 +6658,13 @@ class StreamNumberControls:
 # its own. The BK11 recording also holds the app's write itself. All of it is
 # Enhanced Mode, hence `led_enhanced_only`. An owner wrote the LED from Home
 # Assistant on one unit of each model (#753). The BK11 reserve floor is not
-# admitted. The BK61 admits the Backup Reserve for a lone unit only
-# (`reserve_single_only`, Enhanced Mode): one reading in the app, on a system
-# with an Ultra X as main unit, put the lowest Backup Reserve three points
-# above Min Discharge SoC (#753), and a write from Home Assistant on a lone
-# Ultra X showed in the app (#753).
+# admitted. The BK61 admits the Backup Reserve on the main unit of a BK-only
+# system (`reserve_bk_main_only`, Enhanced Mode): one reading in the app, on a
+# system with an Ultra X as main unit, put the lowest Backup Reserve three
+# points above Min Discharge SoC (#753), a write from Home Assistant on a lone
+# Ultra X showed in the app (#753), and in a linked BK-only system the app
+# wrote the reserve to the Ultra X main alone with the same frame, and the
+# reporting linked units followed (#865).
 # The two SoC limits of both models are a system setting (`soc_main_only`): the
 # app wrote them to the unit that reports itself as main, so that unit alone
 # takes the write (#753). The app's own writes, acknowledgements and read-backs
@@ -6691,7 +6694,7 @@ STREAM_NUMBER_CONTROLS: dict[str, StreamNumberControls] = {
         reserve_floor_offset=STREAM_BACKUP_RESERVE_MARGIN,
         led_enhanced_only=True,
         soc_main_only=True,
-        reserve_single_only=True,
+        reserve_bk_main_only=True,
     ),
 }
 
@@ -6772,8 +6775,8 @@ def stream_number_allowed(
     if key == "backup_reserve":
         if row.reserve_floor_offset is None:
             return False
-        # A single-unit reserve has no Standard Mode evidence either.
-        return enhanced_mode or not row.reserve_single_only
+        # A main-unit reserve has no Standard Mode evidence either.
+        return enhanced_mode or not row.reserve_bk_main_only
     return False
 
 

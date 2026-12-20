@@ -4172,8 +4172,8 @@
     "set_command_not_main_unit": {
       "message": "Nie zmieniono {entity} - to ustawienie należy do urządzenia głównego połączonego systemu, a to urządzenie obecnie nie zgłasza się jako główne. Zobacz Rola w połączonym systemie."
     },
-    "set_command_not_single_unit": {
-      "message": "Nie zmieniono {entity} - rezerwę awaryjną można zmienić tylko na pojedynczym Stream Ultra X, który jest jedynym urządzeniem Stream w tej instalacji."
+    "set_command_reserve_blocked_by_stream5000": {
+      "message": "Nie zmieniono {entity} - rezerwy awaryjnej Stream Ultra X nie można zmienić, dopóki w Home Assistant skonfigurowane jest urządzenie STREAM 5000 lub STREAM AC 5000."
     },
     "set_command_once_task_date_passed": {
       "message": "Nie włączono {entity} - to jednorazowe zadanie ma datę {date}. Włączenie jednorazowego zadania z tak odległą datą zakończyło zadanie na urządzeniu zamiast je wykonać. Utwórz zadanie ponownie w aplikacji EcoFlow."

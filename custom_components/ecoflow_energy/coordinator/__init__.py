@@ -11,7 +11,7 @@ from .set_commands import (
     ScheduleTaskConflict,
     StreamNotMainUnit,
     StreamOnceTaskDatePassed,
-    StreamReserveNotSingleUnit,
+    StreamReserveBlockedByStream5000,
 )
 
 __all__ = [
@@ -21,5 +21,5 @@ __all__ = [
     "ScheduleTaskConflict",
     "StreamNotMainUnit",
     "StreamOnceTaskDatePassed",
-    "StreamReserveNotSingleUnit",
+    "StreamReserveBlockedByStream5000",
 ]

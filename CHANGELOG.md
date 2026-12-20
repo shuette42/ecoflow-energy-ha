@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - STREAM 5000 (`ES21`) and STREAM AC 5000 (`ES22`), Enhanced Mode: Expansion Battery 2 SOC and Expansion Battery 2 Temp sensors (enabled once reported), plus disabled-by-default diagnostic sensors for Expansion Battery 1 and 2 SOH, Expansion Battery 1 and 2 Cycles (created once reported) and Battery Packs Online. Thanks to @napalmz for the two-expansion-pack recording and screenshots. (Discussion #867)
 - OCEAN Smart Panel (`HR62`), Enhanced Mode: routes to the OCEAN Smart Electrical Panel 40 read-only sensors (19 system sensors plus 3 sensors and 1 binary sensor per circuit). Thanks to @collectifengineering-lang for the live capture, verification and PR #868.
 
+### Changed
+
+- Stream Ultra X (`BK61`), Enhanced Mode: the Backup Reserve number now also works on an Ultra X that is the main unit of a linked system, not only on a single Ultra X. Each Ultra X gets it the first time it reports itself as main, and it shows as unavailable while another unit is main. Other Stream units in the setup (Ultra, AC Pro, Micro, another Ultra X) and a Smart Meter no longer block it. A STREAM 5000 or STREAM AC 5000 in any entry of this Home Assistant still does, and a write is refused once one shows up. A write on a unit that is no longer main is refused with the same message as Max Charge SoC. The write is the same as on a single Ultra X. Single Ultra X setups, the Stream AC Pro (`BK31`), the Stream Ultra (`BK11`) and Standard Mode are unchanged. Thanks to @StudioCuda for the recording of a linked system with five units. (Discussion #865)
+
 ## [1.30.0] - 2026-12-09
 
 ### Added

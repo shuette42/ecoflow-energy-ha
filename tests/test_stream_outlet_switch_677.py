@@ -74,8 +74,8 @@ class TestOutletGate:
     def test_outlet_gate_does_not_open_the_reserve_gate(self, prefix: str) -> None:
         """The Backup Reserve and its floor stay on the BK31 alone.
 
-        The BK61 is the one other model with a reserve row, its own single-unit
-        row (`reserve_single_only`), decided by its own gate and not by the
+        The BK61 is the one other model with a reserve row, its own main-unit
+        row (`reserve_bk_main_only`), decided by its own gate and not by the
         outlet gate.
         """
         assert stream_reserve_floor_offset(f"{prefix}TEST00000001") is None
