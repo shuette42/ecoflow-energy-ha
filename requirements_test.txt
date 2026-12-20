@@ -12,3 +12,8 @@
 # Raising this is its own commit, with whatever the newer Home Assistant reports
 # fixed in it.
 pytest-homeassistant-custom-component==0.13.364
+# habluetooth 10.0.0 removed habluetooth.util.recover_adapter, which
+# pytest-homeassistant-custom-component 0.13.364 patches in its autouse
+# mock_bluetooth_adapters fixture. Keep habluetooth <10 until the test
+# framework pin is raised to a release compatible with habluetooth 10.
+habluetooth<10
