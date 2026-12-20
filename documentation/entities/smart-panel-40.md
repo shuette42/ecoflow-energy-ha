@@ -6,7 +6,7 @@ Full list of all entities created for the EcoFlow OCEAN Smart Electrical Panel 4
 
 The panel reports through the account connection, so it needs **Enhanced Mode**. The only data on record came over that connection. What the Developer API returns for this device has not been observed, so Standard Mode does not offer it.
 
-Serial prefix `HR61`. The panel is a US split-phase unit (120/240 V): the grid side is read per leg, L1 and L2.
+Serial prefix `HR61`; the OCEAN Smart Panel paired with a US OCEAN Pro (`HR62`) uses the same layout and the same entities. The panel is a US split-phase unit (120/240 V): the grid side is read per leg, L1 and L2.
 
 Read-only. No command to the panel with a known effect has been recorded, so there are no controls.
 
