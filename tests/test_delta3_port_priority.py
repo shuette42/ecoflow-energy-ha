@@ -338,7 +338,7 @@ class TestVariantGating:
             DELTA3_NUMBERS, DELTA3_SENSORS, serial
         )
         binaries = readback_binary_defs_for_serial(DELTA3_SWITCHES, serial)
-        expected = ["ac_out_flow"] if prefix in {"R655", "R631", "R635"} else []
+        expected = ["ac_out_flow"] if prefix in {"R655", "R653", "R631", "R635"} else []
 
         assert sensors == []
         assert [d.key for d in binaries] == expected
@@ -348,7 +348,7 @@ class TestVariantGating:
         prefixes = {p for p, t in _SN_PREFIX_MAP.items() if t == DEVICE_TYPE_DELTA3}
 
         assert {"D3M1", "D3N1", "P231", "P321", "P322", "P351"} <= prefixes
-        assert {"R655", "R631", "R635", "D511"} <= prefixes
+        assert {"R655", "R653", "R631", "R635", "D511"} <= prefixes
 
 
 class TestEntityReach:

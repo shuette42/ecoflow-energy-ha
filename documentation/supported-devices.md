@@ -31,7 +31,7 @@ Every device the integration knows, with its serial prefix, connection, entity c
 | **OCEAN Pro** | `HR51` | Enhanced only | 32 | none, read-only | 4 | ~3 s |
 | **DELTA Pro Ultra** | `Y711` | Enhanced only | 21 + 2 per battery pack | none, read-only | - | ~60 s when idle |
 | **Smart Home Panel 2** | `HD31` | Enhanced only | 9 + 2 per circuit, 1 per storage channel, 1 binary per circuit | none, read-only | - | ~2 s, circuit state ~5 min |
-| **RIVER 3** | `R655` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~20-30 s when idle |
+| **RIVER 3** | `R655` `R653` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~20-30 s when idle |
 | **RIVER 3 Plus** | `R631` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~5 s under load |
 | **RIVER 3 Plus Wireless** | `R635` | Enhanced only | 33 + 1 binary | none, read-only | 3 | ~2 s while charging |
 | **RIVER 2 Max** | `R611` | Enhanced (Standard untested) | 13 | none, read-only | 2 | ~1.5 s |
