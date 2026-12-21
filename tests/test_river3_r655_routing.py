@@ -25,6 +25,10 @@ its own frames back of that set, and names the one key they do not.
 
 The RIVER 3 Plus Wireless (`R635`, #704) shares that set and has its own AC
 charging recording in `tests/fixtures/delta3/r635_frames_issue704.json`.
+
+The RIVER 3 variant `R653` (#873) shares the RIVER 3 entity set; its own frames
+in `tests/fixtures/delta3/r653_frames_d873.json` sampled idle 98 to 100 %
+moments, which `TestRiver3R653Recording` checks against the R655 key set.
 """
 
 from __future__ import annotations
@@ -64,6 +68,7 @@ from custom_components.ecoflow_energy.ecoflow.proto.runtime import (
 
 # Fictional serials - never a real device.
 R655_SN = "R655TEST0000ABCD"
+R653_SN = "R653TEST0000ABCD"
 R631_SN = "R631TEST0000ABCD"
 R635_SN = "R635TEST0000ABCD"
 D3M1_SN = "D3M1TEST00000001"
@@ -87,6 +92,11 @@ _R631: list[dict[str, Any]] = json.loads(_R631_PATH.read_text())["frames"]
 
 _R635_PATH = _FIXTURE_PATH.with_name("r635_frames_issue704.json")
 _R635: list[dict[str, Any]] = json.loads(_R635_PATH.read_text())["frames"]
+
+# RIVER 3 (R653), one unit, 2026-12-20, about 5.84 h; the kept frames sampled
+# idle 98 to 100 % moments (#873).
+_R653_PATH = _FIXTURE_PATH.with_name("r653_frames_d873.json")
+_R653: list[dict[str, Any]] = json.loads(_R653_PATH.read_text())["frames"]
 
 # Sensors the coordinator integrates from a live power key, so they are not in
 # any frame and cannot be checked against the recording.
@@ -139,6 +149,13 @@ class TestRouting:
 
     def test_r655_display_name(self) -> None:
         assert get_device_name("", R655_SN) == "RIVER 3"
+
+    def test_r653_routes_to_delta3(self) -> None:
+        """R653 is routed on its own recording, see TestRiver3R653Recording."""
+        assert get_device_type("", R653_SN) == DEVICE_TYPE_DELTA3
+
+    def test_r653_display_name(self) -> None:
+        assert get_device_name("", R653_SN) == "RIVER 3"
 
     def test_river3_plus_routes_to_delta3(self) -> None:
         """R631 is routed on its own recording, see TestRiver3PlusRecording."""
@@ -388,6 +405,40 @@ class TestReadOnlyEntitySet:
         )
         assert f"- {count} sensors and {binary} binary sensor" in bullet
 
+    def test_r653_gets_the_river3_entity_set(self) -> None:
+        """Same sensors and AC output readback as the R655, no control."""
+        assert _keys(filter_defs_for_serial(DELTA3_SENSORS, R653_SN)) == set(
+            RIVER3_SENSOR_KEYS
+        )
+        readback = readback_binary_defs_for_serial(DELTA3_SWITCHES, R653_SN)
+        assert [(d.key, d.name) for d in readback] == [("ac_out_flow", "AC Output")]
+        assert filter_defs_for_serial(DELTA3_SWITCHES, R653_SN) == []
+        assert filter_defs_for_serial(DELTA3_NUMBERS, R653_SN) == []
+        assert filter_defs_for_serial(DELTA3_SELECTS, R653_SN) == []
+        assert filter_defs_for_serial(DELTA3_BINARY_SENSORS, R653_SN) == []
+
+    def test_r653_documented_count_matches(self) -> None:
+        """The R653 shares the RIVER 3 row and bullet, so it shares the count."""
+        count = len(filter_defs_for_serial(DELTA3_SENSORS, R653_SN))
+        binary = len(readback_binary_defs_for_serial(DELTA3_SWITCHES, R653_SN))
+        root = Path(__file__).resolve().parents[1]
+
+        readme = (root / "documentation" / "supported-devices.md").read_text(
+            encoding="utf-8"
+        )
+        row = next(
+            line for line in readme.splitlines() if line.startswith("| **RIVER 3** |")
+        )
+        assert "`R653`" in row
+        assert f"| {count} + {binary} binary |" in row
+
+        reference = (root / "documentation" / "README.md").read_text(encoding="utf-8")
+        bullet = next(
+            line for line in reference.splitlines() if line.startswith("- [RIVER 3]")
+        )
+        assert "`R653`" in bullet
+        assert f"- {count} sensors and {binary} binary sensor" in bullet
+
     def test_river3_plus_documented_count_matches(self) -> None:
         """The RIVER 3 Plus rows state the count of the set it shares."""
         count = len(filter_defs_for_serial(DELTA3_SENSORS, R631_SN))
@@ -453,7 +504,7 @@ class TestRiver3SolarInput:
     }
     SOLAR_KEYS: ClassVar[set[str]] = {"pv1_in_w", "solar_energy_kwh"}
 
-    @pytest.mark.parametrize("serial", [R655_SN, R631_SN, R635_SN])
+    @pytest.mark.parametrize("serial", [R655_SN, R653_SN, R631_SN, R635_SN])
     def test_both_solar_sensors_are_offered(self, serial: str) -> None:
         offered = {
             d.key: d
@@ -475,7 +526,7 @@ class TestRiver3SolarInput:
             "total_increasing",
         )
 
-    @pytest.mark.parametrize("serial", [R655_SN, R631_SN, R635_SN])
+    @pytest.mark.parametrize("serial", [R655_SN, R653_SN, R631_SN, R635_SN])
     def test_what_the_recording_does_not_back_stays_off(self, serial: str) -> None:
         offered = _keys(filter_defs_for_serial(DELTA3_SENSORS, serial))
 
@@ -621,3 +672,68 @@ class TestRiver3PlusWirelessRecording:
 
         assert wireless
         assert wireless.keys() <= plus.keys()
+
+
+class TestRiver3R653Recording:
+    """RIVER 3 (`R653`): its own frames, decoded through the same path (#873).
+
+    The kept frames sampled idle moments at 98 to 100 %: no load, no AC or
+    solar input, AC output off. Load readings rest on the R655 recordings.
+    """
+
+    def test_shares_the_river3_exclusions(self) -> None:
+        assert _SN_PREFIX_EXCLUDED_KEYS["R653"] is _SN_PREFIX_EXCLUDED_KEYS["R655"]
+
+    def test_bms_block_is_a_six_cell_pack(self) -> None:
+        _, parsed, _ = _replay("U0", _R653)
+
+        assert parsed["bms_cell_count"] == 6
+        assert parsed["bms_design_cap_mah"] == 12800
+        assert parsed["bms_full_cap_mah"] == 12690
+        assert parsed["bms_soh_pct"] == 100
+        assert parsed["bms_cycles"] == 1335
+        assert 19.8 <= parsed["bms_voltage_v"] <= 20.1
+
+    def test_pack_voltage_matches_its_cells(self) -> None:
+        """Per frame, pack voltage / 6 sits just below the lowest cell.
+
+        The recording reads 6 to 10 mV per cell below the cell sense lines in
+        every report, so the check allows 15 mV under the lowest cell.
+        """
+        checked = 0
+        for frame in _R653:
+            _, parsed, _ = _replay("U0", [frame])
+            if "bms_voltage_v" not in parsed:
+                continue
+            per_cell_mv = parsed["bms_voltage_v"] * 1000 / 6
+            low, high = parsed["bms_min_cell_vol_mv"], parsed["bms_max_cell_vol_mv"]
+            assert low <= high
+            assert low - 15 <= per_cell_mv <= high
+            checked += 1
+
+        assert checked == 10
+
+    def test_idle_readings(self) -> None:
+        _, parsed, _ = _replay("U0", _R653)
+
+        assert 98 <= parsed["cms_batt_soc"] <= 100
+        assert parsed["chg_dsg_state"] == "idle"
+        assert parsed["dsg_remain_time_min"] > 0
+        assert parsed["ac_charge_power_limit_w"] == 320
+
+    def test_its_own_frames_back_the_river3_set(self) -> None:
+        """Every shared key but the charge time has a value; the same set as R655.
+
+        The idle samples never carry Charge Time Remaining, as on the R655's
+        first recording, which this key set is compared with.
+        """
+        _, _, produced = _replay("U0", _R653)
+        r655: set[str] = set()
+        for unit in ("U0", "U1", "U2"):
+            r655 |= _replay(unit)[2]
+
+        offered = set(RIVER3_SENSOR_KEYS) | {"ac_out_flow"}
+        expected = offered - _DERIVED_ENERGY_KEYS - {"chg_remain_time_min"}
+        assert produced & offered == expected
+        # The parser output as a whole, offered or not, is the R655's.
+        assert produced == r655

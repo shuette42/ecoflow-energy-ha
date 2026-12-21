@@ -6531,7 +6531,7 @@ def prefix_connection_bound_keys(device_sn: str) -> tuple[str, ...]:
 # Serial prefix -> entity keys that variant never produces. A prefix absent
 # from this table gets the full entity list of its device type. The `R655`
 # entry is added further down, next to the Delta 3 definition lists it is
-# computed from, and `R631` and `R635` share it.
+# computed from, and `R653`, `R631` and `R635` share it.
 _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     "BK01": STREAM_MICRO_EXCLUDED_KEYS,
     "BK02": STREAM_MICRO_EXCLUDED_KEYS,
@@ -7995,6 +7995,10 @@ RIVER3_READBACK_KEYS: frozenset[str] = frozenset({"ac_out_flow"})
 _SN_PREFIX_EXCLUDED_KEYS["R655"] = _delta3_names_outside(
     RIVER3_SENSOR_KEYS | RIVER3_READBACK_KEYS
 )
+# RIVER 3 variant `R653` (#873): the same entry, not a copy. Its recording
+# sampled idle 98 to 100 % moments only, so load readings and the AC output
+# on state rest on the R655 run.
+_SN_PREFIX_EXCLUDED_KEYS["R653"] = _SN_PREFIX_EXCLUDED_KEYS["R655"]
 # RIVER 3 Plus: the same entry, not a second set. Its recording (#296) backs
 # the same sensors with two exceptions taken from the RIVER 3: the unit stayed
 # idle, so Charge Time Remaining rests on the raw remaining-time field alone,

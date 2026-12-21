@@ -141,6 +141,12 @@ _KEYED_PROTOBUF_RUNS = frozenset(
         # (#707): the tail of a nine-byte state field and the next tags
         # (`09 07 00 02 00 00 00 00 10 03 22 0c 08`), no identifier.
         "HFACAAAAQBcMI",
+        # A RIVER 3 (`R653`) 254/22 report under the key 0x66 (#873): a list
+        # of indexed submessages (`0a 02 08 02`, `0a 02 08 03`, ... up to
+        # 0x1a) with a few varint values between them, no identifier.
+        "bldndldneldnbldnclcn",
+        "uldnalbnnvplcnov",
+        "bldnlldnmldnjldnkldnhldnildnvldnwldntldnuldnrldnsldnpldnqldn",
     }
 )
 

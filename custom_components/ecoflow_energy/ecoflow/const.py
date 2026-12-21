@@ -290,6 +290,9 @@ _SN_PREFIX_MAP = {
     # and the rated hardware (cell count, design capacity). Read-only, see
     # `_SN_PREFIX_EXCLUDED_KEYS`.
     "R655": DEVICE_TYPE_DELTA3,
+    # RIVER 3 variant (#873), own recording: same 254/21, 32/50 and 32/2 frames
+    # and product_id 17665/17672 as the R655. Read-only on the RIVER 3 terms.
+    "R653": DEVICE_TYPE_DELTA3,
     # RIVER 3 Plus (#296), routed on its own recording, not by analogy with
     # the RIVER 3: one unit sent the same 254/21, 32/50 and 32/2 frames, and
     # they decode through the Delta 3 messages to the owner's readings (64 %,
@@ -469,6 +472,7 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     "P351": "DELTA 3 Plus",
     # RIVER 3 family, each on its own recording (#296, R635: #704).
     "R655": "RIVER 3",
+    "R653": "RIVER 3",
     "R631": "RIVER 3 Plus",
     "R635": "RIVER 3 Plus Wireless",
     # DELTA 3 Ultra Plus (#791).
