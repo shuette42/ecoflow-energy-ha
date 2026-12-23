@@ -56,6 +56,7 @@ from .parsers.wave3_proto import (
     _OPERATING_MODE_NAMES,
     _SUBMODE_NAMES,
 )
+from .proto_encoding import encode_field_varint
 
 # Header field 3 (dest) for every WAVE 3 write - the Delta 3 default of 2
 # would route the frame to the wrong device family.
@@ -81,6 +82,17 @@ WAVE3_BAND_MIN_WIDTH_K = 4.0
 _BAND_MIN_C = 15.5
 _BAND_MAX_C = 30.0
 
+# Do Not Disturb is written as one nested record on field 553 and read back
+# from field 1258: {1 on, 2 type, 3 window, 4 active}. Every write the app
+# sent carried type 1 and active 0, all four sub-fields written explicitly.
+# A never-configured unit reports type 0xFFFFFFFF; the app turns the mode on
+# from there with type 1 and the reported window (2026-09-07 recordings).
+WAVE3_DND_FIELD = 553
+_DND_TYPE_WRITTEN = 1
+_DND_TYPE_UNSET = 0xFFFFFFFF
+_DND_TYPES_ACCEPTED = frozenset({_DND_TYPE_WRITTEN, _DND_TYPE_UNSET})
+_DND_WINDOW_MAX = 0xFFFFFFFF
+
 
 class Wave3WriteRefused(ValueError):
     """A value does not fit a control's own table (unknown key, out of range,
@@ -98,6 +110,9 @@ class Wave3Control(NamedTuple):
     allowed_values: tuple[Any, ...] | None
     modes: frozenset[str] | None
     read_key: str
+    # 0 is accepted outside minimum/maximum/step: the switch-off timer takes
+    # 0 to cancel, otherwise 5 to 1439.
+    zero_allowed: bool = False
 
 
 def _invert(names: dict[int, Any]) -> dict[Any, int]:
@@ -257,6 +272,20 @@ WAVE3_CONTROLS: dict[str, Wave3Control] = {
         modes=None,
         read_key="screen_off_time_s",
     ),
+    "switch_off_timer_min": Wave3Control(
+        # Minutes until the unit switches itself to standby. The app's
+        # picker offers 5 to 1439; it writes 0 to cancel. Read back from
+        # field 778, the minutes left from field 779.
+        field=209,
+        kind="int",
+        minimum=5,
+        maximum=1439,
+        step=1,
+        allowed_values=None,
+        modes=None,
+        read_key="switch_off_timer_min",
+        zero_allowed=True,
+    ),
 }
 
 # Submode values the parser can decode but the app's own client never writes
@@ -296,14 +325,26 @@ def _validate_and_encode(key: str, control: Wave3Control, value: Any) -> int | f
                 f"{key} does not accept {value!r}; allowed: {control.allowed_values}"
             )
     else:
+        if isinstance(value, bool):
+            raise Wave3WriteRefused(f"{key} needs a number, got {value!r}")
         # Every comparison below is False for NaN, and round() raises on it.
         if not math.isfinite(value):
             raise Wave3WriteRefused(f"{key} needs a finite number, got {value!r}")
-        if control.minimum is not None and value < control.minimum:
-            raise Wave3WriteRefused(f"{key} is below its minimum {control.minimum}")
-        if control.maximum is not None and value > control.maximum:
-            raise Wave3WriteRefused(f"{key} is above its maximum {control.maximum}")
-        if control.step:
+        skip_range = control.zero_allowed and value == 0
+        allowed_text = (
+            f"; allowed: 0 or {control.minimum} to {control.maximum}"
+            if control.zero_allowed
+            else ""
+        )
+        if not skip_range and control.minimum is not None and value < control.minimum:
+            raise Wave3WriteRefused(
+                f"{key} is below its minimum {control.minimum}{allowed_text}"
+            )
+        if not skip_range and control.maximum is not None and value > control.maximum:
+            raise Wave3WriteRefused(
+                f"{key} is above its maximum {control.maximum}{allowed_text}"
+            )
+        if control.step and not skip_range:
             steps = (value - control.minimum) / control.step
             if abs(steps - round(steps)) > 1e-6:
                 # Refused rather than snapped to the grid: a silent snap
@@ -437,6 +478,67 @@ def band_write_refusal(state: Mapping[str, Any]) -> str | None:
     return None
 
 
+def do_not_disturb_write_refusal(state: Mapping[str, Any]) -> str | None:
+    """Return why a Do Not Disturb write would be refused, or None.
+
+    The write echoes the window the unit reports; it is never decoded, built
+    or defaulted here. No reported window means there is nothing to echo,
+    and a reported type other than the one the app writes or the
+    never-configured marker is a setting this integration would overwrite
+    without being asked to. The caller handles the state before any 1258
+    record arrived (key absent) itself.
+    """
+    if state.get("do_not_disturb_window") is None:
+        return (
+            "the unit reports no do-not-disturb window; set one in the "
+            "EcoFlow app first"
+        )
+    if state.get("do_not_disturb_type") not in _DND_TYPES_ACCEPTED:
+        return (
+            "the unit reports a do-not-disturb type this integration has "
+            "never seen written"
+        )
+    return None
+
+
+def build_do_not_disturb_write_payload(
+    enabled: bool, window: int, device_sn: str, seq: int = 0
+) -> bytes:
+    """Build the WAVE 3 Do Not Disturb ConfigWrite frame (field 553).
+
+    The record is `{1: on, 2: 1, 3: window, 4: 0}`, all four sub-fields
+    written explicitly and in that order, zeros included - byte for byte the
+    app's own frames of 2026-09-07. `window` is the packed value the unit
+    reported in field 1258 and goes out unchanged.
+    """
+    if not isinstance(enabled, bool):
+        raise Wave3WriteRefused(f"do not disturb needs a bool, got {enabled!r}")
+    if (
+        isinstance(window, bool)
+        or not isinstance(window, int)
+        or not 0 <= window <= _DND_WINDOW_MAX
+    ):
+        raise Wave3WriteRefused(
+            f"do not disturb window must be an int in 0..{_DND_WINDOW_MAX}, "
+            f"got {window!r}"
+        )
+    record = (
+        encode_field_varint(1, 1 if enabled else 0)
+        + encode_field_varint(2, _DND_TYPE_WRITTEN)
+        + encode_field_varint(3, window)
+        + encode_field_varint(4, 0)
+    )
+    return build_delta3_config_write_payload(
+        WAVE3_DND_FIELD,
+        0,
+        device_sn,
+        seq=seq,
+        submessage=record,
+        source="ios",
+        dest=WAVE3_DEST,
+    )
+
+
 def write_refusal(
     key: str, value: Any, state: Mapping[str, Any], mode: str | None = None
 ) -> str | None:
@@ -460,6 +562,16 @@ def write_refusal(
     control = WAVE3_CONTROLS.get(key)
     if control is None:
         return f"unknown WAVE 3 control: {key!r}"
+
+    if key == "switch_off_timer_min":
+        # Both app timer writes on record went out while the unit was
+        # running; it clears the timer itself on standby. Covers 0 too.
+        running = state.get("running")
+        if running is None:
+            return f"{key} needs running, which has not been reported yet"
+        if not running:
+            return "the switch-off timer can only be set while the unit is running"
+        return None
 
     if key == "operating_submode" and value in _SUBMODE_WRITE_REFUSED_LABELS:
         return (

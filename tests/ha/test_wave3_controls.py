@@ -15,7 +15,7 @@ import binascii
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -330,3 +330,264 @@ class TestWave3ConfigWriteAck:
         assert coordinator.event_log[-1]["type"] == "set_rejected"
         assert coordinator.event_log[-1]["detail"] == "field=14"
         assert [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+TIMER_DND_CAPTURE = (
+    Path(__file__).parent.parent / "fixtures" / "wave3" / "ac71_timer_dnd_20260907.json"
+)
+
+# The unit's own 254/18 acks to the app's Do Not Disturb writes, pdata as
+# recorded on 2026-09-07 (action_id 553, config_ok 1, nested record echoed).
+_DND_ACK_ON_W1_267 = "08a9041001ca22090801100118ec89900d"
+_DND_ACK_OFF_W2_139 = "08a9041001ca2207100118ec89900d"
+
+
+def _timer_dnd_frame(tag: str) -> bytes:
+    frames = json.loads(TIMER_DND_CAPTURE.read_text())["frames"]
+    return binascii.unhexlify(next(f["hex"] for f in frames if f["tag"] == tag))
+
+
+def _apply_timer_dnd(coordinator: EcoFlowDeviceCoordinator, *tags: str) -> None:
+    for offset, tag in enumerate(tags):
+        parsed = coordinator._parse_message(TOPIC, _timer_dnd_frame(tag))
+        assert parsed is not None
+        with patch(_CLOCK, return_value=1000.0 + offset):
+            coordinator._apply_data(parsed)
+
+
+def _sent_pdata(mock_mqtt: MagicMock) -> str:
+    headers, _ = decode_header_message(mock_mqtt.send_proto_set.call_args[0][0])
+    return headers[0]["pdata"]
+
+
+class TestWave3SwitchOffTimer:
+    """The timer runs through `async_send_wave3_set` unchanged."""
+
+    async def test_a_timer_write_publishes_field_209_and_records_it(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured")
+        assert coordinator.data["running"] is True
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        ok = await coordinator.async_send_wave3_set("switch_off_timer_min", 150.0)
+
+        assert ok is True
+        assert _sent_pdata(mock_mqtt) == "880d9601"  # W1 255
+        assert 209 in coordinator._config_writes_sent
+
+    async def test_a_timer_write_in_standby_publishes_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured", "w1_318_standby_reset")
+        assert coordinator.data["running"] is False
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        with pytest.raises(Wave3WriteRefused):
+            await coordinator.async_send_wave3_set("switch_off_timer_min", 150.0)
+        mock_mqtt.send_proto_set.assert_not_called()
+        assert 209 not in coordinator._config_writes_sent
+        assert coordinator.event_log[-1]["type"] == "set_refused"
+
+
+class TestWave3DoNotDisturb:
+    """`async_send_wave3_do_not_disturb`: echoes the reported window."""
+
+    async def test_on_from_the_never_configured_state_matches_the_app_frame(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured")
+        assert coordinator.data["do_not_disturb_type"] == 4294967295
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        ok = await coordinator.async_send_wave3_do_not_disturb(True)
+
+        assert ok is True
+        mock_mqtt.send_proto_set.assert_called_once()
+        assert mock_mqtt.send_proto_set.call_args.kwargs == {"wait": True}
+        assert _sent_pdata(mock_mqtt) == "ca220b0801100118ec89900d2000"  # W1 266
+        assert 553 in coordinator._config_writes_sent
+        assert coordinator.event_log[-1]["type"] == "set_cmd"
+
+    async def test_off_echoes_the_window_the_unit_reported(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w2_247_dnd_window_change_2")
+        assert coordinator.data["do_not_disturb_window"] == 51118620
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        ok = await coordinator.async_send_wave3_do_not_disturb(False)
+
+        assert ok is True
+        assert _sent_pdata(mock_mqtt) == "ca220b08001001189c84b0182000"  # W2 260
+        # The 1258 push is the update, the write itself touches no state.
+        assert coordinator.data["do_not_disturb_enabled"] is True
+
+    async def test_before_any_1258_record_nothing_is_published(
+        self, hass: HomeAssistant
+    ) -> None:
+        from custom_components.ecoflow_energy.coordinator import (
+            DeviceValueNotReported,
+        )
+
+        coordinator = _coordinator(hass)
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        with pytest.raises(DeviceValueNotReported):
+            await coordinator.async_send_wave3_do_not_disturb(True)
+        mock_mqtt.send_proto_set.assert_not_called()
+        assert 553 not in coordinator._config_writes_sent
+
+    async def test_an_unknown_reported_type_is_refused(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w2_247_dnd_window_change_2")
+        coordinator._device_data["do_not_disturb_type"] = 2
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        with pytest.raises(Wave3WriteRefused):
+            await coordinator.async_send_wave3_do_not_disturb(False)
+        mock_mqtt.send_proto_set.assert_not_called()
+        assert coordinator.event_log[-1]["type"] == "set_refused"
+        assert coordinator.event_log[-1]["detail"] == "key=do_not_disturb_enabled"
+
+    async def test_a_reported_record_without_window_is_refused(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        coordinator._device_data.update(
+            {"do_not_disturb_type": 1, "do_not_disturb_window": None}
+        )
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        with pytest.raises(Wave3WriteRefused, match="EcoFlow app"):
+            await coordinator.async_send_wave3_do_not_disturb(True)
+        mock_mqtt.send_proto_set.assert_not_called()
+
+    async def test_a_disconnected_client_publishes_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured")
+        mock_mqtt = MagicMock()
+        mock_mqtt.is_connected.return_value = False
+        coordinator._mqtt_client = mock_mqtt
+
+        ok = await coordinator.async_send_wave3_do_not_disturb(True)
+
+        assert ok is False
+        mock_mqtt.send_proto_set.assert_not_called()
+        assert coordinator.event_log[-1]["type"] == "set_cmd_fail"
+
+    @pytest.mark.parametrize("pdata", [_DND_ACK_ON_W1_267, _DND_ACK_OFF_W2_139])
+    async def test_the_recorded_acks_read_as_applied(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture, pdata: str
+    ) -> None:
+        import logging
+
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured")
+        coordinator._mqtt_client = _connected_mqtt()
+        await coordinator.async_send_wave3_do_not_disturb(True)
+
+        with caplog.at_level("DEBUG"):
+            coordinator._on_mqtt_message(
+                SET_REPLY_TOPIC, _build_ack_frame(binascii.unhexlify(pdata))
+            )
+
+        assert not any(e["type"] == "set_rejected" for e in coordinator.event_log)
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+        # Positive control: the gate read the ack rather than skipping it.
+        assert "(field 553)" in caplog.text
+
+    async def test_a_rejected_553_ack_after_our_write_warns_once(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured")
+        coordinator._mqtt_client = _connected_mqtt()
+        with patch(_CLOCK, return_value=2000.0):
+            await coordinator.async_send_wave3_do_not_disturb(True)
+
+        # config_ok flipped from 1 to 0, single-byte varint both ways.
+        rejected = _DND_ACK_ON_W1_267.replace("08a9041001", "08a9041000", 1)
+        assert rejected != _DND_ACK_ON_W1_267
+        with caplog.at_level("DEBUG"), patch(_CLOCK, return_value=2010.0):
+            coordinator._on_mqtt_message(
+                SET_REPLY_TOPIC, _build_ack_frame(binascii.unhexlify(rejected))
+            )
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert coordinator.event_log[-1]["type"] == "set_rejected"
+        assert coordinator.event_log[-1]["detail"] == "field=553"
+
+    async def test_disconnect_drops_cached_dnd_window_until_fresh_report(
+        self, hass: HomeAssistant
+    ) -> None:
+        """An MQTT disconnect clears the cached DND window so a toggle after
+        reconnect cannot echo a pre-outage schedule over an app edit."""
+        from custom_components.ecoflow_energy.coordinator.set_commands import (
+            DeviceValueNotReported,
+        )
+
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_43_never_configured")
+        mock_mqtt = _connected_mqtt()
+        coordinator._mqtt_client = mock_mqtt
+
+        coordinator._drop_connection_bound_values()
+
+        with pytest.raises(DeviceValueNotReported):
+            await coordinator.async_send_wave3_do_not_disturb(True)
+        mock_mqtt.send_proto_set.assert_not_called()
+
+        # Once a fresh 1258 report arrives after reconnect, writes work again.
+        _apply_timer_dnd(coordinator, "w2_247_dnd_window_change_2")
+        ok = await coordinator.async_send_wave3_do_not_disturb(False)
+        assert ok is True
+        mock_mqtt.send_proto_set.assert_called_once()
+
+    async def test_timer_write_does_not_overwrite_standby_reset_mid_flight(
+        self, hass: HomeAssistant
+    ) -> None:
+        """If standby resets the timer while the broker ack is awaited, the
+        optimistic update must not restore the stale non-zero timer."""
+        from custom_components.ecoflow_energy.const import WAVE3_NUMBERS
+        from custom_components.ecoflow_energy.number import EcoFlowNumber
+
+        coordinator = _coordinator(hass)
+        _apply_timer_dnd(coordinator, "w1_257_timer_set_150")
+        coordinator._apply_data({"running": True})
+
+        defn = next(d for d in WAVE3_NUMBERS if d.key == "switch_off_timer_min")
+        entity = EcoFlowNumber(coordinator, defn)
+        entity.hass = hass
+        entity.entity_id = "number.wave_3_switch_off_timer"
+
+        async def _send_while_standby_arrives(_key: str, _value: float) -> bool:
+            _apply_timer_dnd(coordinator, "w1_318_standby_reset")
+            return True
+
+        coordinator.async_send_wave3_set = AsyncMock(  # type: ignore[method-assign]
+            side_effect=_send_while_standby_arrives
+        )
+
+        with patch.object(entity, "async_write_ha_state"):
+            await entity.async_set_native_value(150.0)
+        assert coordinator.data["running"] is False
+        assert coordinator.data["switch_off_timer_min"] == 0

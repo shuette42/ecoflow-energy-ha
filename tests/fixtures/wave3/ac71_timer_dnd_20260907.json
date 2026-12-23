@@ -1,0 +1,249 @@
+{
+  "note": "EcoFlow WAVE 3 (AC71) property push frames from the maintainer's own unit, 2026-09-07 recordings for switch-off timer (fields 778/779) and Do Not Disturb (field 1258). Property pushes are XOR-masked with the low byte of their sequence number. Any timezone id inside a full display upload is replaced by a same-length placeholder under the same key; every other byte is as the device sent it. Built by a script from the captures, never edited by hand.",
+  "source_topics": [
+    "/app/device/property/{sn}"
+  ],
+  "timezone_placeholder": "Fixture/TZone",
+  "frames": [
+    {
+      "tag": "w1_43_never_configured",
+      "t": 95.692,
+      "ts_iso": "2026-09-07T16:55:48",
+      "topic": "property",
+      "size": 316,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0ab9020a9502b4f8149da00c9d309e319fc547cadf749f9d1e9a9e949d6e9b9c3494549d2e9491daf5e4e8e9eef9b3c8c6f3f2f924949c69959c9c9c9c04909d3c919c09939c9c9c9c5c939c6c939c64939c0c8c9c048c9c298c9c9c9c9c6c8c9c648c9c048d9c548d9c518a9c9c9c9c4c8a9c448a9c4c869c44869c7c869c16879c3982e7883cdd3182ce24ecde2c829d6982e088d2dd59839c9c9c9c54839c4c839c44839d7c839c74839c69839c9cbcde1cbc9d14bc9c0ebca4969c9695949d8cb4819c9c7cdd9695949f8c88819c9c24dd969e8cb4969b8cf8b99c9cd4de968d8cb481fafa00ddb1fafa30dda9fafa10dd74be9c06bb94969a9c9c9c9c9c9c51acc547cadf4cac9c44ac9c4ed2978c63636363938470150c9110421820200128013001380340fe014815509502709c9505788158800103880101"
+    },
+    {
+      "tag": "w1_257_timer_set_150",
+      "t": 460.356,
+      "ts_iso": "2026-09-07T17:01:53",
+      "topic": "property",
+      "size": 52,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a320a105af4c928feb53ac7c928feb527c761f61042182020013001380340fe0148155010580170f79f05788158800103880101"
+    },
+    {
+      "tag": "w1_259_timer_rem_150",
+      "t": 462.387,
+      "ts_iso": "2026-09-07T17:01:55",
+      "topic": "property",
+      "size": 40,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a260a0425cd6bfc1042182020013001380340fe0148155004580170fd9f05788158800103880101"
+    },
+    {
+      "tag": "w1_268_dnd_on_inactive",
+      "t": 479.078,
+      "ts_iso": "2026-09-07T17:02:11",
+      "topic": "property",
+      "size": 48,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a2e0a0cef7334353c2d3c25d1b4ad301042182020013001380340fe014815500c580170bda005788158800103880101"
+    },
+    {
+      "tag": "w1_278_timer_rem_149",
+      "t": 491.673,
+      "ts_iso": "2026-09-07T17:02:24",
+      "topic": "property",
+      "size": 40,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a260a04b35bfe6a1042182020013001380340fe0148155004580170eba005788158800103880101"
+    },
+    {
+      "tag": "w1_318_standby_reset",
+      "t": 550.04,
+      "ts_iso": "2026-09-07T17:03:22",
+      "topic": "property",
+      "size": 45,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a2b0a09e04d419070409870401042182020013001380340fe0148155009580170c0a205788158800103880101"
+    },
+    {
+      "tag": "w2_142_dnd_off_omission",
+      "t": 212.12,
+      "ts_iso": "2026-09-07T21:12:33",
+      "topic": "property",
+      "size": 49,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a2f0a0d63a4b969f5bcabbaa357322bb61042182020013001380340fe014815500d580170bbad08788158800103880101"
+    },
+    {
+      "tag": "w2_207_timer_set_210",
+      "t": 244.274,
+      "ts_iso": "2026-09-07T21:13:06",
+      "topic": "property",
+      "size": 56,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a360a14933d10fa377cf30e10fa377cee0eec3fe60eec3f1042182020013001380340fe0148155014580170beae08788158800103880101"
+    },
+    {
+      "tag": "w2_221_dnd_on_active",
+      "t": 273.257,
+      "ts_iso": "2026-09-07T21:13:35",
+      "topic": "property",
+      "size": 65,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a3f0a1d00ae775dbaef75b2ad609d775dbaef7fe3a6a5acbdacb541243da08dac1042182020013001380340fe014815501d580170adaf08788158800103880101"
+    },
+    {
+      "tag": "w2_222_timer_rem_209",
+      "t": 275.403,
+      "ts_iso": "2026-09-07T21:13:37",
+      "topic": "property",
+      "size": 52,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a320a1019b700d7bbf6798400d7bbf66c8465b51042182020013001380340fe0148155010580170b4af08788158800103880101"
+    },
+    {
+      "tag": "w2_238_dnd_window_change_1",
+      "t": 314.621,
+      "ts_iso": "2026-09-07T21:14:16",
+      "topic": "property",
+      "size": 50,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a300a0e960a4f4c4554455cd8c0847064451042182020013001380340fe014815500e580170c4b008788158800103880101"
+    },
+    {
+      "tag": "w2_247_dnd_window_change_2",
+      "t": 333.463,
+      "ts_iso": "2026-09-07T21:14:35",
+      "topic": "property",
+      "size": 62,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a3c0a1a2a84ea2482c54ab7ea2482c555c98c8f8697869f1b03379fa7861042182020013001380340fe014815501a58017087b108788158800103880101"
+    },
+    {
+      "tag": "w2_248_timer_rem_208",
+      "t": 335.518,
+      "ts_iso": "2026-09-07T21:14:37",
+      "topic": "property",
+      "size": 67,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a410a1f3c922bab9bd3498e935ca12bab9bd349a1419043df9899908190890d1521891042182020013001380340fe014815501f58017091b108788158800103880101"
+    },
+    {
+      "tag": "w2_262_dnd_off_omission_2",
+      "t": 362.033,
+      "ts_iso": "2026-09-07T21:15:03",
+      "topic": "property",
+      "size": 46,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a2c0a0a20bcf5e2f3ea6e7642ea1042182020013001380340fe014815500a580170f2b108788158800103880101"
+    },
+    {
+      "tag": "w2_280_timer_rem_207",
+      "t": 394.729,
+      "ts_iso": "2026-09-07T21:15:36",
+      "topic": "property",
+      "size": 58,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a380a16da7493e6073582697da0d436ba4793e60735af47b8761042182020013001380340fe0148155016580170f7b208788158800103880101"
+    },
+    {
+      "tag": "w2_285_timer_cancel_0",
+      "t": 400.741,
+      "ts_iso": "2026-09-07T21:15:42",
+      "topic": "property",
+      "size": 54,
+      "format": "proto",
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 21
+        }
+      ],
+      "hex": "0a340a12228c200025cd42bf200025cd5fbf8f57bf8f1042182020013001380340fe01481550125801708fb308788158800103880101"
+    }
+  ]
+}

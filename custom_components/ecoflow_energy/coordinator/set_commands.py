@@ -4485,6 +4485,69 @@ class SetCommandsMixin(_Base):
         self._log_event("set_cmd", "key=constant_temp_band")
         return True
 
+    async def async_send_wave3_do_not_disturb(self, turn_on: bool) -> bool:
+        """Switch WAVE 3 Do Not Disturb on or off as one ConfigWrite frame.
+
+        Mirrors `async_send_wave3_band`. The record echoes the window the unit
+        reported in field 1258; it is never decoded, built or defaulted here.
+        Before the first 1258 record the window key is absent and the write
+        raises `DeviceValueNotReported` (temporary, at most one full upload).
+        `do_not_disturb_write_refusal` refuses a reported state this
+        integration has never seen written. Nothing is written into
+        `_device_data`: the unit's own 1258 report is the update.
+        """
+        from ..ecoflow.wave3_commands import (
+            WAVE3_DND_FIELD,
+            Wave3WriteRefused,
+            build_do_not_disturb_write_payload,
+            do_not_disturb_write_refusal,
+        )
+
+        if "do_not_disturb_window" not in self._device_data:
+            raise DeviceValueNotReported("do not disturb window")
+
+        reason = do_not_disturb_write_refusal(self._device_data)
+        if reason is not None:
+            _LOGGER.debug(
+                "WAVE 3 do not disturb write refused for %s: %s",
+                self.device_tag,
+                reason,
+            )
+            self._log_event("set_refused", "key=do_not_disturb_enabled")
+            raise Wave3WriteRefused(reason)
+
+        if self._mqtt_client is None or not self._mqtt_client.is_connected():
+            _LOGGER.warning(
+                "Cannot apply setting for %s - device connection is down",
+                self.device_tag,
+            )
+            self._log_event("set_cmd_fail", "key=do_not_disturb_enabled")
+            return False
+
+        # Read the window and build in one step, no await in between: the
+        # write must echo exactly the window last reported.
+        try:
+            payload = build_do_not_disturb_write_payload(
+                turn_on, self._device_data["do_not_disturb_window"], self.device_sn
+            )
+        except Wave3WriteRefused:
+            self._log_event("set_refused", "key=do_not_disturb_enabled")
+            raise
+
+        self._config_writes_sent[WAVE3_DND_FIELD] = time.monotonic()
+
+        ok = await self.hass.async_add_executor_job(
+            partial(self._mqtt_client.send_proto_set, payload, wait=True),
+        )
+        if not ok:
+            _LOGGER.warning("SET failed for %s: not sent", self.device_tag)
+            self._log_event("set_cmd_fail", "key=do_not_disturb_enabled")
+            return False
+
+        _LOGGER.debug("SET sent for %s: key=do_not_disturb_enabled", self.device_tag)
+        self._log_event("set_cmd", "key=do_not_disturb_enabled")
+        return True
+
     async def async_send_set_command(self, command: dict[str, Any]) -> bool:
         """Send a SET command to the device via MQTT.
 

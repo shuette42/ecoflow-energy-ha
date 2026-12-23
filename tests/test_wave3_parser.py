@@ -646,3 +646,249 @@ def test_float_readings_carry_at_most_two_decimals() -> None:
     assert result["temp_ambient_c"] == 21.61
     for key, value in floats.items():
         assert value == round(value, 2), key
+
+
+# --- Switch-off timer (778/779) and Do Not Disturb (1258) -------------------
+#
+# Property pushes from the maintainer's own unit, 2026-09-07 evening
+# recordings. Every expectation is the number the unit put on the wire in
+# that frame, looked up by the frame's tag rather than its position.
+
+_TIMER_DND_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "wave3" / "ac71_timer_dnd_20260907.json"
+)
+
+_DND_KEYS = ("do_not_disturb_enabled", "do_not_disturb_type", "do_not_disturb_window")
+_TIMER_KEYS = ("switch_off_timer_min", "switch_off_time_remaining_min")
+
+# Packed windows the unit reported: 21:00 to 07:00, 09:00 to 04:00 next day,
+# 09:00 to 13:00.
+_WINDOW_21_07 = 27526380
+_WINDOW_09_04 = 110101020
+_WINDOW_09_13 = 51118620
+
+
+def _timer_dnd_frames() -> dict[str, dict[str, Any]]:
+    frames = json.loads(_TIMER_DND_FIXTURE.read_text())["frames"]
+    return {frame["tag"]: frame for frame in frames}
+
+
+def _parse_tag(tag: str) -> dict[str, Any]:
+    result = parse_wave3_message(bytes.fromhex(_timer_dnd_frames()[tag]["hex"]))
+    assert result is not None, tag
+    return result
+
+
+def _dnd(result: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(result[key] for key in _DND_KEYS)
+
+
+def _rebuild_timer_dnd_frame(
+    tag: str, new_1258: bytes | None, wire_type: int = 2
+) -> bytes:
+    """Rebuild a fixture frame with its 1258 record replaced (or dropped when
+    `new_1258` is None), every other field byte-identical, re-masked under
+    the frame's own sequence number."""
+    header = _first_header(bytes.fromhex(_timer_dnd_frames()[tag]["hex"]))
+    seq = header["seq"]
+    unmasked = _xor_mask(bytes.fromhex(header["pdata"]), seq)
+
+    new_fields: list[tuple[int, int, bytes]] = []
+    found = False
+    for fn, wt, raw in _iter_fields(unmasked):
+        if fn == 1258:
+            found = True
+            if new_1258 is not None:
+                new_fields.append((fn, wire_type, new_1258))
+        else:
+            new_fields.append((fn, wt, raw))
+    assert found, f"{tag} does not carry a 1258 record"
+    return _rebuild_frame(
+        header, pdata_override=_xor_mask(_encode_fields(new_fields), seq)
+    )
+
+
+def test_the_timer_dnd_fixture_carries_what_it_claims_to() -> None:
+    frames = _timer_dnd_frames()
+    assert len(frames) == 16
+    assert _pdata_leaks(list(frames.values())) is False
+
+
+def test_the_timer_set_value_and_remaining_time_decode() -> None:
+    """778 and 779 arrive on separate frames (W1 257, 259) or together (W2 207)."""
+    set_only = _parse_tag("w1_257_timer_set_150")
+    assert set_only["switch_off_timer_min"] == 150
+    assert "switch_off_time_remaining_min" not in set_only
+
+    remaining_only = _parse_tag("w1_259_timer_rem_150")
+    assert remaining_only["switch_off_time_remaining_min"] == 150
+    assert "switch_off_timer_min" not in remaining_only
+
+    both = _parse_tag("w2_207_timer_set_210")
+    assert both["switch_off_timer_min"] == 210
+    assert both["switch_off_time_remaining_min"] == 210
+
+
+def test_the_remaining_time_counts_down_in_minutes() -> None:
+    tags = (
+        "w2_207_timer_set_210",
+        "w2_222_timer_rem_209",
+        "w2_248_timer_rem_208",
+        "w2_280_timer_rem_207",
+    )
+    assert [_parse_tag(tag)["switch_off_time_remaining_min"] for tag in tags] == [
+        210,
+        209,
+        208,
+        207,
+    ]
+    assert _parse_tag("w1_278_timer_rem_149")["switch_off_time_remaining_min"] == 149
+
+
+def test_standby_resets_the_timer_in_the_same_frame() -> None:
+    result = _parse_tag("w1_318_standby_reset")
+    assert result["running"] is False
+    assert result["switch_off_timer_min"] == 0
+    assert result["switch_off_time_remaining_min"] == 0
+
+
+def test_a_cancelled_timer_reads_zero_not_missing() -> None:
+    result = _parse_tag("w2_285_timer_cancel_0")
+    assert result["switch_off_timer_min"] == 0
+    assert result["switch_off_time_remaining_min"] == 0
+
+
+def test_a_never_configured_unit_reports_dnd_off_with_the_unset_type() -> None:
+    result = _parse_tag("w1_43_never_configured")
+    assert _dnd(result) == (False, 4294967295, _WINDOW_21_07)
+    assert result["switch_off_timer_min"] == 0
+    assert result["switch_off_time_remaining_min"] == 0
+
+
+def test_dnd_on_reads_with_and_without_the_active_flag() -> None:
+    assert _dnd(_parse_tag("w1_268_dnd_on_inactive")) == (True, 1, _WINDOW_21_07)
+    assert _dnd(_parse_tag("w2_221_dnd_on_active")) == (True, 1, _WINDOW_21_07)
+
+
+def test_dnd_off_by_omission_publishes_an_explicit_false() -> None:
+    for tag, window in (
+        ("w2_142_dnd_off_omission", _WINDOW_21_07),
+        ("w2_262_dnd_off_omission_2", _WINDOW_09_13),
+    ):
+        result = _parse_tag(tag)
+        assert "do_not_disturb_enabled" in result, tag
+        assert _dnd(result) == (False, 1, window), tag
+
+
+def test_a_window_change_replaces_the_window() -> None:
+    assert _dnd(_parse_tag("w2_238_dnd_window_change_1")) == (True, 1, _WINDOW_09_04)
+    assert _dnd(_parse_tag("w2_247_dnd_window_change_2")) == (True, 1, _WINDOW_09_13)
+    # W2 248: active flag dropped after the window moved, still on.
+    assert _dnd(_parse_tag("w2_248_timer_rem_208")) == (True, 1, _WINDOW_09_13)
+
+
+def test_a_dnd_record_publishes_exactly_three_keys() -> None:
+    """Sub-field 4 (active) is not mapped: W2 221 carries it, W1 268 does not,
+    both publish the same three keys."""
+    for tag in ("w1_268_dnd_on_inactive", "w2_221_dnd_on_active"):
+        dnd_keys = {key for key in _parse_tag(tag) if key.startswith("do_not_disturb")}
+        assert dnd_keys == set(_DND_KEYS), tag
+
+
+def test_a_dnd_record_without_a_window_publishes_window_none() -> None:
+    record = encode_field_varint(1, 1) + encode_field_varint(2, 1)
+    result = parse_wave3_message(
+        _rebuild_timer_dnd_frame("w1_268_dnd_on_inactive", record)
+    )
+    assert result is not None
+    assert _dnd(result) == (True, 1, None)
+
+
+def test_a_dnd_record_without_a_type_publishes_nothing() -> None:
+    # Positive control: the same rebuild path with the type kept publishes.
+    kept = (
+        encode_field_varint(1, 1)
+        + encode_field_varint(2, 1)
+        + encode_field_varint(3, 7)
+    )
+    control = parse_wave3_message(
+        _rebuild_timer_dnd_frame("w2_248_timer_rem_208", kept)
+    )
+    assert control is not None and _dnd(control) == (True, 1, 7)
+
+    record = encode_field_varint(1, 1) + encode_field_varint(3, _WINDOW_21_07)
+    result = parse_wave3_message(
+        _rebuild_timer_dnd_frame("w2_248_timer_rem_208", record)
+    )
+    assert result is not None
+    assert result["switch_off_time_remaining_min"] == 208
+    assert not any(key in result for key in _DND_KEYS)
+
+
+def test_a_dnd_field_with_a_scalar_wire_type_publishes_nothing() -> None:
+    result = parse_wave3_message(
+        _rebuild_timer_dnd_frame("w2_248_timer_rem_208", encode_varint(1), wire_type=0)
+    )
+    assert result is not None
+    assert result["switch_off_time_remaining_min"] == 208
+    assert not any(key in result for key in _DND_KEYS)
+
+
+def test_a_frame_without_1258_publishes_no_dnd_key() -> None:
+    for tag in (
+        "w1_257_timer_set_150",
+        "w1_318_standby_reset",
+        "w2_285_timer_cancel_0",
+    ):
+        result = _parse_tag(tag)
+        assert not any(key in result for key in _DND_KEYS), tag
+    dropped = parse_wave3_message(
+        _rebuild_timer_dnd_frame("w2_248_timer_rem_208", None)
+    )
+    assert dropped is not None
+    assert dropped["switch_off_time_remaining_min"] == 208
+    assert not any(key in dropped for key in _DND_KEYS)
+
+
+def test_every_full_upload_of_the_first_capture_carries_timer_and_dnd() -> None:
+    """The 2026-07-27 full display uploads (and the get_reply bundle) carry
+    778, 779 and 1258 from a unit whose timer and Do Not Disturb were never
+    touched; the runtime and incremental frames carry none of them."""
+    expected = {
+        "switch_off_timer_min": 0,
+        "switch_off_time_remaining_min": 0,
+        "do_not_disturb_enabled": False,
+        "do_not_disturb_type": 4294967295,
+        "do_not_disturb_window": _WINDOW_21_07,
+    }
+    carrying = 0
+    for index, frame in enumerate(_frames()):
+        result = parse_wave3_message(bytes.fromhex(frame["hex"])) or {}
+        new_keys = {key: result[key] for key in expected if key in result}
+        if frame["tag"] in ("standby_full", "running_full", "get_reply_bundle"):
+            assert new_keys == expected, index
+            carrying += 1
+        else:
+            assert new_keys == {}, index
+    assert carrying == 9
+
+
+def test_timer_fields_ignore_non_varint_wire_types() -> None:
+    """Fields 778 and 779 are varint-only; fixed32 payloads are ignored."""
+    header = _first_header(
+        bytes.fromhex(_timer_dnd_frames()["w2_207_timer_set_210"]["hex"])
+    )
+    seq = header["seq"]
+    unmasked = _xor_mask(bytes.fromhex(header["pdata"]), seq)
+    rewritten: list[tuple[int, int, bytes]] = []
+    for fn, wt, raw in _iter_fields(unmasked):
+        if fn in (778, 779):
+            rewritten.append((fn, 5, b"\x00\x00\x80\x3f"))  # fixed32 1.0
+        else:
+            rewritten.append((fn, wt, raw))
+    frame = _rebuild_frame(
+        header, pdata_override=_xor_mask(_encode_fields(rewritten), seq)
+    )
+    result = parse_wave3_message(frame) or {}
+    assert "switch_off_timer_min" not in result
+    assert "switch_off_time_remaining_min" not in result

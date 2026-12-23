@@ -17,7 +17,7 @@ Two message types carry readings, both under cmd_func 254:
 - `21` DisplayPropertyUpload, the telemetry frame. Three shapes were
   observed: a small incremental (one or two fields, most often the AC input
   power), a sleep-state flip (field 212 alone), and a full upload of ~50
-  fields including the two nested records below.
+  fields including the three nested records below.
 - `22` RuntimePropertyUpload, the temperature and firmware frame - the
   indoor/outdoor sensor readings the `21` full upload does not carry, plus
   the packed firmware version.
@@ -26,7 +26,7 @@ A third message, `23` DevRequest, carries no reading fields at all and is
 left out of the map entirely, the same way the Smart Meter parser leaves its
 own upload-period message unmapped.
 
-Both nested records live inside the `21` full upload:
+Three nested records live inside the `21` full upload:
 
 - `514` wave_mode_info is the per-mode configuration list: five entries, one
   per operating mode, each holding that mode's fan speed, target
@@ -40,6 +40,10 @@ Both nested records live inside the `21` full upload:
 - `627` dev_errcode_list holds one packed repeated error-code field; it
   collapses to a single `fault` flag (any code non-zero), because no
   captured frame ever carried a non-zero code to name.
+- `1258` is the Do Not Disturb record (on, type, window, active). It also
+  arrives alone within two seconds of every Do Not Disturb write. The window
+  is published packed as the unit reports it and never decoded: a write
+  echoes it back unchanged.
 
 Field notes:
 
@@ -85,13 +89,19 @@ from .stream_proto import (
     _decode_scalar,
     _iter_fields,
     _pdata_candidates,
+    _varint_value,
 )
 
-# The two nested records inside the `254/21` full upload. Neither is a flat
-# scalar, so both are pulled out of the generic field loop in
+# The three nested records inside the `254/21` full upload. None is a flat
+# scalar, so all three are pulled out of the generic field loop in
 # `_decode_mapped_fields` and handed to their own decoders.
 _MODE_INFO_FIELD = 514
 _ERRCODE_LIST_FIELD = 627
+# Do Not Disturb, a nested record too: {1 is_enable, 2 type, 3 time_table,
+# 4 is_active} (DevAplComm.proto DoNotDisturbMode). See _decode_do_not_disturb.
+_DND_FIELD = 1258
+# Timer fields are varint-only on the wire (wire type 0); ignore wrong wire types.
+_VARINT_ONLY_FIELDS = frozenset({778, 779})
 
 # cmd_func/cmd_id -> field_number -> (sensor_key, scalar_type)
 _WAVE3_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
@@ -117,7 +127,11 @@ _WAVE3_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         509: ("_pet_care_enabled_raw", _TYPE_INT),
         510: ("pet_care_warning_temp_c", _TYPE_FLOAT),
         513: ("_pet_care_alarm_raw", _TYPE_INT),
-        # 514 and 627 are nested records; see _decode_mapped_fields.
+        # Switch-off timer: 778 is the set value in minutes, 779 the minutes
+        # left. The unit sends both zeros explicitly, so no default here.
+        778: ("switch_off_timer_min", _TYPE_INT),
+        779: ("switch_off_time_remaining_min", _TYPE_INT),
+        # 514, 627 and 1258 are nested records; see _decode_mapped_fields.
     },
     (254, 22): {
         68: ("ac_input_voltage_v", _TYPE_FLOAT),
@@ -348,11 +362,43 @@ def _decode_errcode_list(raw: bytes) -> bool:
     return False
 
 
+def _decode_do_not_disturb(raw: bytes) -> dict[str, Any]:
+    """Decode the Do Not Disturb record (field 1258) into three keys.
+
+    Every recorded 1258 carries sub-fields 2 (type) and 3 (window); sub-field
+    1 (on) is left out while the mode is off, and sub-field 4 (window active
+    right now) only appears inside the window. A record without sub-field 2
+    is a shape not on record and publishes nothing, so the previous state
+    stays. Otherwise all three keys are published every time:
+
+    - `do_not_disturb_enabled`: sub-field 1 as a bool, False when left out
+    - `do_not_disturb_type`: sub-field 2 unsigned; a never-configured unit
+      reports 4294967295 and it is kept as is
+    - `do_not_disturb_window`: sub-field 3 unsigned, None when absent
+
+    Type and window carry no underscore: a Do Not Disturb write echoes both
+    from accumulated state, so they have to reach it. Sub-field 4 is not
+    mapped, no entity reads it.
+    """
+    values: dict[int, int] = {}
+    for sub_num, sub_wire, sub_raw in _iter_fields(raw):
+        if sub_num in (1, 2, 3) and sub_wire == 0:
+            values[sub_num] = _varint_value(sub_raw)
+
+    if 2 not in values:
+        return {}
+    return {
+        "do_not_disturb_enabled": bool(values.get(1, 0)),
+        "do_not_disturb_type": values[2],
+        "do_not_disturb_window": values.get(3),
+    }
+
+
 def _decode_mapped_fields(
     pdata: bytes,
     field_map: dict[int, tuple[str, str]],
 ) -> dict[str, Any]:
-    """Decode the mapped scalars plus the two nested records at 514/627."""
+    """Decode the mapped scalars plus the nested records at 514/627/1258."""
     result: dict[str, Any] = {}
 
     for field_num, wire_type, raw in _iter_fields(pdata):
@@ -362,9 +408,14 @@ def _decode_mapped_fields(
         if field_num == _ERRCODE_LIST_FIELD and wire_type == 2:
             result["fault"] = _decode_errcode_list(raw)
             continue
+        if field_num == _DND_FIELD and wire_type == 2:
+            result.update(_decode_do_not_disturb(raw))
+            continue
 
         mapping = field_map.get(field_num)
         if mapping is None:
+            continue
+        if field_num in _VARINT_ONLY_FIELDS and wire_type != 0:
             continue
 
         sensor_key, scalar_type = mapping

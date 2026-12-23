@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow WAVE 3 portable air conditioner (`AC71` series).
 
-**Totals:** 18 sensors, 5 binary sensors, 4 switches, 5 numbers, 5 selects, 1 climate
+**Totals:** 19 sensors, 5 binary sensors, 5 switches, 6 numbers, 5 selects, 1 climate
 
 The WAVE 3 reports through the account connection only, so it needs **Enhanced Mode**. The Developer API lists the unit but refuses every reading from it with error 1006, which means a Standard Mode entry cannot select it and its entities would never fill.
 
@@ -22,7 +22,7 @@ The card's power toggle is the same standby the Power switch below sends: off pu
 
 The band can now be set from the card as a pair, which is the way the app itself writes it. In a recording of the app setting the band twelve times, both limits always travelled in one message and the device acknowledged each one straight away, naming the upper limit only. The lower limit is therefore confirmed by the unit's own next status report rather than by the acknowledgment, same as any other control here.
 
-The fourteen individual controls below stay next to this card and are not replaced by it: an automation that only ever touches the fan speed, or a dashboard tile for just the target temperature, keeps using those directly.
+The sixteen individual controls below stay next to this card and are not replaced by it: an automation that only ever touches the fan speed, or a dashboard tile for just the target temperature, keeps using those directly.
 
 The card sends the same writes those controls send, and it has been used against a unit: turning it on from off, setting the temperature band as a pair, setting a setpoint on its own, having a setpoint refused in a mode that does not take one, and turning it off again. The band was the one write whose frame had never left this integration before that test, and the device reported both new limits back 1.5 seconds later. Only one unit is on record, so a report of what your unit does with the card is welcome on [#161](https://github.com/shuette42/ecoflow-energy-ha/issues/161).
 
@@ -36,6 +36,7 @@ The card sends the same writes those controls send, and it has been used against
 | Buzzer | enabled | The beep on every key press |
 | Automatic Drainage | enabled | Lets the unit pump out condensate on its own |
 | Pet Care | enabled | The pet care alarm, with its threshold in Pet Care Warning Temperature |
+| Do Not Disturb | enabled | Switches the unit's do-not-disturb mode on and off. The time window is set in the EcoFlow app; see the note below |
 
 ---
 
@@ -48,6 +49,7 @@ The card sends the same writes those controls send, and it has been used against
 | Target Humidity | % | 40 to 80 | enabled | The setpoint of dehumidify mode, and accepted in that mode only |
 | Screen Brightness | % | 10 to 100 | enabled | Brightness of the unit's own display |
 | Pet Care Warning Temperature | °C | 25 to 45 | enabled | The room temperature at which the pet care alarm triggers |
+| Switch-off Timer | min | 0, or 5 to 1439 | enabled | Puts the unit into standby after this many minutes. 0 cancels the timer. Set only while the unit is running; see the note below |
 
 ---
 
@@ -72,6 +74,7 @@ The card sends the same writes those controls send, and it has been used against
 | AC Input Power | W | - | enabled | What the unit draws from the mains right now |
 | Outdoor Temperature | °C | - | enabled | The temperature on the exhaust side |
 | AC Input Energy | kWh | - | enabled | Lifetime energy taken from the mains, integrated from the input power. Ready for the Energy Dashboard |
+| Switch-off Time Remaining | min | - | enabled | Minutes left until the switch-off timer puts the unit into standby. 0 when no timer is set |
 | Supply Air Temperature | °C | diagnostic | enabled | The air leaving the unit |
 | Return Air Temperature | °C | diagnostic | enabled | The air entering the unit |
 | AC Input Voltage | V | diagnostic | enabled | Mains voltage at the unit |
@@ -109,6 +112,12 @@ Target Temperature, Fan Speed, Target Humidity and Operating Submode are the val
 The submode presets carry their own values. Choosing sleep or max also sets that preset's temperature and fan speed (sleep in cooling set 26 °C and 20 % on the unit here), and writing a temperature or a fan speed afterwards leaves the preset, so the submode reads normal again. That is the device's own behaviour, the app does the same.
 
 A write goes to the running mode as well. That is why a setpoint is refused outside cooling and heating, a humidity target outside dehumidify, and a fan speed in constant temperature: the app does not offer those either, and the one it does offer differently, the constant temperature band, is set through the Climate card instead. The refusal arrives as an error on the entity naming the reason, and nothing is sent to the device.
+
+### Switch-off timer and Do Not Disturb
+
+The Switch-off Timer counts in minutes. 0 cancels it, otherwise the unit takes 5 to 1439 minutes, the same range the EcoFlow app offers; any other value is refused with an error and nothing is sent. The timer can only be set while the unit is running. In the app's own traffic every timer write went out with the unit running, and when the unit goes into standby it clears the timer by itself, so Switch-off Timer and Switch-off Time Remaining both read 0 again. Switch-off Time Remaining is the countdown the unit reports, about once a minute.
+
+Do Not Disturb only switches the mode on and off. The time window is the one the unit reports, and it is set in the EcoFlow app; Home Assistant sends that same window back unchanged with every switch, exactly as the app does. A unit on which the setting was never opened in the app still reports a default window (21:00 to 07:00 on the unit here), and switching on uses that one. Right after a restart the switch answers "cannot be set yet" until the unit has sent its next full status, at most two minutes later.
 
 ### What the energy counter samples
 

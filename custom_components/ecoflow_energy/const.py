@@ -8880,6 +8880,16 @@ WAVE3_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:lightning-bolt",
         suggested_display_precision=2,
     ),
+    # Counts down in minutes while the switch-off timer runs; 0 when none is set.
+    EcoFlowSensorDef(
+        "switch_off_time_remaining_min",
+        "Switch-off Time Remaining",
+        "min",
+        "duration",
+        "measurement",
+        "mdi:timer-sand",
+        suggested_display_precision=0,
+    ),
     # --- Diagnostics ---
     EcoFlowSensorDef(
         "temp_indoor_supply_air_c",
@@ -9082,6 +9092,14 @@ WAVE3_SWITCHES: list[EcoFlowSwitchDef] = [
         "mdi:water-pump",
     ),
     EcoFlowSwitchDef("pet_care_enabled", "Pet Care", "pet_care_enabled", "mdi:paw"),
+    # Switches the mode only: the window is the one the unit reports and goes
+    # out unchanged. See async_send_wave3_do_not_disturb.
+    EcoFlowSwitchDef(
+        "do_not_disturb_enabled",
+        "Do Not Disturb",
+        "do_not_disturb_enabled",
+        "mdi:bell-sleep",
+    ),
 ]
 
 WAVE3_NUMBERS: list[EcoFlowNumberDef] = [
@@ -9137,6 +9155,18 @@ WAVE3_NUMBERS: list[EcoFlowNumberDef] = [
         "mdi:thermometer-alert",
         25,
         45,
+        1,
+    ),
+    # 0 cancels, otherwise 5 to 1439 minutes; the gap is enforced in
+    # wave3_commands.py. Input box, not a slider: a slider cannot express it.
+    EcoFlowNumberDef(
+        "switch_off_timer_min",
+        "Switch-off Timer",
+        "switch_off_timer_min",
+        "min",
+        "mdi:timer-outline",
+        0,
+        1439,
         1,
     ),
 ]

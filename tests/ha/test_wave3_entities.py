@@ -229,12 +229,12 @@ class TestWave3Routing:
 
 
 class TestWave3EntitySet:
-    async def test_the_wave3_gets_18_sensors_5_binary_4_switches_5_numbers_5_selects(
+    async def test_the_wave3_gets_19_sensors_5_binary_5_switches_6_numbers_5_selects(
         self, hass: HomeAssistant
     ) -> None:
         entities = await _setup_entities(hass, sensor_setup, WAVE3_DEVICE)
         keys = {entity._definition.key for entity in entities}
-        assert len(entities) == 18
+        assert len(entities) == 19
         assert keys == {sensor.key for sensor in WAVE3_SENSORS}
 
         binary_entities = await _setup_entities(hass, binary_sensor_setup, WAVE3_DEVICE)
@@ -244,12 +244,12 @@ class TestWave3EntitySet:
 
         switch_entities = await _setup_entities(hass, switch_setup, WAVE3_DEVICE)
         switch_keys = {entity._definition.key for entity in switch_entities}
-        assert len(switch_entities) == 4
+        assert len(switch_entities) == 5
         assert switch_keys == {defn.key for defn in WAVE3_SWITCHES}
 
         number_entities = await _setup_entities(hass, number_setup, WAVE3_DEVICE)
         number_keys = {entity._definition.key for entity in number_entities}
-        assert len(number_entities) == 5
+        assert len(number_entities) == 6
         assert number_keys == {defn.key for defn in WAVE3_NUMBERS}
 
         select_entities = await _setup_entities(hass, select_setup, WAVE3_DEVICE)
@@ -1404,3 +1404,112 @@ class TestWave3BandWidth:
             target_temp_low=18.0, target_temp_high=25.0
         )
         assert _all_pdata(mqtt) == ["f5090000c841fd0900009041"]
+
+
+class TestWave3DoNotDisturbSwitch:
+    """The switch platform routes Do Not Disturb to its own coordinator
+    method; every other WAVE 3 switch keeps `async_send_wave3_set`."""
+
+    async def test_the_dnd_switch_calls_its_own_method(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass, {"do_not_disturb_enabled": False})
+        entity = _switch(coordinator, "do_not_disturb_enabled")
+
+        with (
+            patch.object(
+                coordinator,
+                "async_send_wave3_do_not_disturb",
+                AsyncMock(return_value=True),
+            ) as dnd,
+            patch.object(
+                coordinator, "async_send_wave3_set", AsyncMock(return_value=True)
+            ) as generic,
+        ):
+            await entity.async_turn_on()
+            dnd.assert_awaited_once_with(True)
+            assert entity.is_on is True
+
+            await entity.async_turn_off()
+            dnd.assert_awaited_with(False)
+            generic.assert_not_awaited()
+
+    async def test_before_any_report_the_switch_says_not_ready_and_sends_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(hass, {"running": True})
+        entity = _switch(coordinator, "do_not_disturb_enabled")
+
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await entity.async_turn_on()
+
+        assert excinfo.value.translation_key == "set_command_not_ready"
+        mqtt.send_proto_set.assert_not_called()
+
+    async def test_an_unknown_reported_type_is_shown_as_rejected(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(
+            hass,
+            {
+                "do_not_disturb_enabled": False,
+                "do_not_disturb_type": 2,
+                "do_not_disturb_window": 51118620,
+            },
+        )
+        entity = _switch(coordinator, "do_not_disturb_enabled")
+
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await entity.async_turn_on()
+
+        assert excinfo.value.translation_key == "set_value_rejected"
+        mqtt.send_proto_set.assert_not_called()
+
+    async def test_the_full_path_sends_the_app_frame(self, hass: HomeAssistant) -> None:
+        coordinator, mqtt = _wired(
+            hass,
+            {
+                "do_not_disturb_enabled": False,
+                "do_not_disturb_type": 4294967295,
+                "do_not_disturb_window": 27526380,
+            },
+        )
+        entity = _switch(coordinator, "do_not_disturb_enabled")
+
+        await entity.async_turn_on()
+
+        assert _all_pdata(mqtt) == ["ca220b0801100118ec89900d2000"]  # W1 266
+
+
+class TestWave3SwitchOffTimerEntities:
+    async def test_the_timer_number_is_an_input_box_from_0_to_1439(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator = _coordinator(hass, {"switch_off_timer_min": 150})
+        entity = _number(coordinator, "switch_off_timer_min")
+
+        assert entity.native_min_value == 0
+        assert entity.native_max_value == 1439
+        assert entity.native_step == 1
+        assert entity.mode == "box"
+        assert entity.native_value == 150
+
+    async def test_the_full_path_sends_field_209(self, hass: HomeAssistant) -> None:
+        coordinator, mqtt = _wired(hass, {"running": True, "switch_off_timer_min": 0})
+        entity = _number(coordinator, "switch_off_timer_min")
+
+        await entity.async_set_native_value(150.0)
+
+        assert _all_pdata(mqtt) == ["880d9601"]  # W1 255
+
+    async def test_a_timer_value_in_the_gap_is_rejected(
+        self, hass: HomeAssistant
+    ) -> None:
+        coordinator, mqtt = _wired(hass, {"running": True, "switch_off_timer_min": 0})
+        entity = _number(coordinator, "switch_off_timer_min")
+
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await entity.async_set_native_value(3.0)
+
+        assert excinfo.value.translation_key == "set_value_rejected"
+        assert _all_pdata(mqtt) == []

@@ -574,9 +574,16 @@ class EcoFlowSwitch(
 
         if self.coordinator.device_type == DEVICE_TYPE_WAVE3:
             try:
-                ok = await self.coordinator.async_send_wave3_set(
-                    self._definition.key, turn_on
-                )
+                if self._definition.key == "do_not_disturb_enabled":
+                    ok = await self.coordinator.async_send_wave3_do_not_disturb(turn_on)
+                else:
+                    ok = await self.coordinator.async_send_wave3_set(
+                        self._definition.key, turn_on
+                    )
+            except DeviceValueNotReported:
+                # No 1258 record yet since the restart. Temporary, so not
+                # "unsupported".
+                raise_set_not_ready(self.entity_id)
             except Wave3WriteRefused as err:
                 raise_set_rejected(self.entity_id, str(err))
             if not ok:
