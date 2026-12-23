@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 
 - Stream Ultra X (`BK61`), Enhanced Mode: the Backup Reserve number now also works on an Ultra X that is the main unit of a linked system, not only on a single Ultra X. Each Ultra X gets it the first time it reports itself as main, and it shows as unavailable while another unit is main. Other Stream units in the setup (Ultra, AC Pro, Micro, another Ultra X) and a Smart Meter no longer block it. A STREAM 5000 or STREAM AC 5000 in any entry of this Home Assistant still does, and a write is refused once one shows up. A write on a unit that is no longer main is refused with the same message as Max Charge SoC. The write is the same as on a single Ultra X. Single Ultra X setups, the Stream AC Pro (`BK31`), the Stream Ultra (`BK11`) and Standard Mode are unchanged. Thanks to @StudioCuda for the recording of a linked system with five units. (Discussion #865)
 
+### Fixed
+
+- STREAM 5000 (`ES21`) and STREAM AC 5000 (`ES22`), Enhanced Mode: Max Grid-tied Output Power now reaches the ceiling the unit reports (seen from 600 W to 7200 W) instead of stopping at 2500 W; until the ceiling is reported the range ends at 2500 W as before, and a write above the ceiling is refused. Scheduled Charge Power and Scheduled Discharge Power now go up to 3000 W, and a charge task the app set above 2500 W can now be changed from Home Assistant instead of being refused as not ready. Max Grid Input Power now goes up to 3000 W instead of 2600 W. Thanks to @sarmate22 for the diagnostics, the app screenshots and the charge measurement. (Ref #872)
+
 ## [1.30.0] - 2026-12-09
 
 ### Added
