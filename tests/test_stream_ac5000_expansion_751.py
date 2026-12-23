@@ -20,6 +20,7 @@ from ecoflow_energy.ecoflow.proto_encoding import (
 
 FIXTURES = Path(__file__).parent / "fixtures" / "stream_ac5000"
 TWO_PACK = FIXTURES / "es21_two_pack_751.json"
+TWO_PACK_872 = FIXTURES / "es21_two_pack_872_masked.json"
 THREE_PACK = FIXTURES / "es21_three_pack_867.json"
 DUAL_CT = FIXTURES / "es22_dual_ct_solar_596_masked.json"
 GRID_INPUT = FIXTURES / "es22_grid_input_readback_masked.json"
@@ -250,7 +251,10 @@ def test_dual_ct_capture_reports_expansion_soc_without_temperature() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", sorted(set(FIXTURES.glob("*.json")) - {TWO_PACK, THREE_PACK, DUAL_CT})
+    "path",
+    sorted(
+        set(FIXTURES.glob("*.json")) - {TWO_PACK, TWO_PACK_872, THREE_PACK, DUAL_CT}
+    ),
 )
 def test_other_captures_report_no_expansion_keys(path: Path) -> None:
     fixture = json.loads(path.read_text(encoding="utf-8"))
