@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -1660,8 +1660,8 @@ class TestGridInputPower:
 ES21_DEVICE: dict[str, Any] = {**ES22_DEVICE, "sn": "ES21TEST00000001"}
 
 
-async def _grid_output_through_the_service(
-    hass: HomeAssistant, ceiling: int
+async def _number_through_the_service(
+    hass: HomeAssistant, key: str, values: dict[str, Any]
 ) -> tuple[EcoFlowDeviceCoordinator, str]:
     """The number platform in the real state machine, one ES21 unit."""
     entry = MockConfigEntry(
@@ -1671,14 +1671,10 @@ async def _grid_output_through_the_service(
             CONF_AUTH_METHOD: AUTH_METHOD_APP,
             CONF_DEVICES: [ES21_DEVICE],
         },
-        unique_id="test_872_grid_output",
+        unique_id=f"test_number_service_{key}",
     )
     entry.add_to_hass(hass)
     coordinator = EcoFlowDeviceCoordinator(hass, entry, ES21_DEVICE)
-    values = {
-        **TestGridOutputPower.REPORTED_WITH_FIELD_10,
-        "_grid_output_ceiling_w": ceiling,
-    }
     coordinator._device_data = dict(values)
     coordinator.async_set_updated_data(dict(values))
     coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
@@ -1688,10 +1684,20 @@ async def _grid_output_through_the_service(
     await hass.config_entries.async_forward_entry_setups(entry, ["number"])
     await hass.async_block_till_done()
     entity_id = er.async_get(hass).async_get_entity_id(
-        "number", DOMAIN, f"{ES21_DEVICE['sn']}_max_grid_output_power_w"
+        "number", DOMAIN, f"{ES21_DEVICE['sn']}_{key}"
     )
     assert entity_id
     return coordinator, entity_id
+
+
+async def _grid_output_through_the_service(
+    hass: HomeAssistant, ceiling: int
+) -> tuple[EcoFlowDeviceCoordinator, str]:
+    values = {
+        **TestGridOutputPower.REPORTED_WITH_FIELD_10,
+        "_grid_output_ceiling_w": ceiling,
+    }
+    return await _number_through_the_service(hass, "max_grid_output_power_w", values)
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -1726,5 +1732,128 @@ async def test_number_set_value_refuses_3000_at_an_800_ceiling(
             {"entity_id": entity_id, "value": 3000},
             blocking=True,
         )
+
+    _sender(coordinator).assert_not_called()
+
+
+class TestSocRangesFromTheApp:
+    """Min Discharge SoC 0..30 and a whole-percent reserve (#860)."""
+
+    @staticmethod
+    def _unit(
+        hass: HomeAssistant,
+        entry: MockConfigEntry,
+        prefix: str,
+        data: dict[str, Any],
+    ) -> EcoFlowDeviceCoordinator:
+        entry.add_to_hass(hass)
+        device = dict(ES22_DEVICE, sn=f"{prefix}TEST00000001")
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, device)
+        coordinator._device_data = dict(data)
+        coordinator.async_set_updated_data(dict(coordinator._device_data))
+        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+        return coordinator
+
+    @pytest.mark.parametrize("prefix", ["ES21", "ES22"])
+    @pytest.mark.parametrize("partner", [40, 49])
+    async def test_charge_limit_write_carries_a_reported_discharge_limit_above_30(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        prefix: str,
+        partner: int,
+    ) -> None:
+        """The new 30 bounds the entity only, never the partner value."""
+        data = dict(REPORTED, min_discharge_soc_pct=partner)
+        coordinator = self._unit(hass, enhanced_config_entry, prefix, data)
+
+        await _number(coordinator, "max_charge_soc_pct").async_set_native_value(85)
+
+        _header, pdata = _sent(coordinator)
+        assert _config_field(pdata) == 29
+        assert pdata.endswith(bytes([0x08, 85, 0x10, partner]))
+        assert coordinator.data["min_discharge_soc_pct"] == partner
+
+    async def test_a_discharge_limit_above_30_is_shown_as_reported(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        data = dict(REPORTED, min_discharge_soc_pct=40)
+        coordinator = _coordinator(hass, enhanced_config_entry, data)
+        entity = _number(coordinator, "min_discharge_soc_pct")
+
+        assert entity.native_value == 40
+        assert entity.native_max_value == 30
+
+
+async def _set_through_the_service(hass: HomeAssistant, entity_id: str, value: float):
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True
+    )
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_refuses_min_discharge_31(hass: HomeAssistant) -> None:
+    coordinator, entity_id = await _number_through_the_service(
+        hass, "min_discharge_soc_pct", REPORTED
+    )
+
+    with pytest.raises(ServiceValidationError):
+        await _set_through_the_service(hass, entity_id, 31)
+
+    _sender(coordinator).assert_not_called()
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_writes_min_discharge_30(hass: HomeAssistant) -> None:
+    coordinator, entity_id = await _number_through_the_service(
+        hass, "min_discharge_soc_pct", REPORTED
+    )
+
+    await _set_through_the_service(hass, entity_id, 30)
+
+    _, pdata = _sent(coordinator)
+    assert pdata.endswith(bytes([0x08, 0x5A, 0x10, 0x1E]))
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_writes_a_reserve_of_42(hass: HomeAssistant) -> None:
+    values = dict(REPORTED, backup_reserve_enabled=True, backup_reserve_pct=30)
+    coordinator, entity_id = await _number_through_the_service(
+        hass, "backup_reserve", values
+    )
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["step"] == 1
+
+    await _set_through_the_service(hass, entity_id, 42)
+
+    _, pdata = _sent(coordinator)
+    assert pdata.endswith(bytes([0x08, 0x01, 0x10, 0x2A]))
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_writes_max_charge_beside_a_discharge_of_40(
+    hass: HomeAssistant,
+) -> None:
+    values = dict(REPORTED, min_discharge_soc_pct=40)
+    coordinator, entity_id = await _number_through_the_service(
+        hass, "max_charge_soc_pct", values
+    )
+
+    await _set_through_the_service(hass, entity_id, 85)
+
+    _, pdata = _sent(coordinator)
+    assert pdata.endswith(bytes([0x08, 85, 0x10, 40]))
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_refuses_a_reserve_of_101(hass: HomeAssistant) -> None:
+    values = dict(REPORTED, backup_reserve_enabled=True, backup_reserve_pct=30)
+    coordinator, entity_id = await _number_through_the_service(
+        hass, "backup_reserve", values
+    )
+
+    with pytest.raises(ServiceValidationError):
+        await _set_through_the_service(hass, entity_id, 101)
 
     _sender(coordinator).assert_not_called()

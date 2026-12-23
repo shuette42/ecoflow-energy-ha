@@ -6298,6 +6298,10 @@ STREAMAC5000_SWITCHES: list[EcoFlowSwitchDef] = [
 # power" and "Max grid charging power". The discharging one is a maximum only
 # while a smart meter is linked; the charging one has been measured being
 # ignored outright, so neither app name describes what the entity does.
+# Min Discharge SoC (0..30) and Backup Reserve (0..100 in whole percent) offer
+# the ranges the EcoFlow app offers. A unit reporting a discharge limit above 30
+# is shown as reported, and that value travels unchanged with a Max Charge SoC
+# write.
 STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
     EcoFlowNumberDef(
         "scheduled_discharge_power_w",
@@ -6339,7 +6343,7 @@ STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
         "%",
         "mdi:battery-arrow-down",
         0,
-        50,
+        30,
         1,
         enhanced_only=True,
     ),
@@ -6351,7 +6355,7 @@ STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
         "mdi:battery-lock",
         0,
         100,
-        5,
+        1,
         enhanced_only=True,
     ),
     EcoFlowNumberDef(
