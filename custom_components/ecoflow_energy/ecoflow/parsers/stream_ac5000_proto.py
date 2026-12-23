@@ -325,7 +325,8 @@ _ES22_FIELD_MAP: dict[tuple[int, int], dict[str, tuple[str, str, float]]] = {
         # frames on file that carry this field, from both model numbers, `.1`
         # is at or below `.6` every time, and `.6` moved once, from 600 to
         # 2500, between a capture at 13:31 UTC and one at 20:21 UTC the same
-        # day, with `.1` following it upwards. It is not a user setting:
+        # day, with `.1` following it upwards. A two-pack ES21 reports 3500
+        # with `.1` at 3000 (#872). It is not a user setting:
         # nothing in the app changed it. Private for now, and used only to
         # bound the control.
         #

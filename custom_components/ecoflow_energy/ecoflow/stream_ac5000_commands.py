@@ -85,12 +85,48 @@ TASK_REMOVE = 3
 
 _TASK_KINDS: dict[str, int] = {"charge": 1, "discharge": 2}
 
-# The model's rated power, as a constant. Not read from the device: the app's
-# own limits sit at or below it, and the device clamps a setpoint to them
-# silently rather than rejecting the frame, so no limit can be enforced here.
-MAX_TASK_POWER_W = 2500
+# The top of a scheduled task's power, for the task itself and for every
+# member of a grouped charge task. It is not a rating: a two-pack `ES21`
+# carries a 3000 W charge task and charged at about that rate (#872). Not read
+# from the device, which clamps a setpoint above its own limits silently
+# rather than rejecting the frame. The parser refuses a member above it, so
+# parser and builder share this one bound: every member read back goes out
+# again verbatim in a grouped update.
+MAX_TASK_POWER_W = 3000
+
+# The top of the Max Grid Input Power control. Nothing on the wire reports an
+# input ceiling, so this is the highest figure a unit has reported back on a
+# tester's installation (3000 W on a two-pack `ES21`, #872). Units that report
+# more show a reading above the range. A separate setting from the task power
+# above, with separate evidence, even though both hold the same figure today.
+MAX_GRID_INPUT_POWER_W = 3000
+
+# The grid-tied output setpoint is bounded by the ceiling the unit reports on
+# `f10.6`. Ceilings on file run from 600 W to 7200 W (a linked `ES21` pair,
+# #401). Until a usable ceiling is known, the range ends at the fallback, so
+# nobody sees a wider range than the control offered before a ceiling was
+# read. A reported value of 0 or above the plausible maximum is treated as not
+# reported, never clamped: it is a sentinel or a field that changed meaning,
+# not a limit any unit has stated.
+GRID_OUTPUT_FALLBACK_MAX_W = 2500
+GRID_OUTPUT_CEILING_PLAUSIBLE_MAX_W = 7200
 
 MINUTES_PER_DAY = 1440
+
+
+def grid_output_upper_w(reported_ceiling: int | None) -> int:
+    """Return the top of the grid-tied output setpoint for this unit.
+
+    The reported ceiling (`f10.6`) when it is usable, otherwise the fallback.
+    The control and the coordinator's write check both use this, so the range
+    offered and the range enforced are the same.
+    """
+    if (
+        reported_ceiling is None
+        or not 0 < reported_ceiling <= GRID_OUTPUT_CEILING_PLAUSIBLE_MAX_W
+    ):
+        return GRID_OUTPUT_FALLBACK_MAX_W
+    return reported_ceiling
 
 
 class ChargeTaskMember(NamedTuple):
@@ -241,10 +277,12 @@ def build_grid_output_power_payload(
     numbers to another.
 
     No upper bound is enforced here, because the device reports its own on
-    `f10.6` and the control offers that instead. A constant in this builder
-    would be the rated 2500 W, which is above the ceiling on at least one
-    real unit and therefore not a bound at all. What the device does with a
-    setpoint above its ceiling is untested: the recording only carries
+    `f10.6` and that bound depends on device state, which this builder does
+    not see. The coordinator checks the setpoint against
+    `grid_output_upper_w` before calling this, and the control offers the
+    same range. Ceilings on file run from 600 W to 7200 W, so no constant in
+    this builder could be right for every unit. What the device does with a
+    setpoint above its ceiling is untested: the recordings only carry
     in-range writes.
     """
     if power_w < 0:

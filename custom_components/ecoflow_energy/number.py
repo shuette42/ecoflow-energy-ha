@@ -86,6 +86,7 @@ from .ecoflow.parsers.smartplug import (
     build_plug_brightness_payload,
     build_plug_max_watts_payload,
 )
+from .ecoflow.stream_ac5000_commands import grid_output_upper_w
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
     EcoFlowWriteGateMixin,
@@ -527,19 +528,17 @@ class EcoFlowNumber(
             ceiling = as_known_int(
                 (self.coordinator.data or {}).get("_grid_output_ceiling_w")
             )
-            if ceiling is None:
-                return None
-            # Never widen past the declared rating, and never collapse the
-            # range: a ceiling the device has not reported sensibly would
-            # otherwise leave a control that cannot be moved.
+            # The reported ceiling is used directly, also above the declared
+            # 2500 W (3500 on #872, 7200 on a linked pair, #401). A ceiling
+            # not yet reported, 0, or above the plausible maximum falls back
+            # to the declared top. The coordinator checks a write against the
+            # same function, so the range offered is the range enforced.
             # Named apart from `upper` above: mypy infers a function-scope
             # variable's type from its first binding (the `tuple[int, int]`
             # unpack a few lines up), and this branch never runs alongside
-            # that one - reusing the name would make the checker flag its
+            # that one. Reusing the name would make the checker flag its
             # own float here as incompatible with that unrelated int.
-            ceiling_upper = min(float(ceiling), self._attr_native_max_value)
-            if ceiling_upper <= self._attr_native_min_value:
-                return None
+            ceiling_upper = float(grid_output_upper_w(ceiling))
             return self._attr_native_min_value, ceiling_upper
         if self._is_stream_backup_reserve():
             data = self.coordinator.data or {}
@@ -651,10 +650,11 @@ class EcoFlowNumber(
     def _is_stream_ac5000_grid_output(self) -> bool:
         """Return True for the grid-tied output setpoint on this family.
 
-        Its upper bound is the device's own ceiling on `f10.6` rather than
-        the model rating: EcoFlow sets it per account and it has been seen at
-        600 W on a unit rated 2500, so offering the rating would present a
-        range three quarters of which the device would not honour.
+        Its upper bound is the device's own ceiling on `f10.6`, not a
+        constant: EcoFlow sets it per account and installation, and it has
+        been seen from 600 W to 7200 W. Any fixed figure would offer some
+        owners a range the device does not honour and stop others short of
+        the one it does (`grid_output_upper_w`).
         """
         return (
             self._definition.key == "max_grid_output_power_w"

@@ -1277,12 +1277,13 @@ _TIMER_TASK_MODIFY = 2
 # family below and the feed-to-grid family (`build_tou_task_set_payload`).
 # Every write in either capture succeeded, so no rejection was ever seen and
 # the ceiling the firmware enforces is unknown. The values on file: 1000 and
-# 1500 W on the timer family, 1300 and 2600 W on the feed-to-grid family - the
-# 2600 W here is a coincidence with `max_grid_input_power_w` on a different
-# device family, not the same field. So this refuses what cannot be a watt
-# setting on this hardware at all and leaves the real limit to the device,
-# which is the side that knows it. It moves the day a capture shows a higher
-# figure accepted or a lower one refused.
+# 1500 W on the timer family, 1300 and 2600 W on the feed-to-grid family. The
+# 2600 W here is a PowerOcean task power and has nothing to do with the STREAM
+# AC 5000 `max_grid_input_power_w` control on a different device family. So
+# this refuses what cannot be a watt setting on this hardware at all and
+# leaves the real limit to the device, which is the side that knows it. It
+# moves the day a capture shows a higher figure accepted or a lower one
+# refused.
 POWEROCEAN_TASK_POWER_MIN_W = 0
 POWEROCEAN_TASK_POWER_MAX_W = 30000
 

@@ -12,12 +12,15 @@ import json
 from pathlib import Path
 
 import pytest
-from ecoflow_energy.const import supports_stream_ac5000_controls
+from ecoflow_energy.const import STREAMAC5000_NUMBERS, supports_stream_ac5000_controls
 from ecoflow_energy.ecoflow.const import device_log_tag
 from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
 from ecoflow_energy.ecoflow.stream_ac5000_commands import (
     CMD_FUNC_CONFIG,
     CMD_ID_CONFIG_WRITE,
+    GRID_OUTPUT_CEILING_PLAUSIBLE_MAX_W,
+    GRID_OUTPUT_FALLBACK_MAX_W,
+    MAX_GRID_INPUT_POWER_W,
     MAX_TASK_POWER_W,
     TASK_ADD,
     TASK_REMOVE,
@@ -32,6 +35,7 @@ from ecoflow_energy.ecoflow.stream_ac5000_commands import (
     build_soc_limits_payload,
     build_task_payload,
     build_work_mode_payload,
+    grid_output_upper_w,
 )
 
 # Writes the EcoFlow app sent to a live ES21, and the device's answer to one.
@@ -399,7 +403,15 @@ class TestTask:
 
     def test_power_above_the_hardware_ceiling_is_rejected(self) -> None:
         with pytest.raises(ValueError):
-            build_task_payload("discharge", 0, 1380, 2600, SN, operation=TASK_UPDATE)
+            build_task_payload(
+                "discharge", 0, 1380, MAX_TASK_POWER_W + 1, SN, operation=TASK_UPDATE
+            )
+
+    @pytest.mark.parametrize("kind", ["charge", "discharge"])
+    def test_3000_w_builds_for_both_kinds(self, kind: str) -> None:
+        """A two-pack ES21 runs a 3000 W charge task (#872)."""
+        assert MAX_TASK_POWER_W == 3000
+        assert build_task_payload(kind, 0, 1380, 3000, SN, operation=TASK_UPDATE)
 
     def test_unknown_kind_and_operation_are_rejected(self) -> None:
         with pytest.raises(ValueError):
@@ -900,8 +912,8 @@ class TestGridInputPower:
     def test_no_upper_bound_is_enforced_here(self) -> None:
         """Same reasoning as the output setpoint: the device clamps silently.
 
-        2600 W is on file as accepted on a unit rated 2500, so a rating-shaped
-        constant here would have refused a write the hardware took.
+        Readings on file run up to 7200 W on a linked pair, so a constant here
+        would have refused a value some installation holds.
         """
         frame = build_grid_input_power_payload(9999, _MASKED_SN, seq=7)
 
@@ -1005,3 +1017,44 @@ class TestGridInputPower:
         # And the setpoint the parser reads is not the neighbouring output
         # one, which sits at a different value on this very unit.
         assert reported["max_grid_output_power_w"] == 600
+
+
+class TestGridOutputUpper:
+    """The one rule for the top of the grid-tied output setpoint (#872)."""
+
+    @pytest.mark.parametrize("ceiling", [600, 790, 800, 2500, 3500, 7200])
+    def test_a_reported_ceiling_is_used_directly(self, ceiling: int) -> None:
+        """Every ceiling on file, including the ones above 2500 W."""
+        assert grid_output_upper_w(ceiling) == ceiling
+
+    @pytest.mark.parametrize(
+        "ceiling",
+        [None, 0, -1, GRID_OUTPUT_CEILING_PLAUSIBLE_MAX_W + 1, 9999],
+    )
+    def test_an_unusable_ceiling_falls_back(self, ceiling: int | None) -> None:
+        """Not reported, 0 or implausibly high: the fallback, never a clamp."""
+        assert grid_output_upper_w(ceiling) == GRID_OUTPUT_FALLBACK_MAX_W == 2500
+
+    def test_the_plausible_maximum_is_the_highest_ceiling_on_file(self) -> None:
+        assert GRID_OUTPUT_CEILING_PLAUSIBLE_MAX_W == 7200
+
+
+class TestOneSourcePerBound:
+    """Each STREAM AC 5000 power number reads its top from the library."""
+
+    @pytest.mark.parametrize(
+        ("key", "expected"),
+        [
+            ("scheduled_discharge_power_w", MAX_TASK_POWER_W),
+            ("scheduled_charge_power_w", MAX_TASK_POWER_W),
+            ("max_grid_output_power_w", GRID_OUTPUT_FALLBACK_MAX_W),
+            ("max_grid_input_power_w", MAX_GRID_INPUT_POWER_W),
+        ],
+    )
+    def test_the_declared_top_is_the_constant(self, key: str, expected: int) -> None:
+        (row,) = (d for d in STREAMAC5000_NUMBERS if d.key == key)
+        assert row.max_value == expected
+
+    def test_the_task_and_input_tops_are_3000(self) -> None:
+        assert MAX_TASK_POWER_W == 3000
+        assert MAX_GRID_INPUT_POWER_W == 3000

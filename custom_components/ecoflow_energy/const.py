@@ -83,6 +83,11 @@ from .ecoflow.parsers.smart_home_panel_2_proto import (
 from .ecoflow.parsers.smart_panel_40_proto import (
     CIRCUIT_COUNT as SMARTPANEL40_CIRCUIT_COUNT,  # noqa: E402
 )
+from .ecoflow.stream_ac5000_commands import (  # noqa: E402
+    GRID_OUTPUT_FALLBACK_MAX_W,
+    MAX_GRID_INPUT_POWER_W,
+    MAX_TASK_POWER_W,
+)
 
 DOMAIN = "ecoflow_energy"
 
@@ -6244,18 +6249,18 @@ STREAMAC5000_SWITCHES: list[EcoFlowSwitchDef] = [
 # so with developer keys these would be created and never work.
 #
 # The two power controls write a scheduled task, which is this device's power
-# setpoint. Bounds are the model's rated 2500 W, a constant rather than a
-# reading: the app's own limits sit at or below it and are not enforced here,
-# because a setpoint above one is acknowledged and then silently clamped by the
-# device rather than rejected. Both limits are exposed as the Max Grid-tied
-# Output Power and Max Grid Input Power sensors for an optimiser to read and
-# respect. The output one is also a control, and the only write in this list
-# reproduced from a frame recorded on the model it is offered to: an ES21
-# owner changed it in the app while a capture ran, and the device reported the
-# new value back (#231). Its ceiling is not the rated 2500 W but a value the
-# device carries on `f10.6`, which only EcoFlow can raise, so the control
-# narrows to that ceiling at runtime rather than declaring one. The input
-# limit stays read-only: no frame writing it has been recorded.
+# setpoint. Bounds are `MAX_TASK_POWER_W` (3000 W), a constant rather than a
+# reading, shared with the task builder and the parser: the app's own limits
+# are not enforced here, because a setpoint above one is acknowledged and then
+# silently clamped by the device rather than rejected. Both limits are exposed
+# as the Max Grid-tied Output Power and Max Grid Input Power sensors for an
+# optimiser to read and respect. The output one is also a control, and the
+# only write in this list reproduced from a frame recorded on the model it is
+# offered to: an ES21 owner changed it in the app while a capture ran, and the
+# device reported the new value back (#231). Its ceiling is a value the device
+# carries on `f10.6`, which only EcoFlow can raise, so the control follows that
+# ceiling at runtime (`grid_output_upper_w`, 600 W to 7200 W on file) and
+# declares only the fallback used until it is reported.
 #
 # Each is keyed and named after the state key it writes, so the control and the
 # sensor reporting it back read the same. The keys stay separate from the shared
@@ -6274,7 +6279,7 @@ STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
         "W",
         "mdi:battery-arrow-down-outline",
         0,
-        2500,
+        MAX_TASK_POWER_W,
         50,
         enhanced_only=True,
     ),
@@ -6285,7 +6290,7 @@ STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
         "W",
         "mdi:battery-arrow-up-outline",
         0,
-        2500,
+        MAX_TASK_POWER_W,
         50,
         enhanced_only=True,
     ),
@@ -6329,24 +6334,23 @@ STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
         "W",
         "mdi:transmission-tower-export",
         0,
-        2500,
+        GRID_OUTPUT_FALLBACK_MAX_W,
         50,
         enhanced_only=True,
     ),
-    # 2600 W is not the model rating. It is the highest figure an app has
-    # offered and a device has acknowledged: an owner raised this setting from
-    # 2200 to 2600 on a unit rated 2500, and the app took it without the
-    # authorisation step it asks for on the output side (#284). The
-    # acknowledgement is not proof the device kept it, because this family
-    # clamps a setpoint it dislikes silently, and no read-back of 2600 is on
-    # file. That a written value is kept at all was settled separately, at
-    # 1800 W: the reporter set it from here and made the app request the
-    # settings again, and the device's answer carries 1800 on this subfield
-    # with the output setpoint beside it untouched. The top of the range is
-    # the one figure still resting on an acknowledgement alone. Nothing on
-    # the wire reports an input ceiling the way `f10.6` reports the output
-    # one, so there is nothing better to follow than the highest
-    # acknowledged figure.
+    # The top is `MAX_GRID_INPUT_POWER_W` (3000 W), the highest figure a unit
+    # has reported back on this subfield on a tester's installation: a
+    # two-pack ES21 reads 3000 here (#872). Earlier the range ended at 2600 W,
+    # an app write acknowledged on a single unit (#284) with no read-back on
+    # file, which left that 3000 W reading outside the control. That a written
+    # value is kept at all was settled separately, at 1800 W: the reporter set
+    # it from here and made the app request the settings again, and the
+    # device's answer carries 1800 on this subfield with the output setpoint
+    # beside it untouched. Nothing on the wire reports an input ceiling the
+    # way `f10.6` reports the output one, so the range is a constant. A unit
+    # that will not take a value clamps it silently, and installations that
+    # report more (3600 on a three-pack, 7200 on a linked pair) show a reading
+    # above the range.
     #
     # The step is the app's own: all four recorded writes are multiples of
     # 100 and the app adjusts this setting in 100 W steps. The output number
@@ -6358,7 +6362,7 @@ STREAMAC5000_NUMBERS: list[EcoFlowNumberDef] = [
         "W",
         "mdi:transmission-tower-import",
         0,
-        2600,
+        MAX_GRID_INPUT_POWER_W,
         100,
         enhanced_only=True,
     ),

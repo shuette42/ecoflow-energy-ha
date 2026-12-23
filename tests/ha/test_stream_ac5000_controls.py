@@ -17,16 +17,27 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
+    AUTH_METHOD_APP,
+    CONF_AUTH_METHOD,
+    CONF_DEVICES,
+    CONF_MODE,
+    DOMAIN,
+    MODE_ENHANCED,
     STREAMAC5000_NUMBERS,
     STREAMAC5000_SELECTS,
     STREAMAC5000_SWITCHES,
 )
-from custom_components.ecoflow_energy.coordinator import EcoFlowDeviceCoordinator
+from custom_components.ecoflow_energy.coordinator import (
+    DeviceValueNotReported,
+    EcoFlowDeviceCoordinator,
+)
 from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (
     parse_stream_ac5000_message,
 )
@@ -38,7 +49,10 @@ from custom_components.ecoflow_energy.ecoflow.proto_encoding import (
     encode_field_varint,
     encode_varint,
 )
-from custom_components.ecoflow_energy.ecoflow.stream_ac5000_commands import TASK_REMOVE
+from custom_components.ecoflow_energy.ecoflow.stream_ac5000_commands import (
+    MAX_GRID_INPUT_POWER_W,
+    TASK_REMOVE,
+)
 from custom_components.ecoflow_energy.number import EcoFlowNumber
 from custom_components.ecoflow_energy.select import EcoFlowSelect
 from custom_components.ecoflow_energy.switch import EcoFlowSwitch
@@ -1347,9 +1361,12 @@ class TestGridOutputPower:
         assert entity.native_max_value == 600
         assert entity.native_min_value == 0
 
-    async def test_the_ceiling_never_widens_past_the_rating(
+    async def test_an_implausible_ceiling_falls_back_to_the_declared_top(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
     ) -> None:
+        """Above 7200 W is a sentinel or a field that changed meaning, so it
+        counts as not reported and is never clamped to the plausible maximum.
+        """
         coordinator = _coordinator(
             hass,
             enhanced_config_entry,
@@ -1358,6 +1375,100 @@ class TestGridOutputPower:
         entity = _number(coordinator, "max_grid_output_power_w")
 
         assert entity.native_max_value == 2500
+
+    @pytest.mark.parametrize(
+        ("ceiling", "expected"),
+        [(3500, 3500), (7200, 7200), (7201, 2500), (0, 2500), (None, 2500)],
+    )
+    async def test_the_reported_ceiling_is_the_top_of_the_slider(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        ceiling: int | None,
+        expected: int,
+    ) -> None:
+        """3500 on a two-pack ES21 (#872), 7200 on a linked pair (#401)."""
+        data = dict(self.REPORTED_WITH_FIELD_10)
+        if ceiling is None:
+            data.pop("_grid_output_ceiling_w")
+        else:
+            data["_grid_output_ceiling_w"] = ceiling
+        coordinator = _coordinator(hass, enhanced_config_entry, data)
+        entity = _number(coordinator, "max_grid_output_power_w")
+
+        assert entity.native_max_value == expected
+        assert entity.native_min_value == 0
+
+    async def test_3000_is_sent_at_a_3500_ceiling(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        coordinator = _coordinator(
+            hass,
+            enhanced_config_entry,
+            {**self.REPORTED_WITH_FIELD_10, "_grid_output_ceiling_w": 3500},
+        )
+
+        assert await coordinator.async_set_stream_ac5000_grid_output_power(3000)
+
+        _, pdata = _sent(coordinator)
+        assert _field_10(pdata) == {1: 3000, 4: 21, 5: 800}
+
+    async def test_the_coordinator_refuses_above_the_ceiling(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        """Checked again under the lock: the ceiling may have moved."""
+        coordinator = _coordinator(
+            hass,
+            enhanced_config_entry,
+            {**self.REPORTED_WITH_FIELD_10, "_grid_output_ceiling_w": 800},
+        )
+
+        with pytest.raises(ValueError, match=r"0\.\.800"):
+            await coordinator.async_set_stream_ac5000_grid_output_power(1000)
+
+        _sender(coordinator).assert_not_called()
+
+    async def test_the_entity_turns_the_refusal_into_a_service_error(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        coordinator = _coordinator(
+            hass,
+            enhanced_config_entry,
+            {**self.REPORTED_WITH_FIELD_10, "_grid_output_ceiling_w": 800},
+        )
+        entity = _number(coordinator, "max_grid_output_power_w")
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_set_native_value(1000)
+
+        _sender(coordinator).assert_not_called()
+
+    async def test_without_a_ceiling_the_fallback_bounds_the_write(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        data = dict(self.REPORTED_WITH_FIELD_10)
+        data.pop("_grid_output_ceiling_w")
+        coordinator = _coordinator(hass, enhanced_config_entry, data)
+
+        with pytest.raises(ValueError, match=r"0\.\.2500"):
+            await coordinator.async_set_stream_ac5000_grid_output_power(2501)
+        _sender(coordinator).assert_not_called()
+
+        assert await coordinator.async_set_stream_ac5000_grid_output_power(2500)
+        _, pdata = _sent(coordinator)
+        assert _field_10(pdata) == {1: 2500, 4: 21, 5: 800}
+
+    async def test_missing_companions_are_reported_before_the_range(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        coordinator = _coordinator(
+            hass, enhanced_config_entry, {"_grid_output_ceiling_w": 800}
+        )
+
+        with pytest.raises(DeviceValueNotReported):
+            await coordinator.async_set_stream_ac5000_grid_output_power(1000)
+
+        _sender(coordinator).assert_not_called()
 
     async def test_the_declared_range_holds_until_a_ceiling_arrives(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
@@ -1487,15 +1598,16 @@ class TestGridInputPower:
     async def test_the_range_admits_every_value_the_device_took(
         self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
     ) -> None:
-        """2600 W is on file as accepted on a unit rated 2500 (#284), so a
-        slider stopping at the rating would refuse a write the hardware took.
+        """2600 W is on file as accepted (#284) and a two-pack ES21 reports
+        3000 W back (#872), so a slider stopping below either would refuse a
+        value the hardware holds.
         """
         coordinator = _coordinator(
             hass, enhanced_config_entry, {"max_grid_input_power_w": 2500}
         )
         entity = _number(coordinator, "max_grid_input_power_w")
 
-        recorded = {1200, 2200, 2600, 2500}
+        recorded = {1200, 2200, 2600, 2500, 3000}
         assert entity.native_min_value <= min(recorded)
         assert entity.native_max_value >= max(recorded)
         # A range that admits them and a step that does not would still leave
@@ -1542,4 +1654,77 @@ class TestGridInputPower:
         )
         entity = _number(coordinator, "max_grid_input_power_w")
 
-        assert entity.native_max_value == 2600
+        assert entity.native_max_value == MAX_GRID_INPUT_POWER_W == 3000
+
+
+ES21_DEVICE: dict[str, Any] = {**ES22_DEVICE, "sn": "ES21TEST00000001"}
+
+
+async def _grid_output_through_the_service(
+    hass: HomeAssistant, ceiling: int
+) -> tuple[EcoFlowDeviceCoordinator, str]:
+    """The number platform in the real state machine, one ES21 unit."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_MODE: MODE_ENHANCED,
+            CONF_AUTH_METHOD: AUTH_METHOD_APP,
+            CONF_DEVICES: [ES21_DEVICE],
+        },
+        unique_id="test_872_grid_output",
+    )
+    entry.add_to_hass(hass)
+    coordinator = EcoFlowDeviceCoordinator(hass, entry, ES21_DEVICE)
+    values = {
+        **TestGridOutputPower.REPORTED_WITH_FIELD_10,
+        "_grid_output_ceiling_w": ceiling,
+    }
+    coordinator._device_data = dict(values)
+    coordinator.async_set_updated_data(dict(values))
+    coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+    coordinator._device_available = True
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {ES21_DEVICE["sn"]: coordinator}
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    await hass.config_entries.async_forward_entry_setups(entry, ["number"])
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "number", DOMAIN, f"{ES21_DEVICE['sn']}_max_grid_output_power_w"
+    )
+    assert entity_id
+    return coordinator, entity_id
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_writes_3000_at_a_3500_ceiling(
+    hass: HomeAssistant,
+) -> None:
+    """The reporter's own automation step, through the real service (#872)."""
+    coordinator, entity_id = await _grid_output_through_the_service(hass, 3500)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["max"] == 3500
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": 3000}, blocking=True
+    )
+
+    _, pdata = _sent(coordinator)
+    assert _field_10(pdata) == {1: 3000, 4: 21, 5: 800}
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_number_set_value_refuses_3000_at_an_800_ceiling(
+    hass: HomeAssistant,
+) -> None:
+    coordinator, entity_id = await _grid_output_through_the_service(hass, 800)
+
+    with pytest.raises((HomeAssistantError, ValueError)):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": 3000},
+            blocking=True,
+        )
+
+    _sender(coordinator).assert_not_called()

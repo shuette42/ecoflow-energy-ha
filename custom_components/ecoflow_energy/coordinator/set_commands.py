@@ -1381,9 +1381,17 @@ class SetCommandsMixin(_Base):
         here rather than passed in: they belong to the device, not to the
         caller, and a write that invented them would send one unit's numbers
         to another.
+
+        The setpoint is checked against the unit's own ceiling here, under
+        the lock, with the same rule the control offers
+        (`grid_output_upper_w`): the ceiling may have moved while the write
+        waited, and what the device does above it is untested. Missing
+        companions are reported first, then the range; nothing is sent on
+        either refusal.
         """
         from ..ecoflow.stream_ac5000_commands import (
             build_grid_output_power_payload,
+            grid_output_upper_w,
         )
 
         async with self._device_config_lock:
@@ -1392,6 +1400,11 @@ class SetCommandsMixin(_Base):
             field_5 = as_known_int(data.get("_grid_output_field_5"))
             if field_4 is None or field_5 is None:
                 raise DeviceValueNotReported("grid-tied output power")
+            upper = grid_output_upper_w(
+                as_known_int(data.get("_grid_output_ceiling_w"))
+            )
+            if not 0 <= power_w <= upper:
+                raise ValueError(f"power_w must be 0..{upper}, got {power_w}")
             payload = build_grid_output_power_payload(
                 power_w, field_4, field_5, self.device_sn
             )

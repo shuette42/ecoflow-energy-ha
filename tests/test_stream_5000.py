@@ -341,15 +341,16 @@ class TestControlStateCoverage:
 class TestGridOutputCeiling:
     """The claim the writable grid-tied output rests on, over real frames.
 
-    The control offers `f10.6` as its upper end instead of the model's rated
-    2500 W. That is only defensible while the device's own setpoint stays at
-    or below it, and that claim lived in a comment. A comment cannot hold it:
-    the count would drift the first time a fixture is added, and the
-    invariant could break without anything saying so.
+    The control offers `f10.6` as its upper end instead of a fixed figure,
+    also above 2500 W (#872). That is only defensible while the device's own
+    setpoint stays at or below it, and that claim lived in a comment. A
+    comment cannot hold it: the count would drift the first time a fixture
+    is added, and the invariant could break without anything saying so.
     """
 
     FIXTURES_WITH_FIELD_10 = (
         "es21_pv_masked.json",
+        "es21_two_pack_872_masked.json",
         "es22_get_reply_masked.json",
         "es22_push_capture_masked.json",
         "es22_task_frames_masked.json",
@@ -374,17 +375,72 @@ class TestGridOutputCeiling:
         assert pairs, "no frame on file carries both values"
         assert [p for p in pairs if p[1] > p[2]] == []
 
-    def test_ten_frames_carry_both_values(self) -> None:
-        """The count the parser comment states, recomputed rather than trusted."""
-        assert len(self._pairs()) == 10
+    def test_eleven_frames_carry_both_values(self) -> None:
+        """The count of frames on file, recomputed rather than trusted."""
+        assert len(self._pairs()) == 11
 
     def test_the_ceiling_is_not_one_value_across_the_captures(self) -> None:
         """A ceiling that never moved would make the bound untestable: it
         would be indistinguishable from the rating it replaced.
         """
-        assert {ceiling for _, _, ceiling in self._pairs()} == {600, 2500}
+        assert {ceiling for _, _, ceiling in self._pairs()} == {600, 2500, 3500}
 
     def test_both_model_numbers_are_represented(self) -> None:
         families = {name.split("_")[0] for name, _, _ in self._pairs()}
 
         assert families == {"es21", "es22"}
+
+
+class TestTwoPack872:
+    """A two-pack ES21 with a 3000 W charge task and a 3500 W ceiling (#872).
+
+    On a 2500 W task bound the parser refused this unit's own charge member,
+    so every power write to the task was refused as not ready. The frame is
+    the reporter's own, unchanged.
+    """
+
+    FIXTURE = FIXTURES / "es21_two_pack_872_masked.json"
+
+    def _parsed(self) -> dict[str, Any]:
+        (frame,) = json.loads(self.FIXTURE.read_text())["frames"]
+        parsed = parse_stream_ac5000_message(bytes.fromhex(frame["hex"]))
+        assert parsed is not None
+        return parsed
+
+    def test_the_reported_values_read(self) -> None:
+        parsed = self._parsed()
+
+        assert parsed["scheduled_charge_power_w"] == 3000
+        assert parsed["_grid_output_ceiling_w"] == 3500
+        assert parsed["max_grid_input_power_w"] == 3000
+        assert parsed["max_grid_output_power_w"] == 3000
+
+    def test_the_charge_task_is_a_clean_singleton(self) -> None:
+        """No `charge_members` key: the own unit's member was accepted.
+
+        An empty member list there is what marks a task as unwritable.
+        """
+        echo = self._parsed()["scheduled_task_echo"]
+
+        assert echo
+        assert all("charge_members" not in entry for entry in echo.values())
+
+    def test_a_member_above_the_task_bound_is_still_refused(self) -> None:
+        from custom_components.ecoflow_energy.ecoflow.parsers.stream_ac5000_proto import (  # noqa: E501
+            _decode_charge_member,
+        )
+        from custom_components.ecoflow_energy.ecoflow.stream_ac5000_commands import (
+            MAX_TASK_POWER_W,
+        )
+
+        def member(power_w: int) -> bytes:
+            return (
+                encode_field_bytes(1, b"ES21XXXXXXXXXXXX")
+                + encode_field_varint(2, 100)
+                + encode_field_varint(3, power_w)
+            )
+
+        accepted = _decode_charge_member(member(MAX_TASK_POWER_W))
+        assert accepted is not None
+        assert accepted.power_w == 3000
+        assert _decode_charge_member(member(MAX_TASK_POWER_W + 1)) is None
