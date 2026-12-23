@@ -510,6 +510,25 @@ class TestFloor:
         assert entity.native_min_value == declared.min_value
 
 
+class TestCeiling:
+    async def test_max_charge_eighty_puts_the_ceiling_at_eighty(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, _, created = await _setup(hass, SINGLE, reported={"max_charge_soc_pct": 80})
+
+        (entity,) = _reserves(created)
+        assert entity.native_max_value == 80
+
+    async def test_unreported_charge_limit_keeps_the_declared_maximum(
+        self, hass: HomeAssistant
+    ) -> None:
+        _, _, created = await _setup(hass, SINGLE)
+
+        (entity,) = _reserves(created)
+        declared = next(d for d in STREAM_NUMBERS if d.key == RESERVE)
+        assert entity.native_max_value == declared.max_value
+
+
 class TestWrite:
     async def test_single_unit_sends_one_frame_to_its_own_serial(
         self, hass: HomeAssistant

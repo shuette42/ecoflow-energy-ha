@@ -78,8 +78,10 @@ from .ecoflow.delta3_commands import (
     build_number_command as build_delta3_number_command,
 )
 from .ecoflow.energy_stream import (
+    STREAM_BACKUP_RESERVE_MAX,
     powerglow_max_power_w,
     powerpulse_controls,
+    stream_backup_reserve_ceiling,
     stream_backup_reserve_floor,
 )
 from .ecoflow.parsers.smartplug import (
@@ -401,7 +403,13 @@ class EcoFlowNumber(
         if last is None or last.native_value is None:
             return  # nothing restorable (e.g. state was unknown/unavailable)
         value = float(last.native_value)
-        if value < self.native_min_value or value > self.native_max_value:
+        upper = self.native_max_value
+        if self._is_stream_backup_reserve():
+            # The charge limit is not reported yet at restore time, so the
+            # live ceiling is the declared fallback. A stored reserve above it
+            # (up to a reported Max Charge SoC of 100) is still valid.
+            upper = float(STREAM_BACKUP_RESERVE_MAX)
+        if value < self.native_min_value or value > upper:
             return  # out-of-range restored values are discarded
         self._restored_value = value
         # Seed the write gate so an identical first live frame does not
@@ -552,7 +560,15 @@ class EcoFlowNumber(
                 int(self._attr_native_min_value),
                 int(self._attr_native_max_value),
             )
-            return float(floor), self._attr_native_max_value
+            # The ceiling follows the reported charge limit (D871), the
+            # declared maximum until it is reported. Named apart from
+            # `ceiling` and `upper` above for the same mypy reason.
+            stream_upper = stream_backup_reserve_ceiling(
+                as_known_int(data.get("max_charge_soc_pct")),
+                floor,
+                int(self._attr_native_max_value),
+            )
+            return float(floor), float(stream_upper)
         if self._is_ocean2_backup_reserve():
             # The reserve can never exceed the device's own SoC ratio (field
             # 92): both readings of that field give reserve <= 92, and every

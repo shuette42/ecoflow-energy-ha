@@ -19,11 +19,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
@@ -766,7 +767,11 @@ class TestBackupReserveFloorFollowsTheDischargeLimit:
         entity, _ = self._entity(
             hass,
             enhanced_config_entry,
-            {"min_discharge_soc_pct": 20, "backup_reserve_pct": 25},
+            {
+                "min_discharge_soc_pct": 20,
+                "max_charge_soc_pct": 80,
+                "backup_reserve_pct": 25,
+            },
             device=ES22_DEVICE,
             definitions=STREAMAC5000_NUMBERS,
         )
@@ -835,3 +840,183 @@ class TestBackupReserveFloorFollowsTheDischargeLimit:
 
         assert entity.native_min_value == 0
         assert entity.native_max_value == 95
+
+
+class TestBackupReserveCeilingFollowsTheChargeLimit:
+    """The reserve's upper bound follows the reported Max Charge SoC.
+
+    Observed in the app on a linked system led by an Ultra X (D871): the
+    reserve ends at Max Charge SoC, 80 at 80 and 96 at 96, and a reserve of
+    96 was lowered to 80 by the device when the limit went to 80. The
+    declared 95 stays the fallback while no usable limit is reported.
+    """
+
+    _entity = staticmethod(TestBackupReserveFloorFollowsTheDischargeLimit._entity)
+
+    async def test_a_reported_limit_is_the_ceiling(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity, _ = self._entity(
+            hass,
+            enhanced_config_entry,
+            {
+                "min_discharge_soc_pct": 20,
+                "max_charge_soc_pct": 80,
+                "backup_reserve_pct": 23,
+            },
+        )
+
+        assert entity.native_min_value == 23
+        assert entity.native_max_value == 80
+
+    async def test_a_limit_of_100_lifts_the_ceiling_above_the_declared_95(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity, _ = self._entity(
+            hass,
+            enhanced_config_entry,
+            {"max_charge_soc_pct": 100, "backup_reserve_pct": 23},
+        )
+
+        assert entity.native_max_value == 100
+
+    async def test_an_in_flight_float_still_sets_the_ceiling(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity, _ = self._entity(
+            hass,
+            enhanced_config_entry,
+            {"max_charge_soc_pct": 80.0, "backup_reserve_pct": 23},
+        )
+
+        assert entity.native_max_value == 80
+
+    async def test_the_ceiling_follows_a_limit_change_without_a_reload(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity, coordinator = self._entity(
+            hass,
+            enhanced_config_entry,
+            {"max_charge_soc_pct": 95, "backup_reserve_pct": 23},
+        )
+        entity._handle_coordinator_update()
+        assert isinstance(entity.async_write_ha_state, MagicMock)
+        entity.async_write_ha_state.reset_mock()
+
+        coordinator.async_set_updated_data(
+            {"max_charge_soc_pct": 80, "backup_reserve_pct": 23}
+        )
+        entity._handle_coordinator_update()
+
+        assert entity.native_max_value == 80
+        assert entity.async_write_ha_state.called
+
+    async def test_an_unchanged_limit_does_not_force_a_write(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity, coordinator = self._entity(
+            hass,
+            enhanced_config_entry,
+            {"max_charge_soc_pct": 80, "backup_reserve_pct": 23},
+        )
+        entity._handle_coordinator_update()
+        assert isinstance(entity.async_write_ha_state, MagicMock)
+        entity.async_write_ha_state.reset_mock()
+
+        coordinator.async_set_updated_data(dict(coordinator._device_data))
+        entity._handle_coordinator_update()
+
+        assert not entity.async_write_ha_state.called
+
+    async def test_a_reserve_above_a_lowered_limit_is_shown_as_reported(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        """Home Assistant does not validate a number's state against its
+        range. The device lowers the reserve itself, the next report moves
+        the value, and no other update is refused meanwhile."""
+        entity, coordinator = self._entity(
+            hass,
+            enhanced_config_entry,
+            {"max_charge_soc_pct": 80, "backup_reserve_pct": 96},
+        )
+
+        entity._handle_coordinator_update()
+
+        assert entity.native_value == 96
+        assert entity.native_max_value == 80
+
+        coordinator.async_set_updated_data(
+            {"max_charge_soc_pct": 80, "backup_reserve_pct": 80}
+        )
+        entity._handle_coordinator_update()
+
+        assert entity.native_value == 80
+
+    async def test_a_value_above_the_ceiling_is_sent_exactly_as_asked(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        """Home Assistant's service range check is the only enforcement. The
+        entity's own write path never corrects a value."""
+        entity, coordinator = self._entity(
+            hass,
+            enhanced_config_entry,
+            {"max_charge_soc_pct": 80, "backup_reserve_pct": 23},
+        )
+        coordinator.async_send_proto_set_command = AsyncMock(return_value=True)
+
+        await entity.async_set_native_value(90.0)
+
+        from custom_components.ecoflow_energy.ecoflow.proto.decoder import (
+            decode_header_message,
+        )
+
+        payload = coordinator.async_send_proto_set_command.call_args.args[0]
+        headers, _ = decode_header_message(payload)
+        pdata = bytes.fromhex(headers[0]["pdata"])
+        assert encode_field_varint(102, 90) in pdata
+        assert encode_field_varint(102, 80) not in pdata
+
+    async def test_crossed_limits_keep_the_declared_ceiling(
+        self, hass: HomeAssistant, enhanced_config_entry: MockConfigEntry
+    ) -> None:
+        entity, _ = self._entity(
+            hass,
+            enhanced_config_entry,
+            {
+                "min_discharge_soc_pct": 20,
+                "max_charge_soc_pct": 22,
+                "backup_reserve_pct": 23,
+            },
+        )
+
+        assert (entity.native_min_value, entity.native_max_value) == (23, 95)
+
+    @pytest.mark.parametrize(("stored", "kept"), [(98.0, True), (101.0, False)])
+    async def test_a_stored_reserve_above_the_fallback_survives_a_restart(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        stored: float,
+        kept: bool,
+    ) -> None:
+        """At restore time the charge limit is not reported, so the live
+        ceiling is the fallback 95. A reserve of 96 to 100 set under a higher
+        limit must still be restored, anything above 100 never."""
+        entity, _ = self._entity(hass, enhanced_config_entry, {})
+        last = MagicMock()
+        last.native_value = stored
+        with (
+            patch.object(
+                CoordinatorEntity, "async_added_to_hass", new_callable=AsyncMock
+            ),
+            patch.object(
+                entity,
+                "async_get_last_number_data",
+                new_callable=AsyncMock,
+                return_value=last,
+            ),
+        ):
+            await entity.async_added_to_hass()
+
+        assert entity.native_max_value == 95
+        assert entity._restored_value == (stored if kept else None)
