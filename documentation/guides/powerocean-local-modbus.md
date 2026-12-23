@@ -27,7 +27,7 @@ A Local entry holds no keys and no account. It has one device, the PowerOcean.
 
 ## What you get
 
-The entry shows solar, home, grid and battery power, the battery charge level, grid frequency, the two solar strings (voltage and current), battery charge and discharge energy, battery voltage, current and temperature, battery capacity, backup reserve, the feed power limit and the number of batteries online. It also shows the inverter's own lifetime counters for solar, grid import and grid export, and a fault count.
+The entry shows solar, home, grid and battery power, the battery charge level, grid frequency, the two solar strings (voltage and current), battery charge and discharge energy, battery voltage, current and temperature, battery capacity, backup reserve, the feed power limit and the number of batteries online. It also shows the inverter's own lifetime counters for solar, grid import and grid export, and a fault count. Two diagnostic sensors, Modbus Feed-in Mode and Modbus Feed-in Limit, show the feed-in setting stored on the Modbus side, read only. This is not the limit set in the EcoFlow app, see [the PowerOcean entity page](../entities/powerocean.md#sensors---local-modbus-only).
 
 Three binary sensors come from the inverter's status word. Off-Grid turns on when the inverter reports that it runs without the grid, so an outage automation can trigger on it with no cloud involved. System Abnormal turns on when the inverter reports a fault. Battery Connection shows whether the inverter sees its battery.
 

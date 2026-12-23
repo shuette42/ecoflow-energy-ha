@@ -2863,6 +2863,33 @@ POWEROCEANLOCALONLY_SENSORS: list[EcoFlowSensorDef] = [
         suggested_display_precision=1,
         translation_key="local_system_batt_temp_c",
     ),
+    # The grid feed-in setting stored on the Modbus side (0x0218, 0x0219), read
+    # only. It is not the limit in force: that is Feed Power Limit (0x0260).
+    # The watt limit is published only in mode Limited (W), unknown otherwise.
+    # No restore: both keys arrive with every poll, and a setting that can
+    # stop the export must never be shown from memory.
+    EcoFlowSensorDef(
+        "local_feed_in_mode",
+        "Modbus Feed-in Mode",
+        None,
+        "enum",
+        None,
+        "mdi:transmission-tower-export",
+        "diagnostic",
+        options=["limited_w", "unlimited", "limited_percent"],
+        restore=False,
+    ),
+    EcoFlowSensorDef(
+        "local_feed_in_limit_w",
+        "Modbus Feed-in Limit",
+        "W",
+        "power",
+        "measurement",
+        "mdi:transmission-tower-export",
+        "diagnostic",
+        suggested_display_precision=0,
+        restore=False,
+    ),
 ]
 
 # What a local entry creates: the shared definitions plus the local-only ones.

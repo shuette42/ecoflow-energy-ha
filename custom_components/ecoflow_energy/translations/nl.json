@@ -414,6 +414,17 @@
       "local_system_alerts": {
         "name": "Systeemmeldingen"
       },
+      "local_feed_in_mode": {
+        "name": "Modbus-teruglevermodus",
+        "state": {
+          "limited_w": "Begrensd (W)",
+          "unlimited": "Onbegrensd",
+          "limited_percent": "Begrensd (%)"
+        }
+      },
+      "local_feed_in_limit_w": {
+        "name": "Modbus-terugleverlimiet"
+      },
       "batt_charge_energy_kwh": {
         "name": "Laadenergie batterij"
       },
