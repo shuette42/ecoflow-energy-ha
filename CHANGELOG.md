@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.32.0] - 2026-12-24
+
+### Added
+
+- PowerOcean (`HJ31`), Local mode: two new read-only diagnostic sensors, Modbus Feed-in Mode (`Limited (W)`, `Unlimited`, `Limited (%)`) and Modbus Feed-in Limit (in W), both enabled by default without restored values. They are read from registers already polled, so nothing is written and no new poll is added. Modbus Feed-in Limit shows a value only while the mode is `Limited (W)` and the stored value is at most 65535 W (where 0 W means no export), and `unknown` otherwise. Both show the setting stored on the Modbus side, not the limit set in the EcoFlow app. Feed Power Limit and all existing readings are unchanged. Measured on one three-phase PowerOcean, which reports `Unlimited` and `unknown`. The `Limited (W)` reading rests on EcoFlow's Open Modbus Protocol description and tests.
+
 ## [1.31.0] - 2026-12-19
 
 ### Added
