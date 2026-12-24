@@ -2,6 +2,7 @@
 
 import pytest
 from ecoflow_energy.ecoflow.energy_stream import (
+    STREAM_BACKUP_RESERVE_MAX,
     build_backup_event_set_payload,
     build_energy_stream_activate_payload,
     build_energy_stream_deactivate_payload,
@@ -14,6 +15,7 @@ from ecoflow_energy.ecoflow.energy_stream import (
     build_stream_led_brightness_payload,
     build_stream_soc_limits_payload,
     build_work_mode_set_payload,
+    stream_backup_reserve_ceiling,
     stream_backup_reserve_floor,
 )
 from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
@@ -678,6 +680,53 @@ class TestStreamBackupReserveFloor:
         the floor above the ceiling, and Home Assistant refuses every value on
         an inverted range."""
         assert stream_backup_reserve_floor(95, 3, 95) == 95
+
+
+class TestStreamBackupReserveCeiling:
+    """The highest reserve the device keeps follows the charge limit.
+
+    Observed in the app on a linked system led by an Ultra X (D871): the
+    reserve ends at Max Charge SoC, 80 at 80 and 96 at 96. The declared 95
+    stands only while no usable limit is reported.
+    """
+
+    def test_a_reported_limit_is_the_ceiling(self) -> None:
+        assert stream_backup_reserve_ceiling(80, 13, 95) == 80
+
+    @pytest.mark.parametrize("limit", [96, 100])
+    def test_a_limit_above_the_declared_maximum_is_followed(self, limit) -> None:
+        assert stream_backup_reserve_ceiling(limit, 13, 95) == limit
+
+    @pytest.mark.parametrize("reported", [None, "80", 80.5, True])
+    def test_an_unreported_or_unusable_limit_leaves_the_declared_ceiling(
+        self, reported
+    ) -> None:
+        assert stream_backup_reserve_ceiling(reported, 13, 95) == 95
+
+    @pytest.mark.parametrize(("limit", "floor"), [(42, 43), (0, 3)])
+    def test_a_limit_below_the_floor_leaves_the_declared_ceiling(
+        self, limit, floor
+    ) -> None:
+        """Crossed limits never invert the range."""
+        assert stream_backup_reserve_ceiling(limit, floor, 95) == 95
+
+    def test_a_limit_equal_to_the_floor_closes_the_range_to_one_point(self) -> None:
+        assert stream_backup_reserve_ceiling(43, 43, 95) == 43
+
+    @pytest.mark.parametrize("limit", [101, 255])
+    def test_a_reading_above_100_leaves_the_declared_ceiling(self, limit) -> None:
+        """Not a charge limit, and the payload builder refuses it."""
+        assert stream_backup_reserve_ceiling(limit, 13, 95) == 95
+
+    def test_the_range_is_never_inverted(self) -> None:
+        for min_discharge in range(101):
+            floor = stream_backup_reserve_floor(min_discharge, 3, 95)
+            for max_charge in [*range(102), None]:
+                ceiling = stream_backup_reserve_ceiling(max_charge, floor, 95)
+                assert floor <= ceiling <= STREAM_BACKUP_RESERVE_MAX, (
+                    min_discharge,
+                    max_charge,
+                )
 
 
 class TestStreamLedBrightnessPayload:

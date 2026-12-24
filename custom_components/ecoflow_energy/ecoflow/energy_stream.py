@@ -1760,6 +1760,40 @@ def stream_backup_reserve_floor(
     return min(declared_ceiling, min_discharge_soc + STREAM_BACKUP_RESERVE_MARGIN)
 
 
+# Top of any Max Charge SoC a Stream unit can report (const.py,
+# STREAM_MAIN_SOC_BOUNDS). A reading above it is not a charge limit.
+STREAM_BACKUP_RESERVE_MAX = 100
+
+
+def stream_backup_reserve_ceiling(
+    max_charge_soc: int | None, floor: int, declared_ceiling: int
+) -> int:
+    """Return the highest backup reserve the device keeps, in percent.
+
+    The device keeps the reserve at or below the charge limit. Observed in
+    the EcoFlow app on one linked system led by an Ultra X (D871,
+    2026-12-21): the reserve slider ended at Max Charge SoC, 80 at 80 and 96
+    at 96, and a reserve of 96 was lowered to 80 by the device when the
+    charge limit went to 80.
+
+    While the charge limit has not been reported, or the reading is not
+    usable (below the floor, above 100, not a whole number), the declared
+    ceiling stands, never below the floor. A slider pinned shut by a stray
+    reading is worse than one briefly too permissive, and a value the device
+    will not keep is lowered by the device anyway.
+
+    This derives what is *shown*, never what is sent: the value the user picks
+    travels to the device untouched, so the device stays the authority on what
+    it keeps.
+    """
+    fallback = max(floor, declared_ceiling)
+    if isinstance(max_charge_soc, bool) or not isinstance(max_charge_soc, int):
+        return fallback
+    if not floor <= max_charge_soc <= STREAM_BACKUP_RESERVE_MAX:
+        return fallback
+    return max_charge_soc
+
+
 def build_stream_backup_reserve_payload(
     backup_soc: int,
     device_sn: str,
