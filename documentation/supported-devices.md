@@ -23,7 +23,7 @@ Every device the integration knows, with its serial prefix, connection, entity c
 | **Smart Meter** | `BK21` | Enhanced only | 18 + 3 binary | none, read-only | 2 | ~3 s |
 | **Smart Meter Dual CT** | `ES81` | Enhanced only | 18 + 3 binary | none, read-only | 2 | seconds (power), full reports observed about every 120 s |
 | **Solar Tracker** | `HZ31` `S02F` | Enhanced only | 6 | none, read-only for now | none | ~3 s |
-| **WAVE 3** | `AC71` | Enhanced only | 18 + 5 binary | 4 switches · 5 numbers · 5 selects · 1 climate | 1 | ~2 s / 120 s |
+| **WAVE 3** | `AC71` | Enhanced only | 19 + 5 binary | 5 switches · 6 numbers · 5 selects · 1 climate | 1 | ~2 s / 120 s |
 | **PowerPulse 2** | `C376` `C374` | Enhanced only | 21 + 1 binary | 2 buttons · 1 number with no PowerOcean, plus 5 numbers · 2 selects · 5 switches with exactly one PowerOcean in the entry | 1 | on change, refreshed after 20 min |
 | **PowerPulse 2** | `C371` | Enhanced only | 21 + 1 binary | 3 numbers · 1 select · 2 buttons (with one PowerOcean) | 1 | ~1 min observed |
 | **Ocean 2** | `RE11` `RE17` `RE41` `RE42` `RE43` | Enhanced only | 54 + 12 per module | `RE11`: 1 number · 1 switch (Backup Reserve, Storm Guard), `RE41`: 1 number · 1 switch (Backup Reserve, Storm Guard), `RE43`: 1 number (Backup Reserve), others read-only | 6 | ~3 s |

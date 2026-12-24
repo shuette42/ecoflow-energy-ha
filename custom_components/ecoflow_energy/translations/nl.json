@@ -2244,6 +2244,9 @@
       "ac_input_energy_kwh": {
         "name": "AC-ingangsenergie"
       },
+      "switch_off_time_remaining_min": {
+        "name": "Resterende tijd tot uitschakelen"
+      },
       "temp_indoor_supply_air_c": {
         "name": "Toevoerluchttemperatuur"
       },
@@ -3619,6 +3622,9 @@
       "pet_care_enabled": {
         "name": "Huisdiermodus"
       },
+      "do_not_disturb_enabled": {
+        "name": "Niet storen"
+      },
       "modbus_control": {
         "name": "Modbus-besturing"
       },
@@ -3926,6 +3932,9 @@
       },
       "pet_care_warning_temp_c": {
         "name": "Waarschuwingstemperatuur huisdiermodus"
+      },
+      "switch_off_timer_min": {
+        "name": "Uitschakeltimer"
       },
       "ev_max_current_a": {
         "name": "Maximale stroom laadpaal"

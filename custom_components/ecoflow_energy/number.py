@@ -850,6 +850,14 @@ class EcoFlowNumber(
                 raise_set_rejected(self.entity_id, str(err))
             if not ok:
                 raise_set_failed(self.entity_id)
+            if (
+                self._definition.key == "switch_off_timer_min"
+                and self.coordinator.data is not None
+                and not self.coordinator.data.get("running")
+            ):
+                # Standby arrived while the write was in flight and reset the
+                # timer to 0; do not overwrite that reset with the stale value.
+                return
             self._apply_optimistic_number(value)
             return
         if self.coordinator.device_type == DEVICE_TYPE_DELTA3:

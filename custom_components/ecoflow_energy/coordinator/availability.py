@@ -176,6 +176,11 @@ class AvailabilityMixin(_Base):
         # The direction a time without a state is read by belongs to the
         # connection that reported it (#791).
         self._delta3_direction = None
+        # WAVE 3 Do Not Disturb echoes the last reported schedule window back
+        # unchanged; after a disconnect the user may have edited it in the app,
+        # so drop the cached window and type until a fresh 1258 report arrives.
+        self._device_data.pop("do_not_disturb_window", None)
+        self._device_data.pop("do_not_disturb_type", None)
         keys = CONNECTION_BOUND_KEYS + prefix_connection_bound_keys(self.device_sn)
         for key in keys:
             if self._device_data.get(key) is None:

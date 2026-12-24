@@ -2244,6 +2244,9 @@
       "ac_input_energy_kwh": {
         "name": "AC-Eingangsenergie"
       },
+      "switch_off_time_remaining_min": {
+        "name": "Restzeit bis zum Ausschalten"
+      },
       "temp_indoor_supply_air_c": {
         "name": "Zulufttemperatur"
       },
@@ -3619,6 +3622,9 @@
       "pet_care_enabled": {
         "name": "Haustier-Schutz"
       },
+      "do_not_disturb_enabled": {
+        "name": "Nicht stören"
+      },
       "modbus_control": {
         "name": "Modbus-Steuerung"
       },
@@ -3926,6 +3932,9 @@
       },
       "pet_care_warning_temp_c": {
         "name": "Haustier-Warntemperatur"
+      },
+      "switch_off_timer_min": {
+        "name": "Ausschalt-Timer"
       },
       "ev_max_current_a": {
         "name": "Wallbox-Maximalstrom"

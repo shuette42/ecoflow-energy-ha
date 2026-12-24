@@ -556,11 +556,12 @@ class MqttIngestMixin(_Base):
             # The set_reply topic is shared with the vendor app (see the
             # comment above this call), so a rejection here can belong to a
             # write the app made, not the user. `_config_writes_sent` is
-            # written on the event loop in `async_send_wave3_set`
-            # (set_commands.py) right before the publish and read here on
-            # the Paho thread - one dict assignment and one `.get`, safe
-            # under CPython's GIL. Nothing we sent within the last 30 s for
-            # this field means the write was not ours to warn about. Delta 3
+            # written on the event loop in `async_send_wave3_set` and
+            # `async_send_wave3_do_not_disturb` (set_commands.py) right before
+            # the publish and read here on the Paho thread - one dict
+            # assignment and one `.get`, safe under CPython's GIL. Nothing
+            # we sent within the last 30 s for this field means the write
+            # was not ours to warn about. Delta 3
             # keeps the unconditional warning below - its sender does not
             # record, and its app traffic has not shown this shape yet.
             # A missing action_id (the field absent from the ACK) can never

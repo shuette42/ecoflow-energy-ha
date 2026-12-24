@@ -10,6 +10,7 @@ ConfigWriteAck fixture is the device's own reply from the same session.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +19,15 @@ from ecoflow_energy.ecoflow.parsers.stream_proto import _iter_fields
 from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
 from ecoflow_energy.ecoflow.wave3_commands import (
     WAVE3_CONTROLS,
+    WAVE3_DND_FIELD,
     WAVE3_POWER_ON_FIELD,
     WAVE3_STANDBY_FIELD,
     Wave3WriteRefused,
     build_band_write_payload,
+    build_do_not_disturb_write_payload,
     build_power_write_payload,
     build_write_payload,
+    do_not_disturb_write_refusal,
     parse_config_write_ack,
     write_refusal,
 )
@@ -301,3 +305,170 @@ def test_a_nan_setpoint_is_refused_not_a_bare_value_error(key: str) -> None:
 def test_an_infinite_setpoint_is_still_refused(key: str) -> None:
     with pytest.raises(Wave3WriteRefused):
         build_write_payload(key, _INF, DEVICE_SN)
+
+
+# --- Switch-off timer (field 209) and Do Not Disturb (field 553) ------------
+#
+# The app's own pdata from the 2026-09-07 evening recordings: W1 = the
+# 16:54 session, W2 = the 21:09 session, numbers are frame indexes.
+
+_TIMER_VECTORS: tuple[tuple[Any, str], ...] = (
+    (150, "880d9601"),  # W1 255
+    (210, "880dd201"),  # W2 205
+    (0, "880d00"),  # W2 283, cancel
+)
+
+# (enabled, reported window, expected pdata hex)
+_DND_VECTORS: tuple[tuple[bool, int, str], ...] = (
+    (True, 27526380, "ca220b0801100118ec89900d2000"),  # W1 266
+    (False, 27526380, "ca220b0800100118ec89900d2000"),  # W2 138
+    (True, 110101020, "ca220b08011001189c84c0342000"),  # W2 236
+    (False, 51118620, "ca220b08001001189c84b0182000"),  # W2 260
+)
+
+_RUNNING: dict[str, Any] = {"running": True}
+
+
+def test_every_captured_timer_vector_round_trips() -> None:
+    for value, expected_hex in _TIMER_VECTORS:
+        payload = build_write_payload("switch_off_timer_min", value, DEVICE_SN)
+        assert _pdata_hex(payload) == expected_hex, value
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_hex"),
+    [(5, "880d05"), (1439, "880d9f0b"), (150.0, "880d9601"), (0.0, "880d00")],
+)
+def test_the_timer_accepts_its_bounds_and_the_float_home_assistant_sends(
+    value: Any, expected_hex: str
+) -> None:
+    payload = build_write_payload("switch_off_timer_min", value, DEVICE_SN)
+    assert _pdata_hex(payload) == expected_hex
+
+
+@pytest.mark.parametrize(
+    "value",
+    [1, 4, 4.0, 1440, 5000, -1, -0.5, 2.5, 150.5, math.nan, math.inf, -math.inf],
+)
+def test_the_timer_refuses_values_outside_zero_or_five_to_1439(value: Any) -> None:
+    with pytest.raises(Wave3WriteRefused):
+        build_write_payload("switch_off_timer_min", value, DEVICE_SN)
+
+
+def test_a_refused_timer_value_names_the_allowed_values() -> None:
+    with pytest.raises(Wave3WriteRefused, match=r"0 or 5 to 1439"):
+        build_write_payload("switch_off_timer_min", 3, DEVICE_SN)
+
+
+def test_zero_allowed_is_set_on_the_timer_only() -> None:
+    zero_allowed = [
+        key for key, control in WAVE3_CONTROLS.items() if control.zero_allowed
+    ]
+    assert zero_allowed == ["switch_off_timer_min"]
+    timer = WAVE3_CONTROLS["switch_off_timer_min"]
+    assert (timer.field, timer.kind, timer.minimum, timer.maximum, timer.step) == (
+        209,
+        "int",
+        5,
+        1439,
+        1,
+    )
+    assert timer.modes is None
+    assert timer.read_key == "switch_off_timer_min"
+    # Negative control: a control without the flag still refuses 0.
+    with pytest.raises(Wave3WriteRefused):
+        build_write_payload("screen_brightness_pct", 0, DEVICE_SN)
+
+
+def test_the_timer_write_refusal_follows_running() -> None:
+    assert write_refusal("switch_off_timer_min", 150, _RUNNING) is None
+    assert write_refusal("switch_off_timer_min", 0, _RUNNING) is None
+
+    standby = write_refusal("switch_off_timer_min", 150, {"running": False})
+    assert standby == "the switch-off timer can only be set while the unit is running"
+    # The rule covers a cancel too: the unit clears the timer on standby itself.
+    assert write_refusal("switch_off_timer_min", 0, {"running": False}) == standby
+
+    missing = write_refusal("switch_off_timer_min", 150, {"operating_mode": "cooling"})
+    assert missing is not None and "has not been reported yet" in missing
+    assert write_refusal("switch_off_timer_min", 0, {}) is not None
+
+
+def test_the_timer_write_refusal_ignores_operating_mode() -> None:
+    for mode in ("cooling", "heating", "fan", "dehumidify", "constant_temp", None):
+        state = {"running": True, "operating_mode": mode}
+        assert write_refusal("switch_off_timer_min", 30, state) is None, mode
+
+
+def test_every_captured_dnd_vector_round_trips() -> None:
+    for enabled, window, expected_hex in _DND_VECTORS:
+        payload = build_do_not_disturb_write_payload(enabled, window, DEVICE_SN)
+        assert _pdata_hex(payload) == expected_hex, (enabled, window)
+
+
+def test_the_dnd_record_writes_all_four_sub_fields_in_order() -> None:
+    payload = build_do_not_disturb_write_payload(False, 27526380, DEVICE_SN)
+    top = _iter_fields(bytes.fromhex(_pdata_hex(payload)))
+    assert [(fn, wt) for fn, wt, _ in top] == [(WAVE3_DND_FIELD, 2)]
+    assert WAVE3_DND_FIELD == 553
+    sub = _iter_fields(top[0][2])
+    assert [fn for fn, _, _ in sub] == [1, 2, 3, 4]
+    assert [raw for _, _, raw in sub][0] == b"\x00"  # off written explicitly
+    assert [raw for _, _, raw in sub][3] == b"\x00"  # active 0 written explicitly
+
+
+def test_the_dnd_header_matches_the_app_frame() -> None:
+    """W1 266 header: cmd 254/17, src 32, dest 66, check_type 3, version 3,
+    payload_ver 1, from `ios`."""
+    payload = build_do_not_disturb_write_payload(True, 27526380, DEVICE_SN, seq=7)
+    headers, _ = decode_header_message(payload)
+    header = headers[0]
+    assert (header["cmd_func"], header["cmd_id"]) == (254, 17)
+    assert (header["src"], header["dest"]) == (32, 66)
+    assert header["check_type"] == 3
+    assert header["version"] == 3
+    assert header["payload_ver"] == 1
+    assert header["seq"] == 7
+    assert b"ios" in payload
+
+
+@pytest.mark.parametrize("enabled", [1, 0, None, "on"])
+def test_the_dnd_builder_refuses_a_non_bool_switch(enabled: Any) -> None:
+    with pytest.raises(Wave3WriteRefused):
+        build_do_not_disturb_write_payload(enabled, 27526380, DEVICE_SN)
+
+
+@pytest.mark.parametrize(
+    "window", [-1, 0x100000000, 27526380.0, "27526380", None, True]
+)
+def test_the_dnd_builder_refuses_a_window_outside_uint32(window: Any) -> None:
+    with pytest.raises(Wave3WriteRefused):
+        build_do_not_disturb_write_payload(True, window, DEVICE_SN)
+
+
+def test_the_dnd_builder_accepts_the_uint32_bounds() -> None:
+    build_do_not_disturb_write_payload(True, 0, DEVICE_SN)
+    build_do_not_disturb_write_payload(True, 0xFFFFFFFF, DEVICE_SN)
+
+
+def test_the_dnd_write_refusal_matrix() -> None:
+    configured = {"do_not_disturb_type": 1, "do_not_disturb_window": 51118620}
+    never_configured = {
+        "do_not_disturb_type": 4294967295,
+        "do_not_disturb_window": 27526380,
+    }
+    assert do_not_disturb_write_refusal(configured) is None
+    assert do_not_disturb_write_refusal(never_configured) is None
+
+    unknown_type = do_not_disturb_write_refusal(
+        {"do_not_disturb_type": 2, "do_not_disturb_window": 27526380}
+    )
+    assert unknown_type is not None and "never seen written" in unknown_type
+
+    no_window = do_not_disturb_write_refusal(
+        {"do_not_disturb_type": 1, "do_not_disturb_window": None}
+    )
+    assert no_window is not None and "set one in the EcoFlow app first" in no_window
+    assert "EcoFlow app" in (
+        do_not_disturb_write_refusal({"do_not_disturb_type": 1}) or ""
+    )

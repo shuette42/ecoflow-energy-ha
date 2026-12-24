@@ -1580,10 +1580,10 @@ class TestWave3Sensors:
     """WAVE 3 (AC71, #161, PLAN-047 Phase B) entity list shape."""
 
     def test_counts_and_unique_keys(self) -> None:
-        assert len(WAVE3_SENSORS) == 18
+        assert len(WAVE3_SENSORS) == 19
         assert len(WAVE3_BINARY_SENSORS) == 5
-        assert len(WAVE3_SWITCHES) == 4
-        assert len(WAVE3_NUMBERS) == 5
+        assert len(WAVE3_SWITCHES) == 5
+        assert len(WAVE3_NUMBERS) == 6
         assert len(WAVE3_SELECTS) == 5
 
         sensor_keys = [s.key for s in WAVE3_SENSORS]
