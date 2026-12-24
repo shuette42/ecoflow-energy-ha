@@ -1058,3 +1058,39 @@ class TestOneSourcePerBound:
     def test_the_task_and_input_tops_are_3000(self) -> None:
         assert MAX_TASK_POWER_W == 3000
         assert MAX_GRID_INPUT_POWER_W == 3000
+
+
+def _soc_row(key: str):
+    (row,) = (d for d in STREAMAC5000_NUMBERS if d.key == key)
+    return row
+
+
+class TestSocNumberRanges:
+    """The SoC numbers offer the ranges the EcoFlow app offers (#860)."""
+
+    def test_min_discharge_soc_offers_0_to_30(self) -> None:
+        row = _soc_row("min_discharge_soc_pct")
+        assert (row.min_value, row.max_value, row.step) == (0, 30, 1)
+
+    def test_backup_reserve_moves_in_whole_percent(self) -> None:
+        row = _soc_row("backup_reserve")
+        assert (row.min_value, row.max_value, row.step) == (0, 100, 1)
+
+    def test_max_charge_soc_range_is_unchanged(self) -> None:
+        row = _soc_row("max_charge_soc_pct")
+        assert (row.min_value, row.max_value, row.step) == (50, 100, 1)
+
+    @pytest.mark.parametrize("reserve", [1, 42, 99])
+    def test_a_reserve_off_the_five_grid_is_built(self, reserve: int) -> None:
+        pdata = bytes.fromhex(
+            _pdata(build_backup_reserve_payload(True, reserve, SN, seq=1))
+        )
+
+        assert pdata.endswith(bytes([0x08, 0x01, 0x10, reserve]))
+
+    def test_a_discharge_partner_above_30_is_built(self) -> None:
+        # The entity range stops at 30, the builder does not: a unit holding
+        # 40 must still take a Max Charge SoC write that carries it along.
+        pdata = bytes.fromhex(_pdata(build_soc_limits_payload(90, 40, SN, seq=1)))
+
+        assert pdata.endswith(bytes([0x08, 0x5A, 0x10, 0x28]))

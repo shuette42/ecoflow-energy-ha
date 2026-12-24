@@ -1264,8 +1264,10 @@ class EcoFlowNumber(
             raise_set_schedule_conflict(self.entity_id)
         except ValueError as err:
             # The device holds both SoC limits in one field and refuses a pair
-            # where they cross. Both entity ranges reach 50, so the user can
-            # ask for exactly that.
+            # where they cross. The entity ranges no longer meet (charge from
+            # 50, discharge to 30), so this is reached only when the unit holds
+            # a discharge limit above 30 and the charge limit is set at or
+            # below it.
             raise_set_rejected(self.entity_id, str(err))
 
         raise_set_unsupported(self.entity_id)

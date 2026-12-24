@@ -152,7 +152,7 @@ All nine are integrated from a power reading, so they only ever count up.
 | Entity | Unit | Category | Default | Description |
 |:---|:---:|:---:|:---:|:---|
 | Battery Charge Energy | kWh | - | enabled | Lifetime energy into the battery. With units linked this is the group: it counts this unit and every linked unit, such as a STREAM Ultra X, because it is integrated from Battery Charge Power |
-| Battery Charge Energy From Grid | kWh | - | enabled | Lifetime energy into the battery from the grid, integrated from Battery Charge From Grid. It counts from the update on, earlier days are not filled in. With units linked this is the group figure, like Battery Charge Energy. Not the energy stored and not the charging cost: see [the note on Battery Power](#sensors---battery). Grid Import Energy already contains it, so adding both as grid consumption in the Energy Dashboard counts it twice. |
+| Battery Charge Energy From Grid | kWh | - | enabled | Lifetime energy into the battery from the grid, integrated from Battery Charge From Grid. It counts from the update on, earlier days are not filled in. With units linked this is the group figure, like Battery Charge Energy. It is not the energy stored in the pack (grid-side input includes charging losses). On one owner's setup during an overnight grid charge, it counted 5.25 kWh, matching the grid energy drawn for charging on both the utility meter (5.26 kWh) and the EcoFlow smart meter (5.25 kWh), while the EcoFlow app (4.80 kWh) and the Modbus charge counter (4.806 kWh) sat about 9 % lower, consistent with energy after charging losses. During active grid charging on that setup it tracked the grid energy drawn for charging (fitting a charging-cost view) rather than the lower post-loss figure in the app. While idle at the backup reserve, the unit can still report part of its own self-consumption as Battery Charge From Grid, which gets counted here too, see [the note on Battery Power](#sensors---battery). Grid Import Energy already contains it, so adding both as grid consumption in the Energy Dashboard counts it twice. |
 | Battery Discharge Energy | kWh | - | enabled | Lifetime energy out of the battery. The group figure with units linked, like Battery Charge Energy above |
 | Unit Battery Charge Energy | kWh | diagnostic | disabled | Lifetime energy into this unit's own battery, without the linked units. With units linked, Battery Charge Energy above counts the whole group |
 | Unit Battery Discharge Energy | kWh | diagnostic | disabled | Lifetime energy out of this unit's own battery, without the linked units |
@@ -193,8 +193,8 @@ Third-Party Solar Power and the PV strings deliberately have no counter of their
 | Scheduled Discharge Power | W | 0-3000 | Discharge power setpoint, not a limit. This is the entity an external optimiser writes. The app calls it "Max discharging power" |
 | Scheduled Charge Power | W | 0-3000 | Charge power setpoint. Grid charging, so it is meant to drive a cheap-tariff charge, but whether the device acts on the figure is unsettled: see the note below. The app calls it "Max grid charging power" |
 | Max Charge SoC | % | 50-100 | Upper SoC limit. Both limits are one setting on the wire, so changing either sends both |
-| Min Discharge SoC | % | 0-50 | Lower SoC limit |
-| Backup Reserve | % | 0-100 | Level held back for a power cut. Field 30 holds this and the on/off flag together, so changing either sends both |
+| Min Discharge SoC | % | 0-30 | Lower SoC limit |
+| Backup Reserve | % | 0-100, in 1 % steps | Level held back for a power cut. Field 30 holds this and the on/off flag together, so changing either sends both |
 | Max Grid-tied Output Power | W | 0 to the device's ceiling | The app's "Max grid-tied output power". The upper end is the ceiling the device reports, which only EcoFlow raises. It has been seen from 600 W to 7200 W, depending on the unit and the installation. Until the unit has reported it, the range ends at 2500 W |
 | Max Grid Input Power | W | 0-3000, in 100 W steps | The app's "netzgekoppelte Eingangsleistung", and what a grid charge is actually held to. The steps are the app's own. Nothing on the wire reports a ceiling for it the way the output side has one, so the range ends at 3000 W, the highest figure a unit has reported back on a tester's installation. A unit that reports more shows a reading above the range. A setpoint the unit dislikes is clamped silently rather than refused. That a value set here is kept at all is confirmed at 1800 W, where the device reported the written value back |
 
@@ -253,7 +253,7 @@ Response is quick: a change settles in 10 to 20 seconds in either direction.
 
 ## Both limits travel together
 
-Max Charge SoC and Min Discharge SoC are one setting on the wire, so changing either sends both. The one you did not touch goes out at the value the device last reported. If that value has not arrived yet the write is refused rather than guessed at, and the device itself rejects a discharge limit at or above the charge limit.
+Max Charge SoC and Min Discharge SoC are one setting on the wire, so changing either sends both. The one you did not touch goes out at the value the device last reported. If that value has not arrived yet the write is refused rather than guessed at, and the device itself rejects a discharge limit at or above the charge limit. A unit that reports a Min Discharge SoC above 30 keeps it, the number shows it, and it travels unchanged when Max Charge SoC is set. From Home Assistant it can be lowered into 0 to 30 and not raised above 30 again.
 
 ## Notes
 
