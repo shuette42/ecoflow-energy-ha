@@ -6918,10 +6918,10 @@ def supports_powerheat(device_sn: str) -> bool:
 
 
 # Delta 3 variants whose USB output switch is offered. An allowlist, so a new
-# prefix does not get the switch by default: the write (ConfigWrite field 19)
-# and its read-back (field 13) are recorded on a P231 only (#685). A P351
-# reports field 13 too, but no write of its own is on file.
-DELTA3_USB_CONTROL_PREFIXES: frozenset[str] = frozenset({"P231"})
+# prefix does not get the switch by default: a model joins on a recording of
+# the app's own write (ConfigWrite field 19), the unit's ack and the read-back
+# (field 13) from that model. On file for a P231 (#685) and a P351 (#791).
+DELTA3_USB_CONTROL_PREFIXES: frozenset[str] = frozenset({"P231", "P351"})
 
 
 def supports_delta3_usb_switch(device_sn: str) -> bool:
@@ -7713,9 +7713,9 @@ DELTA3_SWITCHES: list[EcoFlowSwitchDef] = [
     ),
 ]
 
-# USB output master switch, P231 only (supports_delta3_usb_switch). Push path
-# only: the read-back (flow_info_qcusb1) is recorded on the app channel and the
-# polled quota has no recording of it.
+# USB output master switch, on the prefixes in DELTA3_USB_CONTROL_PREFIXES
+# (supports_delta3_usb_switch). Push path only: the read-back (flow_info_qcusb1)
+# is recorded on the app channel and the polled quota has no recording of it.
 DELTA3USB_SWITCHES: list[EcoFlowSwitchDef] = [
     EcoFlowSwitchDef(
         "usb_out_switch",

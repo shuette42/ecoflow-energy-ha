@@ -26,11 +26,15 @@ from ecoflow_energy.ecoflow.proto.decoder import decode_header_message
 from ecoflow_energy.ecoflow.proto.runtime import decode_proto_runtime_frame
 
 FIXTURE = Path(__file__).parent / "fixtures" / "delta3" / "p231_usb_toggle_685.json"
+P351_FIXTURE = (
+    Path(__file__).parent / "fixtures" / "delta3" / "p351_usb_toggle_791.json"
+)
 P231_SN = "P231TESTDUMMY001"
+P351_SN = "P351TESTDUMMY001"
 
 
-def _frames(topic: str) -> list[dict]:
-    frames = json.loads(FIXTURE.read_text())["frames"]
+def _frames(topic: str, fixture: Path = FIXTURE) -> list[dict]:
+    frames = json.loads(fixture.read_text())["frames"]
     return [f for f in frames if f["topic"] in topic.split("|")]
 
 
@@ -119,3 +123,66 @@ class TestCommand:
         for ack in acks:
             assert (ack["cmd_func"], ack["cmd_id"]) == (254, 18)
             assert ack["pdata"].startswith("08131001")  # field 1 = 19, field 2 = 1
+
+
+class TestP351Recording:
+    """Real P351 frames from issue #791 (2026-12-09 downloads)."""
+
+    def test_on_pushes_read_on(self) -> None:
+        by_raw: dict[int, int] = {}
+        for frame in _frames("property", P351_FIXTURE):
+            raw = decode_proto_runtime_frame(
+                bytes.fromhex(frame["hex"]), device_type=DEVICE_TYPE_DELTA3
+            ).mapped["flow_info_qcusb1"]
+            by_raw[raw] = _status(frame["hex"])["usb_out_flow"]
+        assert by_raw == {15: 1, 14: 1}
+
+    @pytest.mark.parametrize(("turn_on", "expected_count"), [(True, 2), (False, 3)])
+    def test_frame_equals_the_app_write(
+        self, turn_on: bool, expected_count: int
+    ) -> None:
+        """Payload and routing match every recorded P351 app write."""
+        app_writes = [
+            f
+            for f in _frames("set", P351_FIXTURE)
+            if decode_header_message(bytes.fromhex(f["hex"]))[0][0]["pdata"]
+            == ("9801" + ("01" if turn_on else "00"))
+        ]
+        assert len(app_writes) == expected_count
+
+        command = build_switch_command("usb_out_switch", turn_on)
+        assert command is not None
+        assert command["params"] == {"cfgUsbOpen": turn_on}
+        ours = decode_header_message(build_proto_payload(command, P351_SN, seq=1))[0]
+        for write in app_writes:
+            app = decode_header_message(bytes.fromhex(write["hex"]))[0]
+            for key in (
+                "pdata",
+                "cmd_func",
+                "cmd_id",
+                "src",
+                "dest",
+                "d_src",
+                "d_dest",
+                "need_ack",
+                "payload_ver",
+                "data_len",
+            ):
+                assert ours[0].get(key) == app[0].get(key), key
+
+    def test_device_acked_both_values(self) -> None:
+        acks = [
+            decode_header_message(bytes.fromhex(f["hex"]))[0][0]
+            for f in _frames("set_reply", P351_FIXTURE)
+        ]
+        assert len(acks) == 4
+        on_acks = 0
+        off_acks = 0
+        for ack in acks:
+            assert (ack["cmd_func"], ack["cmd_id"]) == (254, 18)
+            assert ack["pdata"].startswith("08131001")
+            if ack["pdata"].endswith("980101"):
+                on_acks += 1
+            elif ack["pdata"].endswith("980100"):
+                off_acks += 1
+        assert (on_acks, off_acks) == (2, 2)

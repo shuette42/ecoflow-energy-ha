@@ -121,7 +121,7 @@ FAMILY_TO_FILE: dict[str, str] = {
     "STREAMFEEDIN": "stream.md",
     "STREAMAC5000": "stream-ac-5000.md",
     "DELTA3": "delta-3-max-plus.md",
-    # The P231 USB output switch shares the Delta 3 page (#685).
+    # The Delta 3 USB output switch (P231/P351) shares the Delta 3 page (#685, #791).
     "DELTA3USB": "delta-3-max-plus.md",
     "POWERSTREAM": "powerstream.md",
     "SMARTMETER": "smart-meter.md",
@@ -1348,7 +1348,7 @@ def test_readme_delta3_primary_and_footnote_counts_match_const_py():
     primary, footnote = _primary_and_footnote(
         _bullet_segment(doc_text, "Delta 3 Max Plus")
     )
-    # The base is a prefix without the P231-only USB output switch (#685),
+    # The base is a prefix without the allowlisted USB output switch (#685, #791),
     # which the bullet names in words rather than in the counts.
     base = _real_counts(const.DEVICE_TYPE_DELTA3, "P321XXXXXXXXXXXX")
     d3m = _real_counts(const.DEVICE_TYPE_DELTA3, "D3M1XXXXXXXXXXXX")
