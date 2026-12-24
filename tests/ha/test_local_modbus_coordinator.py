@@ -114,6 +114,8 @@ NEW_KEYS = {
     "batt_temp_c",
     "local_system_alerts",
     "fault_codes",
+    "local_feed_in_mode",
+    "local_feed_in_limit_w",
 }
 # Integrated energy keys of the cloud entry. Local mode publishes none of them.
 INTEGRATED_KEYS = {
@@ -132,6 +134,8 @@ _REGISTERS: dict[str, tuple[int, str]] = {
     "battery_w": (0x020C, "f32"),
     "soc": (0x020E, "u16"),
     "backup_ratio": (0x0217, "u16"),
+    "grid_feed_mode": (0x0218, "u16"),
+    "max_grid_feed_power": (0x0219, "u32"),
     "battery_capacity_wh": (0x0227, "u32"),
     "battery_voltage": (0x023D, "f32"),
     "battery_current": (0x023F, "f32"),

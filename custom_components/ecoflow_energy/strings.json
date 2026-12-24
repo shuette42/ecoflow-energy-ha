@@ -414,6 +414,17 @@
       "local_system_alerts": {
         "name": "System Alerts"
       },
+      "local_feed_in_mode": {
+        "name": "Modbus Feed-in Mode",
+        "state": {
+          "limited_w": "Limited (W)",
+          "unlimited": "Unlimited",
+          "limited_percent": "Limited (%)"
+        }
+      },
+      "local_feed_in_limit_w": {
+        "name": "Modbus Feed-in Limit"
+      },
       "batt_charge_energy_kwh": {
         "name": "Battery Charge Energy"
       },

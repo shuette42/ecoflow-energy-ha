@@ -78,6 +78,18 @@ _CONTROL_METHOD_MASK = 0xF
 _CONTROL_ACTIVE_BIT = 11
 _BMS_CONNECTED_BIT = 12
 
+# Grid feed-in setting stored on the Modbus side (protocol page 5): the mode
+# (0x0218, UINT16) and the watt limit (0x0219-0x021A, UINT32), which applies only
+# in mode 0. Neither is in _REGISTERS, because that table publishes every entry
+# unconditionally and a raw 0 W under mode 1 would read as "no feed-in".
+FEED_IN_MODE_OFFSET = 0x0218
+FEED_IN_LIMIT_OFFSET = 0x0219
+_FEED_IN_MODE_LIMITED_W = 0
+_FEED_IN_MODES: dict[int, str] = {0: "limited_w", 1: "unlimited", 2: "limited_percent"}
+# A limit below 65536 W has an empty high word. A larger decoded value is a
+# register in the other word order or no limit a 10 kW inverter can hold.
+_FEED_IN_LIMIT_MAX_W = 0xFFFF
+
 # System State 2 (0x0213, UINT32): one alert per bit, bit 0 first. The codes are
 # the stable values of the System Alerts sensor, so a name here is never
 # reworded once released. A bit past the end of the table is reported as
@@ -255,6 +267,22 @@ def parse_registers(blocks: Mapping[int, bytes]) -> dict[str, Any]:
     state2 = result.get("local_system_state2")
     if state2 is not None:
         result["local_system_alerts"] = _system_alerts(state2)
+
+    # The feed-in setting, written only when the mode register was read. Both
+    # keys are set explicitly (None for an unknown mode, or a limit outside
+    # mode 0 or above 65535 W) so a stale number never survives a mode change.
+    mode_raw = _slice(blocks, FEED_IN_MODE_OFFSET, 1)
+    if mode_raw is not None:
+        mode = decode_u16(mode_raw)
+        result["local_feed_in_mode"] = _FEED_IN_MODES.get(mode)
+        limit: int | None = None
+        if mode == _FEED_IN_MODE_LIMITED_W:
+            limit_raw = _slice(blocks, FEED_IN_LIMIT_OFFSET, 2)
+            if limit_raw is not None:
+                watts = decode_u32_ws(limit_raw)
+                if watts <= _FEED_IN_LIMIT_MAX_W:
+                    limit = watts
+        result["local_feed_in_limit_w"] = limit
 
     return remap_proto_keys(result)
 

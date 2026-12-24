@@ -13,6 +13,8 @@ from ecoflow_energy.ecoflow.parsers.powerocean_modbus import (
     FAULT_BLOCKS,
     FAULT_EVENT_COUNT,
     FAULT_EVENT_OFFSET,
+    FEED_IN_LIMIT_OFFSET,
+    FEED_IN_MODE_OFFSET,
     LIFETIME_COUNTER_KEYS,
     POLL_BLOCKS,
     SETUP_BLOCKS,
@@ -34,12 +36,16 @@ DEVICE = _FIXTURE["device"]
 # The battery system readings and the feed limit are the values the real device
 # answered on 2026-10-02 21:24 (status 0x1014): the day frame carries them as
 # measured, the night frame carries other numbers so that a pair of swapped
-# offsets cannot hide behind equal values.
+# offsets cannot hide behind equal values. The feed-in setting (0x0218,
+# 0x0219) is the one the device held on 2026-10-02 (mode 1, 0 W): the blocks are
+# zero-filled, so without it every frame would decode as mode 0, limited.
 LIVE = {
     "battery_voltage": 52.305,
     "battery_current": -16.247,
     "battery_temp": 33.0,
     "max_feed_power": 7000,
+    "grid_feed_mode": 1,
+    "max_grid_feed_power": 0,
 }
 DAY = {
     **_FIXTURE["samples"]["day"],
@@ -54,6 +60,8 @@ NIGHT = {
     "battery_current": 3.5,
     "battery_temp": 28.5,
     "max_feed_power": 5000,
+    "grid_feed_mode": 0,
+    "max_grid_feed_power": 600,
     "system_status": 0x1014,
     "system_state2": 0,
     "indicator_brightness": 20,
@@ -70,6 +78,8 @@ _REGISTERS = {
     "system_status": (0x0211, "u32"),
     "system_state2": (0x0213, "u32"),
     "backup_ratio": (0x0217, "u16"),
+    "grid_feed_mode": (0x0218, "u16"),
+    "max_grid_feed_power": (0x0219, "u32"),
     "indicator_brightness": (0x021C, "u16"),
     "battery_capacity_wh": (0x0227, "u32"),
     "battery_setpoint": (0x023A, "i32"),
@@ -128,6 +138,8 @@ DERIVED_KEYS = {
     "local_system_abnormal",
     "local_bms_connected",
     "local_system_alerts",
+    "local_feed_in_mode",
+    "local_feed_in_limit_w",
     "control_method",
     "battery_setpoint_w",
     "grid_import_power_w",
@@ -187,6 +199,8 @@ def test_day_frame_maps_the_expected_keys_and_values():
     assert result["local_system_abnormal"] is False
     assert result["local_bms_connected"] is True
     assert result["local_system_alerts"] == "none"
+    assert result["local_feed_in_mode"] == "unlimited"
+    assert result["local_feed_in_limit_w"] is None
 
 
 def test_night_frame_discharges_and_exports_with_the_night_counters():
@@ -211,6 +225,8 @@ def test_night_frame_discharges_and_exports_with_the_night_counters():
     assert result["batt_current_a"] == pytest.approx(3.5, abs=1e-3)
     assert result["batt_temp_c"] == pytest.approx(28.5, abs=1e-3)
     assert result["ems_feed_power_limit_w"] == 5000
+    assert result["local_feed_in_mode"] == "limited_w"
+    assert result["local_feed_in_limit_w"] == 600
 
 
 def test_a_non_finite_float_is_dropped_with_the_keys_derived_from_it():
@@ -639,3 +655,120 @@ def test_a_frame_with_the_old_battery_block_still_parses_every_old_key():
     assert set(result) == EXPECTED_KEYS - {"battery_setpoint_w"}
     for key, field in KEY_TO_FIELD.items():
         assert result[key] == pytest.approx(DAY[field], abs=1e-3), key
+
+
+# --- Feed-in setting stored on the Modbus side (0x0218 mode, 0x0219 limit) ---
+
+
+def _feed_in(mode, limit):
+    return parse_registers(
+        _poll_blocks(dict(DAY, grid_feed_mode=mode, max_grid_feed_power=limit))
+    )
+
+
+def test_the_day_frame_reads_unlimited_and_writes_the_limit_key_as_none():
+    result = parse_registers(_poll_blocks(DAY))
+
+    assert result["local_feed_in_mode"] == "unlimited"
+    assert "local_feed_in_limit_w" in result
+    assert result["local_feed_in_limit_w"] is None
+    # The register holds 0 W in this frame: published raw, it would read as
+    # "no feed-in" although the mode is unlimited.
+    assert result["ems_feed_power_limit_w"] == DAY["max_feed_power"]
+
+
+def test_the_night_frame_reads_limited_in_watts_with_its_limit():
+    result = parse_registers(_poll_blocks(NIGHT))
+
+    assert result["local_feed_in_mode"] == "limited_w"
+    assert result["local_feed_in_limit_w"] == 600
+
+
+def test_mode_0_with_0_w_publishes_0_not_none():
+    result = _feed_in(0, 0)
+
+    assert result["local_feed_in_mode"] == "limited_w"
+    assert result["local_feed_in_limit_w"] == 0
+
+
+def test_mode_2_reads_limited_percent_and_no_watt_limit():
+    result = _feed_in(2, 600)
+
+    assert result["local_feed_in_mode"] == "limited_percent"
+    assert result["local_feed_in_limit_w"] is None
+
+
+@pytest.mark.parametrize("mode", [3, 0xFFFF])
+def test_an_unknown_mode_writes_both_keys_as_none(mode):
+    result = _feed_in(mode, 600)
+
+    assert "local_feed_in_mode" in result
+    assert result["local_feed_in_mode"] is None
+    assert "local_feed_in_limit_w" in result
+    assert result["local_feed_in_limit_w"] is None
+
+
+def _limit_frame(words):
+    """The (0x0217, 18) block with mode 0 and the two limit words as sent."""
+    raw = bytearray(2 * 18)
+    raw[2:4] = struct.pack(">H", 0)
+    raw[4:8] = struct.pack(">HH", *words)
+    return {0x0217: bytes(raw)}
+
+
+def test_the_limit_is_word_swapped_low_word_first():
+    result = parse_registers(_limit_frame((0x0258, 0x0000)))
+
+    assert result["local_feed_in_limit_w"] == 600
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        # 600 W sent high word first decodes to 600 * 65536: not a real limit.
+        ((0x0000, 0x0258), None),
+        ((0xFFFF, 0x0000), 0xFFFF),
+        ((0x0000, 0x0001), None),
+    ],
+)
+def test_a_limit_above_65535_w_is_not_published(words, expected):
+    result = parse_registers(_limit_frame(words))
+
+    assert result["local_feed_in_mode"] == "limited_w"
+    assert result["local_feed_in_limit_w"] == expected
+
+
+@pytest.mark.parametrize("cut", ["status_block_only", "backup_ratio_only"])
+def test_a_frame_without_the_mode_register_writes_neither_key(cut):
+    # Frame, not store: the status read and the write read-back between polls
+    # must not turn the setting to unknown.
+    if cut == "status_block_only":
+        blocks = {0x0211: _encode("u32", DAY["system_status"])}
+    else:
+        blocks = {0x0217: _poll_blocks(DAY)[0x0217][:2]}
+
+    result = parse_registers(blocks)
+
+    assert "local_feed_in_mode" not in result
+    assert "local_feed_in_limit_w" not in result
+    # Negative control: the frame did decode what it carried.
+    assert result != {}
+
+
+def test_a_block_cut_after_the_mode_register_gives_mode_and_no_limit():
+    blocks = {0x0217: _poll_blocks(NIGHT)[0x0217][: 2 * 2]}
+
+    result = parse_registers(blocks)
+
+    assert result["local_feed_in_mode"] == "limited_w"
+    assert "local_feed_in_limit_w" in result
+    assert result["local_feed_in_limit_w"] is None
+
+
+def test_the_second_poll_block_carries_mode_and_both_limit_registers():
+    assert (0x0217, 18) in POLL_BLOCKS
+    assert FEED_IN_MODE_OFFSET == 0x0218
+    assert FEED_IN_LIMIT_OFFSET == 0x0219
+    start, count = 0x0217, 18
+    assert start <= FEED_IN_MODE_OFFSET
+    assert start + count >= FEED_IN_LIMIT_OFFSET + 2

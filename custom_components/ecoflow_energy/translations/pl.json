@@ -414,6 +414,17 @@
       "local_system_alerts": {
         "name": "Alerty systemowe"
       },
+      "local_feed_in_mode": {
+        "name": "Tryb oddawania Modbus",
+        "state": {
+          "limited_w": "Ograniczony (W)",
+          "unlimited": "Bez ograniczenia",
+          "limited_percent": "Ograniczony (%)"
+        }
+      },
+      "local_feed_in_limit_w": {
+        "name": "Limit oddawania Modbus"
+      },
       "batt_charge_energy_kwh": {
         "name": "Energia ładowania baterii"
       },

@@ -414,6 +414,17 @@
       "local_system_alerts": {
         "name": "Systemmeldungen"
       },
+      "local_feed_in_mode": {
+        "name": "Modbus-Einspeisemodus",
+        "state": {
+          "limited_w": "Begrenzt (W)",
+          "unlimited": "Unbegrenzt",
+          "limited_percent": "Begrenzt (%)"
+        }
+      },
+      "local_feed_in_limit_w": {
+        "name": "Modbus-Einspeisegrenze"
+      },
       "batt_charge_energy_kwh": {
         "name": "Batterieladeenergie"
       },

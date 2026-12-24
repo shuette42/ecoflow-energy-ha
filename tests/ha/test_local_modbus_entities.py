@@ -301,6 +301,14 @@ async def test_a_local_entry_creates_its_own_plus_the_shared_sensors(
     assert by_key["local_battery_mode"].entity_category is None
     assert by_key["local_battery_setpoint_w"].domain == "number"
     assert by_key["local_battery_setpoint_w"].entity_category is None
+    # The feed-in setting stored on the Modbus side: two enabled diagnostics.
+    for key in ("local_feed_in_mode", "local_feed_in_limit_w"):
+        assert by_key[key].domain == "sensor"
+        assert by_key[key].entity_category == "diagnostic"
+        assert by_key[key].disabled_by is None
+    assert by_key["local_feed_in_mode"].original_device_class == "enum"
+    assert by_key["local_feed_in_limit_w"].original_device_class == "power"
+    assert by_key["local_feed_in_limit_w"].unit_of_measurement == "W"
     # The cloud number "Backup Reserve" slugs to `..._backup_reserve`; the two
     # local numbers register apart from it, so a cloud entry reconfigured to
     # Local does not get its new number as `..._backup_reserve_2`.
@@ -651,6 +659,52 @@ async def test_the_battery_readings_and_the_feed_limit_show_the_polled_values(
     assert feed_limit is not None
     assert feed_limit.disabled_by is er.RegistryEntryDisabler.INTEGRATION
     assert coordinator.data["ems_feed_power_limit_w"] == 7000
+    await _unload(hass, entry)
+
+
+async def test_the_feed_in_setting_shows_unlimited_with_an_unknown_limit(
+    hass: HomeAssistant,
+) -> None:
+    """The setting the own unit holds (mode 1, 0 W): no 0 W limit is shown."""
+    frame = _poll_frame(grid_feed_mode=1, max_grid_feed_power=0, max_feed_power=7000)
+    entry, _stub, coordinator = await _setup_local(hass, frame)
+    assert _state(hass, "sensor", "local_feed_in_mode") == "unlimited"
+    assert _state(hass, "sensor", "local_feed_in_limit_w") == "unknown"
+    # The limit in force is another register and keeps its own value.
+    assert coordinator.data["ems_feed_power_limit_w"] == 7000
+    await _unload(hass, entry)
+
+
+async def test_the_feed_in_limit_shows_in_watts_and_turns_unknown_on_a_mode_change(
+    hass: HomeAssistant,
+) -> None:
+    """Mode 0 shows the watts; a later poll in mode 1 overwrites them with unknown."""
+    frame = _poll_frame(grid_feed_mode=0, max_grid_feed_power=600)
+    entry, stub, coordinator = await _setup_local(hass, frame)
+    assert _state(hass, "sensor", "local_feed_in_mode") == "limited_w"
+    assert float(_state(hass, "sensor", "local_feed_in_limit_w")) == 600
+
+    # A status read between polls carries no mode register: nothing changes.
+    await coordinator._read_status()
+    coordinator.async_set_updated_data(dict(coordinator._device_data))
+    await hass.async_block_till_done()
+    assert coordinator._device_data["local_feed_in_mode"] == "limited_w"
+    assert coordinator._device_data["local_feed_in_limit_w"] == 600
+    assert _state(hass, "sensor", "local_feed_in_mode") == "limited_w"
+    assert float(_state(hass, "sensor", "local_feed_in_limit_w")) == 600
+
+    # Both feed-in setting sensors disable restore so stale settings are never shown.
+    from custom_components.ecoflow_energy.const import POWEROCEANLOCALONLY_SENSORS
+
+    by_key = {s.key: s for s in POWEROCEANLOCALONLY_SENSORS}
+    assert by_key["local_feed_in_mode"].restore is False
+    assert by_key["local_feed_in_limit_w"].restore is False
+
+    stub.queue(_poll_frame(grid_feed_mode=1, max_grid_feed_power=600))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _state(hass, "sensor", "local_feed_in_mode") == "unlimited"
+    assert _state(hass, "sensor", "local_feed_in_limit_w") == "unknown"
     await _unload(hass, entry)
 
 

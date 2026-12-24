@@ -414,6 +414,17 @@
       "local_system_alerts": {
         "name": "Alertes système"
       },
+      "local_feed_in_mode": {
+        "name": "Mode d'injection Modbus",
+        "state": {
+          "limited_w": "Limité (W)",
+          "unlimited": "Illimité",
+          "limited_percent": "Limité (%)"
+        }
+      },
+      "local_feed_in_limit_w": {
+        "name": "Limite d'injection Modbus"
+      },
       "batt_charge_energy_kwh": {
         "name": "Énergie de charge batterie"
       },

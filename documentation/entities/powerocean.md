@@ -83,7 +83,7 @@ A Local (Modbus/TCP) entry for a three-phase PowerOcean creates only these share
 
 > **PowerOcean Plus** units report more of the same entity set than a standard PowerOcean: per-phase reactive power (var) and apparent power (VA), plus MPPT strings 3 and 4. Those entities are disabled by default, so enable the ones you need after adding a Plus device.
 
-**Totals:** an account entry (Standard or Enhanced Mode) has 334 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 29 sensors (20 of the sensors below plus the 9 in the Local-only section), 4 binary sensors, 3 numbers, 1 select and 1 switch.
+**Totals:** an account entry (Standard or Enhanced Mode) has 334 sensors (the eight PowerHeat sensors in Enhanced Mode only) and 69 binary sensors, and in Enhanced Mode also 69 numbers, 67 switches and 3 selects. A Standard Mode entry has no numbers, switches or selects. These are the most a system can show: schedule entities exist only for the slots your PowerOcean reports, and EMS LED Brightness as a number only on an `HJ31` in Enhanced Mode. A Local (Modbus/TCP) entry has 31 sensors (20 of the sensors below plus the 11 in the Local-only section), 4 binary sensors, 3 numbers, 1 select and 1 switch.
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow PowerOcean > Entities** (click the filter icon and show disabled entities).
 
@@ -278,7 +278,7 @@ There is no grid sensor per inverter. The grid figure the pair reports per inver
 
 ## Sensors - Local Modbus Only
 
-These nine sensors exist only in a Local (Modbus/TCP) entry. Standard Mode and Enhanced Mode never create them. The three energy counters are the device's own lifetime counters, read as the device reports them. System Battery Voltage, System Battery Current and System Battery Temp describe the whole battery system, not a single pack. System Battery Current is positive while the system charges and negative while it discharges, and System Battery Temp is the average over the battery packs.
+These eleven sensors exist only in a Local (Modbus/TCP) entry. Standard Mode and Enhanced Mode never create them. The three energy counters are the device's own lifetime counters, read as the device reports them. System Battery Voltage, System Battery Current and System Battery Temp describe the whole battery system, not a single pack. System Battery Current is positive while the system charges and negative while it discharges, and System Battery Temp is the average over the battery packs.
 
 | Entity | Unit | Category | Default |
 |:---|:---:|:---:|:---:|
@@ -291,10 +291,14 @@ These nine sensors exist only in a Local (Modbus/TCP) entry. Standard Mode and E
 | System Battery Temp | °C | - | enabled |
 | System Alerts | - | diagnostic | enabled |
 | Active Fault Codes | - | diagnostic | enabled |
+| Modbus Feed-in Mode | - | diagnostic | enabled |
+| Modbus Feed-in Limit | W | diagnostic | enabled |
 
 System Alerts lists the alerts the PowerOcean reports as codes separated by commas, in a fixed order and without spaces, for example `fan_failure,battery_overheating`. It shows `none` while no alert is active, and stays unknown until the PowerOcean has reported its alert state. The codes are system_shutdown, upgrade_shutdown, epo_triggered, low_power_mode, fan_failure, system_failure, battery_reverse_connection, battery_disconnected, auxiliary_power_failure, pcs_timeout, pcs_failure, igbt_self_test_failure, high_temperature_protection, battery_overheating, ntc_circuit_failure, system_reset, hardware_version_error, parallel_sync_error, low_temperature_protection, parallel_master_slave_conflict, parallel_slave_setting_error, parallel_inverter_error and parallel_meter_fault. An alert this integration does not know yet shows as `bit_` and its number. When so many alerts are active that the list would not fit in a Home Assistant state, the first ones are listed and the rest are counted at the end, for example `...,high_temperature_protection,+10`. Use it to send a notification when the state is not `none`.
 
 Active Fault Codes lists the fault codes the PowerOcean reports, in decimal and separated by commas, for example `100,521`. It shows `none` while no fault is active. The `faults` attribute pairs each code with its name in your Home Assistant language, for example `{"code": 100, "name": "Power outage"}`, and the name is empty for a code without one. The names are translated into German, the other languages show the English names. They follow the list published by @MaxGrmm in EF-PowerOcean-TcpModbus and have not been checked against another source. The sensor stays unknown while the inverter has not answered the fault registers, which does not affect the other readings.
+
+Modbus Feed-in Mode and Modbus Feed-in Limit show the grid feed-in setting stored on the Modbus side of the inverter, as listed in EcoFlow's published Modbus protocol. Both are read only, nothing is written. The mode is Limited (W), Unlimited or Limited (%). The limit shows a value only in Limited (W), where 0 W means no feed-in. In the other modes it is unknown, and also for a stored value above 65535 W, which no real limit reaches. This is not the feed-in limit set in the EcoFlow app: the inverter takes the app's value once when Modbus is first used, and after that the two are not kept in step. Feed Power Limit remains the limit the system actually applies. Measured on one three-phase PowerOcean, which reports Unlimited.
 
 ---
 
