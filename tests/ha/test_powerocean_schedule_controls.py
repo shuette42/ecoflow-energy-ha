@@ -534,6 +534,37 @@ class TestTheNumber:
         assert mqtt.sent == []
         assert coordinator.device_data["schedule_1_power_w"] == 1000
 
+    async def test_a_parallel_pair_gets_the_ceiling_multiplied(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Two linked J329 inverters: the app offers 6000 W each, and the
+        per-inverter readings are the evidence that both are present."""
+        coordinator, _, numbers, mqtt = await _setup(
+            hass, LIST_ARMED_1000W, sn="J329TEST00000001"
+        )
+        number = _prepare(_by_key(numbers, "schedule_1_power_w"), hass)
+        assert number.native_max_value == 6000
+
+        coordinator._apply_data(
+            {
+                "bp_online_sum": 4,
+                "inverter_1_soc_pct": 89,
+                "inverter_2_soc_pct": 89,
+            }
+        )
+        assert number.native_min_value == 400
+        assert number.native_max_value == 12000
+
+        await number.async_set_native_value(9000)
+        assert len(mqtt.sent) == 1
+        assert coordinator.device_data["schedule_1_power_w"] == 9000
+
+        with pytest.raises(HomeAssistantError):
+            await number.async_set_native_value(12100)
+
+        assert len(mqtt.sent) == 1
+        assert coordinator.device_data["schedule_1_power_w"] == 9000
+
 
 @pytest.mark.parametrize(
     "missing",
