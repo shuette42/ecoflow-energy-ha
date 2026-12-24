@@ -31,7 +31,7 @@ Switch an outlet or set your backup reserve, depending on your device. The table
 | PowerOcean add-ons: PowerGlow heating rod, PowerPulse wallbox | Enhanced | Heating rod: target power, temperature and mode. Wallbox: charging mode, switches, start and stop |
 | PowerPulse 2 wallbox | Enhanced | Start and stop charging. Next to one PowerOcean also charging mode, current limits, phase, screen and light settings |
 | Delta 2 Max | Standard, Enhanced | AC, DC and 12 V outputs, beeper, X-Boost, AC charge speed (200 to 2400 W), charge limits, screen and timeouts |
-| Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, charge limits. Enhanced adds AC charge power, screen timeout, idle shutdowns and the USB output of the `P231` |
+| Delta 3, Delta 3 Max Plus | Standard, Enhanced | AC and 12 V outputs, backup reserve, X-Boost, beeper, charge limits. Enhanced adds AC charge power, screen timeout, idle shutdowns and the USB output of the `P231` and `P351` |
 | Smart Plug | Standard, Enhanced | Plug on or off, LED brightness, power limit (0 to 2500 W) |
 | Stream AC Pro (`BK31`) | Enhanced | AC outlets 1 and 2, max charge and min discharge limits, backup reserve, LED brightness |
 | Stream Ultra (`BK11`) | Enhanced | AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only). Also on the main unit: scheduled tasks on or off, work mode |

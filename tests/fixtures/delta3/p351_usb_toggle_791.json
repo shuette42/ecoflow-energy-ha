@@ -1,0 +1,94 @@
+{
+  "source": "reporter diagnostics, issue #791, reporter JekZevs, DELTA 3 Plus (serial prefix P351), Enhanced Mode, integration 1.29.0 (2026-12-09)",
+  "note": "Frames copied unchanged from the two 2026-12-09 diagnostics downloads (usbtest and charge). 254/17 is the app's ConfigWrite (field 19 = USB output), 254/18 the device's ack, 254/21 the status frame (field 13 = USB output flow state). Full reports carrying field 13 = 4 (07:51:53 push and 07:57:33 get_reply) are omitted because they contain masked timezone/serial strings; off-value decoding (4/5) stays pinned by p231_usb_toggle_685.json and unit tests.",
+  "frames": [
+    {
+      "recording": "usbtest",
+      "frame_index": 36,
+      "ts_iso": "2026-12-09T07:57:34.708012+00:00",
+      "topic": "set",
+      "what": "app write field 19 = 1",
+      "hex": "0a240a03980101102018022001280140fe0148115003580170e79ceda1017801800113880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 37,
+      "ts_iso": "2026-12-09T07:57:34.980174+00:00",
+      "topic": "set_reply",
+      "what": "device ack of field 19 = 1",
+      "hex": "0a2c0a0708131001980101100218202001280140fe01481250075801600170e79ceda10178819e01800103880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 38,
+      "ts_iso": "2026-12-09T07:57:35.850195+00:00",
+      "topic": "property",
+      "what": "1.1 s after the write of 1, field 13 = 15 (on)",
+      "hex": "0a440a20e0c5c55584adcab5cabdca45c4ca30ccc5c5bd0770d55079468740d2c5c555041002182020013001380340fe0148155020580170c58faa0678819e01800103880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 40,
+      "ts_iso": "2026-12-09T07:57:37.956371+00:00",
+      "topic": "property",
+      "what": "3.2 s after the write of 1, field 13 = 14 (on)",
+      "hex": "0a460a22e8cdcd7d8c98cdcdcd0da5c3bdc3b5c34dccc338c4cdcd810f6dddd648dacdcd6d0c1002182020013001380340fe0148155022580170cd8faa0678819e01800103880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 41,
+      "ts_iso": "2026-12-09T07:58:22.314993+00:00",
+      "topic": "set",
+      "what": "app write field 19 = 0",
+      "hex": "0a230a03980100102018022001280140fe0148115003580170e99df4677801800113880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 42,
+      "ts_iso": "2026-12-09T07:58:22.494655+00:00",
+      "topic": "set_reply",
+      "what": "device ack of field 19 = 0",
+      "hex": "0a2b0a0708131001980100100218202001280140fe01481250075801600170e99df46778819e01800103880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 48,
+      "ts_iso": "2026-12-09T07:59:31.270653+00:00",
+      "topic": "set",
+      "what": "app write field 19 = 0 (its ack was not kept)",
+      "hex": "0a240a03980100102018022001280140fe0148115003580170adc5ce92017801800113880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 51,
+      "ts_iso": "2026-12-09T08:00:00.578419+00:00",
+      "topic": "set",
+      "what": "app write field 19 = 1",
+      "hex": "0a240a03980101102018022001280140fe0148115003580170ae84909d027801800113880101"
+    },
+    {
+      "recording": "usbtest",
+      "frame_index": 52,
+      "ts_iso": "2026-12-09T08:00:00.829001+00:00",
+      "topic": "set_reply",
+      "what": "device ack of field 19 = 1",
+      "hex": "0a2c0a0708131001980101100218202001280140fe01481250075801600170ae84909d0278819e01800103880101"
+    },
+    {
+      "recording": "charge",
+      "frame_index": 37,
+      "ts_iso": "2026-12-09T08:01:11.873742+00:00",
+      "topic": "set",
+      "what": "app write field 19 = 0",
+      "hex": "0a230a03980100102018022001280140fe0148115003580170ef9490367801800113880101"
+    },
+    {
+      "recording": "charge",
+      "frame_index": 38,
+      "ts_iso": "2026-12-09T08:01:12.076612+00:00",
+      "topic": "set_reply",
+      "what": "device ack of field 19 = 0",
+      "hex": "0a2b0a0708131001980100100218202001280140fe01481250075801600170ef94903678819e01800103880101"
+    }
+  ]
+}

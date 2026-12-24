@@ -1098,9 +1098,10 @@ class TestDelta3ControlRouting:
         assert "rejected a setting" in warnings[0].getMessage()
 
 
-# A P231, the one Delta 3 variant with the USB output switch (#685). Fictional
-# serial, real frames from tests/fixtures/delta3/p231_usb_toggle_685.json.
+# Allowlisted Delta 3 variants with the USB output switch (#685, #791).
+# Fictional serials, real frames from tests/fixtures/delta3/.
 MOCK_P231_DEVICE: dict = {**MOCK_DELTA3_DEVICE, "sn": "P231TESTDUMMY001"}
+MOCK_P351_DEVICE: dict = {**MOCK_DELTA3_DEVICE, "sn": "P351TESTDUMMY001"}
 
 
 class TestDelta3UsbSwitch:
@@ -1161,11 +1162,60 @@ class TestDelta3UsbSwitch:
             await hass.async_block_till_done()
             assert coordinator.data["usb_out_flow"] == expected, key
 
-    async def test_standard_mode_gets_no_usb_switch(
-        self, hass: HomeAssistant, mock_mqtt_client
+    async def test_p351_read_back_follows_the_recorded_frames(
+        self, hass: HomeAssistant
     ) -> None:
-        """Enhanced only, and the existing P231 switches keep their unique ids."""
-        entry = _delta3_config_entry(MOCK_P231_DEVICE)
+        """Real P351 status frames through the MQTT ingest drive usb_out_flow."""
+        from custom_components.ecoflow_energy.const import (
+            AUTH_METHOD_APP,
+            CONF_EMAIL,
+            CONF_PASSWORD,
+            CONF_USER_ID,
+            MODE_ENHANCED,
+        )
+        from custom_components.ecoflow_energy.coordinator import (
+            EcoFlowDeviceCoordinator,
+        )
+
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "test_password",
+                CONF_USER_ID: "user123",
+                CONF_DEVICES: [MOCK_P351_DEVICE],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, MOCK_P351_DEVICE)
+        fixture = (
+            Path(__file__).parent.parent
+            / "fixtures"
+            / "delta3"
+            / "p351_usb_toggle_791.json"
+        )
+        frames = {
+            (f["recording"], f["frame_index"]): bytes.fromhex(f["hex"])
+            for f in json.loads(fixture.read_text())["frames"]
+        }
+        topic = f"/app/device/property/{MOCK_P351_DEVICE['sn']}"
+
+        assert not (coordinator.data and "usb_out_flow" in coordinator.data)
+        for key in (("usbtest", 38), ("usbtest", 40)):
+            coordinator._on_mqtt_message(topic, frames[key])
+            await hass.async_block_till_done()
+            assert coordinator.data["usb_out_flow"] == 1, key
+
+    @pytest.mark.parametrize("device", [MOCK_P231_DEVICE, MOCK_P351_DEVICE])
+    async def test_standard_mode_gets_no_usb_switch(
+        self, hass: HomeAssistant, mock_mqtt_client, device: dict
+    ) -> None:
+        """Enhanced only, and the existing switches keep their unique ids."""
+        entry = _delta3_config_entry(device)
         entry.add_to_hass(hass)
         with (
             patch(
@@ -1177,7 +1227,7 @@ class TestDelta3UsbSwitch:
         ):
             iot = iot_cls.return_value
             iot.get_mqtt_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
-            iot.get_device_list = AsyncMock(return_value=[MOCK_P231_DEVICE])
+            iot.get_device_list = AsyncMock(return_value=[device])
             iot.refresh_credentials = AsyncMock(return_value=MOCK_MQTT_CREDENTIALS)
             http = http_cls.return_value
             http.get_quota_all = AsyncMock(return_value=dict(DELTA3_QUOTA_FIXTURE))
@@ -1185,7 +1235,7 @@ class TestDelta3UsbSwitch:
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
 
-        sn = MOCK_P231_DEVICE["sn"]
+        sn = device["sn"]
         registry = er.async_get(hass)
         assert (
             registry.async_get_entity_id("switch", DOMAIN, f"{sn}_usb_out_switch")
