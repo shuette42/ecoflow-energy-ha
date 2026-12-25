@@ -32,6 +32,7 @@ from .ecoflow.const import (  # noqa: E402
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_UNKNOWN,  # noqa: F401
     DEVICE_TYPE_WAVE3,
+    IOT_API_BASE,
     POWEROCEAN_FEED_SCHEDULE_POWER_MAX_DEFAULT_W,
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
     POWEROCEAN_SCHEDULE_POWER_MAX_DEFAULT_W,
@@ -42,6 +43,7 @@ from .ecoflow.const import (  # noqa: E402
     device_log_tag,  # noqa: F401
     get_device_name,  # noqa: F401
     get_device_type,  # noqa: F401
+    normalize_iot_api_base,
 )
 from .ecoflow.energy_stream import (  # noqa: E402
     POWERGLOW_TARGET_TEMP_C_MAX,
@@ -110,6 +112,8 @@ CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
 CONF_USER_ID = "user_id"
 CONF_AUTH_METHOD = "auth_method"
+# The Developer API host the keys were accepted by. Absent means Europe.
+CONF_IOT_API_BASE = "iot_api_base"
 
 # The volunteer capture. Off unless the user turns it on, and it turns itself
 # off again: it costs an extra listen-only connection per device without a
@@ -136,6 +140,30 @@ def raw_capture_window_open(data: Mapping[str, Any]) -> bool:
     if not data.get(CONF_RAW_CAPTURE):
         return False
     return time.time() < data.get(CONF_RAW_CAPTURE_UNTIL, 0)
+
+
+def entry_iot_api_base(data: Mapping[str, Any]) -> str:
+    """The Developer API host a config entry talks to.
+
+    One reader for setup, options, diagnostics and the coordinator. An entry
+    written before this key existed has no value and reads as Europe, which is
+    the host every such entry was validated against.
+    """
+    return normalize_iot_api_base(data.get(CONF_IOT_API_BASE))
+
+
+def store_iot_api_base(data: dict[str, Any], base_url: str) -> None:
+    """Write the resolved host into entry data: Europe is stored as absence.
+
+    One representation per host. A European entry keeps exactly the data it
+    had before the key existed, so validating unchanged European keys changes
+    nothing and the reload rules of `update_and_reload` stay as they were.
+    """
+    canonical = normalize_iot_api_base(base_url)
+    if canonical == IOT_API_BASE:
+        data.pop(CONF_IOT_API_BASE, None)
+    else:
+        data[CONF_IOT_API_BASE] = canonical
 
 
 # Auth methods

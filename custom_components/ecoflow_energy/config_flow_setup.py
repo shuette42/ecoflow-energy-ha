@@ -50,10 +50,11 @@ from .const import (
     get_device_name,
     get_device_type,
     requires_enhanced_mode,
+    store_iot_api_base,
 )
 from .coordinator.modbus_link import read_setup_blocks
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
-from .ecoflow.iot_api import IoTApiClient
+from .ecoflow.iot_api import IoTApiClient, resolve_iot_api
 from .ecoflow.modbus_local import (
     MODBUS_DEFAULT_PORT,
     ModbusConnectError,
@@ -330,14 +331,20 @@ class SetupFlowMixin(_Base):
             self._secret_key = user_input[CONF_SECRET_KEY].strip()
 
             session = async_get_clientsession(self.hass)
-            api = IoTApiClient(session, self._access_key, self._secret_key)
-
             try:
-                creds = await api.get_mqtt_credentials()
-                if creds is None:
-                    errors["base"] = "invalid_auth"
+                res = await resolve_iot_api(
+                    session,
+                    self._access_key,
+                    self._secret_key,
+                    client_cls=IoTApiClient,
+                )
+                if res.credentials is None:
+                    errors["base"] = (
+                        "cannot_connect" if res.unreachable else "invalid_auth"
+                    )
                 else:
-                    devices = await api.get_device_list()
+                    self._iot_api_base = res.base_url
+                    devices = await res.client.get_device_list()
                     if devices is None or len(devices) == 0:
                         errors["base"] = "no_devices"
                     else:
@@ -703,6 +710,7 @@ class SetupFlowMixin(_Base):
         else:
             data[CONF_ACCESS_KEY] = self._access_key
             data[CONF_SECRET_KEY] = self._secret_key
+            store_iot_api_base(data, self._iot_api_base)
             if mode == MODE_ENHANCED:
                 data[CONF_EMAIL] = email
                 data[CONF_PASSWORD] = password

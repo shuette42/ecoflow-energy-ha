@@ -48,13 +48,15 @@ from .const import (
     MODE_LOCAL,
     MODE_STANDARD,
     RAW_CAPTURE_DURATION_S,
+    entry_iot_api_base,
     get_device_name,
     get_device_type,
     raw_capture_window_open,
     requires_enhanced_mode,
+    store_iot_api_base,
 )
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
-from .ecoflow.iot_api import IoTApiClient
+from .ecoflow.iot_api import IoTApiClient, resolve_iot_api
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -164,7 +166,12 @@ class OptionsFlowMixin(_Base):
                 sk = self.config_entry.data.get(CONF_SECRET_KEY)
                 if ak and sk:
                     session = async_get_clientsession(self.hass)
-                    api = IoTApiClient(session, ak, sk)
+                    api = IoTApiClient(
+                        session,
+                        ak,
+                        sk,
+                        base_url=entry_iot_api_base(self.config_entry.data),
+                    )
                     try:
                         raw = await api.get_device_list()
                         if raw:
@@ -388,17 +395,23 @@ class OptionsFlowMixin(_Base):
 
             if access_key and secret_key:
                 session = async_get_clientsession(self.hass)
-                api = IoTApiClient(session, access_key, secret_key)
                 try:
-                    devices = await api.get_device_list()
-                    if devices is not None:
+                    # The certification is the call that tells a refusal
+                    # from no answer, and it finds the host the keys live on.
+                    res = await resolve_iot_api(
+                        session, access_key, secret_key, client_cls=IoTApiClient
+                    )
+                    if res.credentials is not None:
                         return self._save_options(
                             self._pending_mode,
                             self._pending_devices,
                             access_key=access_key,
                             secret_key=secret_key,
+                            iot_api_base=res.base_url,
                         )
-                    errors["base"] = "invalid_auth"
+                    errors["base"] = (
+                        "cannot_connect" if res.unreachable else "invalid_auth"
+                    )
                 except (aiohttp.ClientError, TimeoutError, OSError):
                     errors["base"] = "cannot_connect"
             else:
@@ -470,6 +483,7 @@ class OptionsFlowMixin(_Base):
         user_id: str = "",
         access_key: str = "",
         secret_key: str = "",
+        iot_api_base: str = "",
     ) -> ConfigFlowResult:
         """Persist changes by updating config entry data."""
         existing = {d["sn"]: d for d in self.config_entry.data.get(CONF_DEVICES, [])}
@@ -499,6 +513,9 @@ class OptionsFlowMixin(_Base):
                 new_data[CONF_ACCESS_KEY] = access_key
             if secret_key:
                 new_data[CONF_SECRET_KEY] = secret_key
+            if access_key:
+                # The host belongs to the keys: written with new keys only.
+                store_iot_api_base(new_data, iot_api_base)
             new_data.pop(CONF_EMAIL, None)
             new_data.pop(CONF_PASSWORD, None)
             new_data.pop(CONF_USER_ID, None)

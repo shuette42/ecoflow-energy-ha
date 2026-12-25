@@ -21,7 +21,33 @@ DEFAULT_MAX_RECONNECT_DELAY = 60
 DEFAULT_COUNTER_RESET_INTERVAL = 300  # 5 min
 
 # IoT Developer API
-IOT_API_BASE = "https://api-e.ecoflow.com"
+IOT_API_BASE = "https://api-e.ecoflow.com"  # Europe, unchanged default
+IOT_API_BASE_AMERICAS = "https://api-a.ecoflow.com"
+IOT_API_BASE_GLOBAL = "https://api.ecoflow.com"
+# The Developer API hosts a key may live on, in probe order. Europe first, so
+# an existing European key costs no extra request. The only hosts the
+# integration ever probes, stores or reads back from a config entry (#890, #8).
+IOT_API_BASES: tuple[str, ...] = (
+    IOT_API_BASE,
+    IOT_API_BASE_AMERICAS,
+    IOT_API_BASE_GLOBAL,
+)
+
+
+def normalize_iot_api_base(value: object) -> str:
+    """Return the allowlisted Developer API host ``value`` names, else Europe.
+
+    Accepts only an exact member of ``IOT_API_BASES`` after stripping
+    whitespace, a trailing slash and lower-casing. Anything else (None, a
+    non-string, another scheme, a path, a foreign host) returns
+    ``IOT_API_BASE``: a stored value can never send the keys anywhere else.
+    """
+    if not isinstance(value, str):
+        return IOT_API_BASE
+    candidate = value.strip().lower().rstrip("/")
+    return candidate if candidate in IOT_API_BASES else IOT_API_BASE
+
+
 IOT_CERT_PATH = "/iot-open/sign/certification"
 IOT_DEVICE_LIST_PATH = "/iot-open/sign/device/list"
 IOT_QUOTA_PATH = "/iot-open/sign/device/quota"
