@@ -63,7 +63,7 @@ POWERSTREAM_DEVICE = {
 
 def _host_factory(
     accepting: set[str],
-    unreachable: set[str] = frozenset(),  # type: ignore[assignment]
+    unreachable: set[str] | frozenset[str] = frozenset(),
     devices: list[dict[str, Any]] | None = None,
 ):
     """A stand-in for `IoTApiClient` whose answer depends on its host.

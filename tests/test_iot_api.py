@@ -642,6 +642,17 @@ class TestResolveIoTApi:
         assert res.unreachable is False
 
     @pytest.mark.asyncio
+    async def test_first_probe_works_within_60s_of_host_boot(self, monkeypatch):
+        """A newly booted host (monotonic < 60 s) must not rate-limit fresh probes."""
+        monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+        session = _host_session(self._answers(_REFUSE, _ACCEPT, _ACCEPT))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.credentials == _CREDS
+        assert res.base_url == IOT_API_BASE_AMERICAS
+        assert res.unreachable is False
+        assert session.calls == [IOT_API_BASE, IOT_API_BASE_AMERICAS]
+
+    @pytest.mark.asyncio
     async def test_one_silent_host_makes_it_unreachable(self, caplog):
         caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
         session = _host_session(self._answers(_REFUSE, _TIMEOUT, _REFUSE))
@@ -651,7 +662,21 @@ class TestResolveIoTApi:
         assert res.base_url == IOT_API_BASE_GLOBAL
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
         assert len(warnings) == 1
-        assert "answered" in warnings[0].getMessage()
+        message = warnings[0].getMessage()
+        assert "could not complete" in message
+        assert IOT_API_BASE_AMERICAS in message
+        assert "no EcoFlow Developer API host answered" not in message
+
+    @pytest.mark.asyncio
+    async def test_all_silent_hosts_warn_no_host_answered(self, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        session = _host_session(self._answers(_TIMEOUT, _TIMEOUT, _TIMEOUT))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.credentials is None
+        assert res.unreachable is True
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "no EcoFlow Developer API host answered" in warnings[0].getMessage()
 
     @pytest.mark.asyncio
     async def test_three_refusals_warn_once(self, caplog):

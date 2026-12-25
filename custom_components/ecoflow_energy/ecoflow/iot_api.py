@@ -77,7 +77,7 @@ class IoTApiClient:
         self._base_url = base_url.rstrip("/")
 
         self._cached: _Credentials | None = None
-        self._last_fetch_ts: float = 0.0
+        self._last_fetch_ts: float | None = None
         self._failing_class: str | None = None
         self._unreachable: bool = False
 
@@ -175,7 +175,11 @@ class IoTApiClient:
         an auth failure must not be answered from the stale cache).
         """
         now = time.monotonic()
-        if not force and (now - self._last_fetch_ts) < IOT_MIN_FETCH_INTERVAL_S:
+        if (
+            not force
+            and self._last_fetch_ts is not None
+            and (now - self._last_fetch_ts) < IOT_MIN_FETCH_INTERVAL_S
+        ):
             _LOGGER.debug(
                 "IoT API: rate-limited - next fetch in %.0f s",
                 IOT_MIN_FETCH_INTERVAL_S - (now - self._last_fetch_ts),
@@ -281,7 +285,7 @@ async def resolve_iot_api(
         )
         return IoTApiResolution(client, None, IOT_API_BASE, False)
 
-    unreachable = False
+    unreachable_hosts: list[str] = []
     for base_url in IOT_API_BASES:
         client = client_cls(
             session,
@@ -297,7 +301,8 @@ async def resolve_iot_api(
             return IoTApiResolution(client, creds, base_url, False)
         # Identity, not truthiness: only a real True counts as no answer.
         no_answer = client.unreachable is True
-        unreachable = unreachable or no_answer
+        if no_answer:
+            unreachable_hosts.append(base_url)
         _LOGGER.debug(
             "IoT API: %s gave no credentials (%s)",
             base_url,
@@ -305,8 +310,18 @@ async def resolve_iot_api(
         )
 
     hosts = ", ".join(IOT_API_BASES)
+    unreachable = bool(unreachable_hosts)
     if unreachable:
-        _LOGGER.warning("IoT API: no EcoFlow Developer API host answered (%s)", hosts)
+        if len(unreachable_hosts) == len(IOT_API_BASES):
+            _LOGGER.warning(
+                "IoT API: no EcoFlow Developer API host answered (%s)", hosts
+            )
+        else:
+            _LOGGER.warning(
+                "IoT API: could not complete Developer API key check,"
+                " no answer from %s",
+                ", ".join(unreachable_hosts),
+            )
     else:
         _LOGGER.warning(
             "IoT API: Developer API keys refused by every EcoFlow host (%s)", hosts
