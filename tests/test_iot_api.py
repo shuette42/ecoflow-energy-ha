@@ -529,3 +529,186 @@ class TestDeviceList:
         session.get = MagicMock(side_effect=aiohttp.ClientError("timeout"))
         result = await client.get_device_list()
         assert result is None
+
+
+# ===========================================================================
+# Developer API host allowlist and resolver (#890, #8)
+# ===========================================================================
+
+from ecoflow_energy.ecoflow.const import (  # noqa: E402
+    IOT_API_BASE,
+    IOT_API_BASE_AMERICAS,
+    IOT_API_BASE_GLOBAL,
+    IOT_API_BASES,
+    normalize_iot_api_base,
+)
+from ecoflow_energy.ecoflow.iot_api import resolve_iot_api  # noqa: E402
+
+_CREDS = {"certificateAccount": "user", "certificatePassword": "pass"}
+_ACCEPT = "accept"
+_REFUSE = "refuse"
+_TIMEOUT = "timeout"
+
+
+def _host_session(answers: dict[str, str]) -> MagicMock:
+    """A session whose answer depends on the host the request goes to."""
+    session = MagicMock()
+    session.calls = []
+
+    def get(url, **_kwargs):
+        host = next(h for h in IOT_API_BASES if url.startswith(h + "/"))
+        session.calls.append(host)
+        answer = answers[host]
+        if answer == _TIMEOUT:
+            raise TimeoutError()
+        if answer == _REFUSE:
+            return _mock_response({"code": "1001", "data": None})
+        return _mock_response({"code": "0", "data": _CREDS})
+
+    session.get = MagicMock(side_effect=get)
+    return session
+
+
+class TestIoTApiHosts:
+    def test_probe_order_starts_in_europe(self):
+        assert IOT_API_BASES == (
+            "https://api-e.ecoflow.com",
+            "https://api-a.ecoflow.com",
+            "https://api.ecoflow.com",
+        )
+        assert IOT_API_BASES[0] == IOT_API_BASE
+
+    @pytest.mark.parametrize("member", IOT_API_BASES)
+    @pytest.mark.parametrize(
+        "spelling",
+        [lambda m: m, lambda m: m + "/", lambda m: m.upper(), lambda m: f"  {m}  "],
+    )
+    def test_members_normalize_to_themselves(self, member, spelling):
+        assert normalize_iot_api_base(spelling(member)) == member
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            123,
+            "",
+            "http://api-a.ecoflow.com",
+            "https://api-a.ecoflow.com/x",
+            "https://evil.example",
+        ],
+    )
+    def test_anything_else_reads_as_europe(self, value):
+        assert normalize_iot_api_base(value) == IOT_API_BASE
+
+
+class TestResolveIoTApi:
+    @staticmethod
+    def _answers(eu, us, gl):
+        return {IOT_API_BASE: eu, IOT_API_BASE_AMERICAS: us, IOT_API_BASE_GLOBAL: gl}
+
+    @pytest.mark.asyncio
+    async def test_european_key_costs_one_request(self):
+        session = _host_session(self._answers(_ACCEPT, _ACCEPT, _ACCEPT))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.credentials == _CREDS
+        assert res.base_url == IOT_API_BASE
+        assert res.client._base_url == IOT_API_BASE
+        assert res.unreachable is False
+        assert session.calls == [IOT_API_BASE]
+
+    @pytest.mark.asyncio
+    async def test_americas_key_after_a_european_refusal(self, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        session = _host_session(self._answers(_REFUSE, _ACCEPT, _ACCEPT))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.credentials == _CREDS
+        assert res.base_url == IOT_API_BASE_AMERICAS
+        assert res.client._base_url == IOT_API_BASE_AMERICAS
+        assert session.calls == [IOT_API_BASE, IOT_API_BASE_AMERICAS]
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+    @pytest.mark.asyncio
+    async def test_global_key_after_two_refusals(self):
+        session = _host_session(self._answers(_REFUSE, _REFUSE, _ACCEPT))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.base_url == IOT_API_BASE_GLOBAL
+        assert res.credentials == _CREDS
+
+    @pytest.mark.asyncio
+    async def test_european_timeout_then_americas(self):
+        session = _host_session(self._answers(_TIMEOUT, _ACCEPT, _ACCEPT))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.base_url == IOT_API_BASE_AMERICAS
+        assert res.unreachable is False
+
+    @pytest.mark.asyncio
+    async def test_one_silent_host_makes_it_unreachable(self, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        session = _host_session(self._answers(_REFUSE, _TIMEOUT, _REFUSE))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.credentials is None
+        assert res.unreachable is True
+        assert res.base_url == IOT_API_BASE_GLOBAL
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "answered" in warnings[0].getMessage()
+
+    @pytest.mark.asyncio
+    async def test_three_refusals_warn_once(self, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        session = _host_session(self._answers(_REFUSE, _REFUSE, _REFUSE))
+        res = await resolve_iot_api(session, "test_ak", "test_sk")
+        assert res.credentials is None
+        assert res.unreachable is False
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert "refused" in message
+        assert "test_ak" not in message and "test_sk" not in message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("keys", [("", "test_sk"), ("test_ak", "")])
+    async def test_empty_key_makes_no_request(self, keys, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        session = _host_session(self._answers(_ACCEPT, _ACCEPT, _ACCEPT))
+        res = await resolve_iot_api(session, *keys)
+        assert res.credentials is None
+        assert res.base_url == IOT_API_BASE
+        assert res.unreachable is False
+        assert session.calls == []
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+    @pytest.mark.asyncio
+    async def test_a_mock_unreachable_attribute_is_not_no_answer(self):
+        """Only a real True counts: a bare mock attribute stays a refusal."""
+        client = MagicMock()
+        client.get_mqtt_credentials = AsyncMock(return_value=None)
+        res = await resolve_iot_api(
+            MagicMock(), "test_ak", "test_sk", client_cls=lambda *a, **k: client
+        )
+        assert res.credentials is None
+        assert res.unreachable is False
+
+
+class TestProbeLogging:
+    @pytest.mark.asyncio
+    async def test_a_probe_client_logs_a_refusal_at_debug(self, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        session = MagicMock()
+        session.get = MagicMock(
+            return_value=_mock_response({"code": "1001", "data": None})
+        )
+        client = IoTApiClient(session, "test_ak", "test_sk", log_failures=False)
+        assert await client.get_mqtt_credentials() is None
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+        assert any("refused" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_a_runtime_client_still_warns(self, caplog):
+        caplog.set_level("DEBUG", logger="ecoflow_energy.ecoflow.iot_api")
+        client, session = _make_client()
+        session.get = MagicMock(
+            return_value=_mock_response({"code": "1001", "data": None})
+        )
+        assert await client.get_mqtt_credentials() is None
+        assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1

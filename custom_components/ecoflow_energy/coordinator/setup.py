@@ -26,6 +26,7 @@ from ..const import (
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_STREAM,
     HTTP_FALLBACK_INTERVAL_S,
+    entry_iot_api_base,
     raw_capture_window_open,
 )
 from ..ecoflow.broker import broker_from_credentials
@@ -175,13 +176,17 @@ class SetupMixin(_Base):
             self._entry.async_start_reauth(self.hass)
             return
 
-        self._iot_api = IoTApiClient(session, access_key, secret_key)
+        # The host the keys were accepted by at setup, Europe when none is
+        # stored. Every later request reuses these two clients.
+        base_url = entry_iot_api_base(self._entry.data)
+        self._iot_api = IoTApiClient(session, access_key, secret_key, base_url=base_url)
 
         self._http_client = EcoFlowHTTPQuota(
             session,
             access_key,
             secret_key,
             self.device_sn,
+            base_url=base_url,
         )
 
         # Standard Mode: HTTP polling is the primary data source.

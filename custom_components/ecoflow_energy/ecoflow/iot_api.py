@@ -12,12 +12,14 @@ import hmac
 import logging
 import random
 import time
-from typing import Any
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import aiohttp
 
 from .const import (
     IOT_API_BASE,
+    IOT_API_BASES,
     IOT_CERT_PATH,
     IOT_DEVICE_LIST_PATH,
     IOT_MIN_FETCH_INTERVAL_S,
@@ -65,8 +67,11 @@ class IoTApiClient:
         access_key: str,
         secret_key: str,
         base_url: str = IOT_API_BASE,
+        *,
+        log_failures: bool = True,
     ) -> None:
         self._session = session
+        self._log_failures = log_failures
         self._access_key = access_key
         self._secret_key = secret_key
         self._base_url = base_url.rstrip("/")
@@ -227,9 +232,83 @@ class IoTApiClient:
         minute would only be noise. A refusal that turns into an unreachable
         server (or the other way round) is a different outage and is warned
         once again. A success clears the class.
+
+        A client built with ``log_failures=False`` (a host probe) logs every
+        failure at DEBUG: its caller decides what the user sees.
         """
+        if not self._log_failures:
+            self._failing_class = failure
+            _LOGGER.debug(msg, *args)
+            return
         if self._failing_class == failure:
             _LOGGER.debug(msg, *args)
             return
         self._failing_class = failure
         _LOGGER.warning(msg, *args)
+
+
+class IoTApiResolution(NamedTuple):
+    """Outcome of finding the Developer API host that holds a key pair."""
+
+    client: IoTApiClient  # bound to the host that answered, else the last one tried
+    credentials: _Credentials | None
+    base_url: str  # the host `client` is bound to
+    unreachable: bool  # no credentials and at least one host gave no usable answer
+
+
+async def resolve_iot_api(
+    session: aiohttp.ClientSession,
+    access_key: str,
+    secret_key: str,
+    *,
+    client_cls: Callable[..., IoTApiClient] = IoTApiClient,
+) -> IoTApiResolution:
+    """Find the Developer API host that accepts a key pair.
+
+    Tries every host in ``IOT_API_BASES`` in order and stops at the first one
+    that hands out MQTT credentials, so a European key costs one request. A
+    refusal from one host proves nothing while another host stayed silent:
+    ``unreachable`` is True when no host accepted and at least one gave no
+    usable answer. Nothing is caught here, exceptions reach the caller.
+    """
+    if not access_key or not secret_key:
+        client = client_cls(
+            session,
+            access_key,
+            secret_key,
+            base_url=IOT_API_BASE,
+            log_failures=False,
+        )
+        return IoTApiResolution(client, None, IOT_API_BASE, False)
+
+    unreachable = False
+    for base_url in IOT_API_BASES:
+        client = client_cls(
+            session,
+            access_key,
+            secret_key,
+            base_url=base_url,
+            log_failures=False,
+        )
+        creds = await client.get_mqtt_credentials()
+        if creds is not None:
+            if base_url != IOT_API_BASE:
+                _LOGGER.debug("IoT API: Developer keys accepted by %s", base_url)
+            return IoTApiResolution(client, creds, base_url, False)
+        # Identity, not truthiness: only a real True counts as no answer.
+        no_answer = client.unreachable is True
+        unreachable = unreachable or no_answer
+        _LOGGER.debug(
+            "IoT API: %s gave no credentials (%s)",
+            base_url,
+            "no answer" if no_answer else "refused",
+        )
+
+    hosts = ", ".join(IOT_API_BASES)
+    if unreachable:
+        _LOGGER.warning("IoT API: no EcoFlow Developer API host answered (%s)", hosts)
+    else:
+        _LOGGER.warning(
+            "IoT API: Developer API keys refused by every EcoFlow host (%s)", hosts
+        )
+    return IoTApiResolution(client, None, base_url, unreachable)

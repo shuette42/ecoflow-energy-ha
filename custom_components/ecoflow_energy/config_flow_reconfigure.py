@@ -39,9 +39,10 @@ from .const import (
     DEVICE_TYPE_POWEROCEAN,
     MODE_ENHANCED,
     MODE_LOCAL,
+    store_iot_api_base,
 )
 from .ecoflow.enhanced_auth import enhanced_login
-from .ecoflow.iot_api import IoTApiClient
+from .ecoflow.iot_api import IoTApiClient, resolve_iot_api
 from .ecoflow.modbus_local import MODBUS_DEFAULT_PORT
 
 _LOGGER = logging.getLogger(__name__)
@@ -229,21 +230,25 @@ class ReconfigureFlowMixin(_Base):
             secret_key = user_input[CONF_SECRET_KEY].strip()
 
             session = async_get_clientsession(self.hass)
-            api = IoTApiClient(session, access_key, secret_key)
-
             try:
-                creds = await api.get_mqtt_credentials()
-                if creds is None:
-                    errors["base"] = "invalid_auth"
+                res = await resolve_iot_api(
+                    session, access_key, secret_key, client_cls=IoTApiClient
+                )
+                if res.credentials is None:
+                    errors["base"] = (
+                        "cannot_connect" if res.unreachable else "invalid_auth"
+                    )
                 else:
                     if reconfigure_entry.data.get(CONF_MODE) == MODE_ENHANCED:
                         self._access_key = access_key
                         self._secret_key = secret_key
+                        self._iot_api_base = res.base_url
                         return await self.async_step_reconfigure_enhanced()
 
                     new_data = dict(reconfigure_entry.data)
                     new_data[CONF_ACCESS_KEY] = access_key
                     new_data[CONF_SECRET_KEY] = secret_key
+                    store_iot_api_base(new_data, res.base_url)
                     return update_and_reload(
                         self,
                         reconfigure_entry,
@@ -296,6 +301,7 @@ class ReconfigureFlowMixin(_Base):
                         new_data = dict(reconfigure_entry.data)
                         new_data[CONF_ACCESS_KEY] = self._access_key
                         new_data[CONF_SECRET_KEY] = self._secret_key
+                        store_iot_api_base(new_data, self._iot_api_base)
                         new_data[CONF_EMAIL] = email
                         new_data[CONF_PASSWORD] = password
                         new_data[CONF_USER_ID] = login_result["user_id"]

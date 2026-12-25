@@ -40,6 +40,7 @@ from .const import (
     MODE_LOCAL,
     RAW_FRAME_BUNDLE_MAX_BYTES,
     RAW_FRAME_MAX_BYTES,
+    entry_iot_api_base,
     raw_capture_window_open,
 )
 from .coordinator import EcoFlowDeviceCoordinator, modbus_link
@@ -403,6 +404,13 @@ async def async_get_config_entry_diagnostics(
             "auth_method": entry.data.get(CONF_AUTH_METHOD, AUTH_METHOD_DEVELOPER),
             "mode": entry.data.get(CONF_MODE, "standard"),
             "device_count": len(entry.data.get(CONF_DEVICES, [])),
+            # The public Developer API host the keys talk to, never a key.
+            "iot_api_base": (
+                entry_iot_api_base(entry.data)
+                if entry.data.get(CONF_AUTH_METHOD, AUTH_METHOD_DEVELOPER)
+                != AUTH_METHOD_APP
+                else None
+            ),
             "access_key": REDACTED,
             "secret_key": REDACTED,
             "email": REDACTED,
@@ -631,7 +639,13 @@ async def _skipped_devices_diagnostics(
         # leaving it two branches back.
         if sn and session is not None and access_key and secret_key:
             try:
-                client = EcoFlowHTTPQuota(session, access_key, secret_key, sn)
+                client = EcoFlowHTTPQuota(
+                    session,
+                    access_key,
+                    secret_key,
+                    sn,
+                    base_url=entry_iot_api_base(entry.data),
+                )
                 response = await client.get_quota_all(diagnostic=True)
             except Exception:  # noqa: BLE001
                 # A skipped-device quota fetch failing is expected and not
