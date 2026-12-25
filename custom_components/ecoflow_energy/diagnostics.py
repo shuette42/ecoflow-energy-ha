@@ -102,6 +102,10 @@ _HEX_BYTES_RE = re.compile(r"(?:[0-9a-f]{2}){15,}")
 # does that. No such value is on file; a test pins it.
 _BASE64_MIN_LEN = 20
 _BASE64_SHAPE_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+# Shortest byte-int list that can spell a serial matching `_SERIAL_RE`
+# (`[A-Z0-9]{15,}`). Lists shorter than this (e.g. `hwEdition`, `cellTemp`,
+# `icoBytes`) reject in O(1) without inspecting elements.
+_BYTE_LIST_SERIAL_MIN_LEN = 15
 
 
 def _looks_like_base64(value: str) -> bool:
@@ -148,6 +152,42 @@ def _decode_base64_serial(value: str) -> str | None:
     except UnicodeDecodeError:
         return None
     if not _SERIAL_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _decode_byte_list_serial(
+    values: list[Any] | tuple[Any, ...],
+) -> str | None:
+    """Return the serial ``values`` encodes as ASCII byte ints, or ``None``.
+
+    Ordered gates, cheapest first:
+    1. Length floor (15 bytes, matching ``_SERIAL_RE``) rejects short lists.
+    2. Strict byte check (``type(item) is int and 0 <= item <= 255``) rejects
+       booleans (``bool`` is a subclass of ``int``), floats, strings, ``None``,
+       nested containers, and out-of-range integers such as mV cell voltages.
+    3. Strip trailing NUL (``0``) padding and re-check the 15-byte floor so
+       all-NUL buffers and short zero-padded values stay untouched.
+    4. Strict ASCII decode rejects high-bit bytes.
+    5. Anchored ``_SERIAL_RE.fullmatch`` ensures the whole non-NUL buffer is
+       one serial (no leading/embedded NUL, punctuation, or lowercase).
+    6. Blank placeholder guard (``set(text) == {"0"}``) preserves all-``"0"``
+       unset pack serials (``[48] * 16``, with or without trailing NULs).
+    """
+    if len(values) < _BYTE_LIST_SERIAL_MIN_LEN:
+        return None
+    if not all(type(item) is int and 0 <= item <= 255 for item in values):
+        return None
+    raw = bytes(values).rstrip(b"\x00")
+    if len(raw) < _BYTE_LIST_SERIAL_MIN_LEN:
+        return None
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    if not _SERIAL_RE.fullmatch(text):
+        return None
+    if set(text) == {"0"}:
         return None
     return text
 
@@ -231,6 +271,15 @@ _ENERGY_NOTE = (
 _ENERGY_TOTAL_DIGITS = 6
 
 
+def _alias_serial(serial: str, aliases: dict[str, str]) -> str:
+    """Return the stable placeholder for ``serial`` within one redaction pass."""
+    if serial not in aliases:
+        aliases[serial] = (
+            REDACTED if not aliases else f"**REDACTED-{len(aliases) + 1}**"
+        )
+    return aliases[serial]
+
+
 def _redact_serials(
     value: Any,
     aliases: dict[str, str] | None = None,
@@ -238,10 +287,12 @@ def _redact_serials(
 ) -> Any:
     """Redact values that look like EcoFlow serial numbers.
 
-    Recurses into dict and list values so nested quota structures (e.g.
+    Recurses into dict, list, and tuple values so nested quota structures (e.g.
     ``powGetAcOutList``) cannot smuggle a serial past redaction. Over-redaction
     of long alphanumeric tokens is accepted by design: a diagnostics dump must
-    never leak a device serial.
+    never leak a device serial. Lists and plain tuples of ASCII byte integers
+    that spell a serial (such as ``*.packSn``) are redacted with the same
+    per-pass alias mapping as plain strings and base64-encoded serials.
 
     Dictionary **keys** are redacted as well. The PowerOcean quota addresses
     battery packs by serial in the key itself (``bp_addr.<SN>``), so redacting
@@ -267,14 +318,6 @@ def _redact_serials(
     if aliases is None:
         aliases = {}
     if isinstance(value, str):
-
-        def _alias(serial: str) -> str:
-            if serial not in aliases:
-                aliases[serial] = (
-                    REDACTED if not aliases else f"**REDACTED-{len(aliases) + 1}**"
-                )
-            return aliases[serial]
-
         # Before the base64 test: a hex string is also valid base64 alphabet.
         masked_hex = _mask_hex_serials(value)
         if masked_hex is not None:
@@ -282,9 +325,11 @@ def _redact_serials(
 
         decoded_serial = _decode_base64_serial(value)
         if decoded_serial is not None:
-            return _alias(decoded_serial)
+            return _alias_serial(decoded_serial, aliases)
 
-        return _SERIAL_RE.sub(lambda match: _alias(match.group(0)), value)
+        return _SERIAL_RE.sub(
+            lambda match: _alias_serial(match.group(0), aliases), value
+        )
     if isinstance(value, dict):
         redacted: dict[Any, Any] = {}
         for key, item in value.items():
@@ -304,14 +349,15 @@ def _redact_serials(
                 redacted_item = _mask_serial_tails(redacted_item, tails)
             redacted[redacted_key] = redacted_item
         return redacted
-    if isinstance(value, tuple):
+    if isinstance(value, tuple) and hasattr(value, "_asdict"):
         # A NamedTuple (a grouped charge task member) keeps its field names so
         # the dump stays readable; any other tuple reads like a list. Both
         # come out as JSON types.
-        if hasattr(value, "_asdict"):
-            return _redact_serials(value._asdict(), aliases, tails)
-        return [_redact_serials(item, aliases, tails) for item in value]
-    if isinstance(value, list):
+        return _redact_serials(value._asdict(), aliases, tails)
+    if isinstance(value, (list, tuple)):
+        decoded_serial = _decode_byte_list_serial(value)
+        if decoded_serial is not None:
+            return _alias_serial(decoded_serial, aliases)
         return [_redact_serials(item, aliases, tails) for item in value]
     return value
 
@@ -886,8 +932,9 @@ def _device_diagnostics(coordinator: EcoFlowDeviceCoordinator) -> dict[str, Any]
     # existing mappings and reveal keys still to be added. For PowerOcean this
     # is also the only way to see what an attached accessory contributes, since
     # accessories report through the PowerOcean quota instead of as devices of
-    # their own. For the DELTA Pro the snapshot already leaves out the battery
-    # pack serial (`*.packSn`), which the string redaction cannot see.
+    # their own. For the DELTA Pro the snapshot also drops the battery pack
+    # serial (`*.packSn`) at capture time as defense in depth alongside the
+    # general byte-list redaction.
     if coordinator.device_type in (
         DEVICE_TYPE_DELTA3,
         DEVICE_TYPE_STREAM,
