@@ -126,7 +126,7 @@
       "no_devices": "Nie znaleziono urządzeń. Upewnij się, że urządzenia są powiązane w aplikacji EcoFlow.",
       "enhanced_login_failed": "Logowanie w trybie Enhanced nie powiodło się. Sprawdź adres e-mail i hasło do aplikacji EcoFlow.",
       "enhanced_decrypt_failed": "Odszyfrowanie danych logowania trybu Enhanced nie powiodło się.",
-      "powerstream_requires_standard": "PowerStream wymaga trybu Standard z kluczami Developer API.",
+      "device_requires_standard": "To urządzenie wymaga trybu Standard z kluczami Developer API.",
       "device_requires_enhanced": "To urządzenie wymaga trybu Enhanced z Twoim kontem EcoFlow.",
       "unknown": "Wystąpił nieoczekiwany błąd.",
       "unsupported_device": "To urządzenie nie jest obsługiwanym trójfazowym PowerOcean. Tylko ten model można tu odczytywać przez Modbus.",
@@ -199,7 +199,7 @@
       "enhanced_login_failed": "Logowanie w trybie Enhanced nie powiodło się.",
       "enhanced_decrypt_failed": "Odszyfrowanie danych logowania trybu Enhanced nie powiodło się.",
       "no_devices": "Wybierz co najmniej jedno urządzenie.",
-      "powerstream_requires_standard": "PowerStream wymaga trybu Standard z kluczami Developer API.",
+      "device_requires_standard": "To urządzenie wymaga trybu Standard z kluczami Developer API.",
       "device_requires_enhanced": "To urządzenie wymaga trybu Enhanced z Twoim kontem EcoFlow.",
       "unknown": "Wystąpił nieoczekiwany błąd.",
       "device_in_other_entry": "Wybrane urządzenie jest już skonfigurowane w innym wpisie EcoFlow Energy, na przykład we wpisie Local. Odznacz je, aby kontynuować."
@@ -3053,6 +3053,33 @@
       },
       "port_priority_dc_cutoff_soc": {
         "name": "Poziom odcięcia DC"
+      },
+      "ac_cfg_out_vol_v": {
+        "name": "Napięcie wyjściowe AC (ustawienie)"
+      },
+      "ac_cfg_out_freq_hz": {
+        "name": "Częstotliwość wyjściowa AC (ustawienie)"
+      },
+      "generator_start_soc_pct": {
+        "name": "SoC uruchomienia Smart Generator"
+      },
+      "generator_stop_soc_pct": {
+        "name": "SoC zatrzymania Smart Generator"
+      },
+      "car_input_current_a": {
+        "name": "Prąd wejściowy samochodowy"
+      },
+      "screen_brightness_pct": {
+        "name": "Jasność ekranu"
+      },
+      "screen_timeout_s": {
+        "name": "Limit czasu ekranu"
+      },
+      "unit_timeout_min": {
+        "name": "Limit czasu urządzenia"
+      },
+      "ac_timeout_min": {
+        "name": "Limit czasu AC"
       }
     },
     "binary_sensor": {
@@ -3346,6 +3373,15 @@
       },
       "port_priority_dc_limited": {
         "name": "DC niekrytyczne"
+      },
+      "ac_xboost": {
+        "name": "X-Boost"
+      },
+      "ac_auto_on": {
+        "name": "AC zawsze włączone"
+      },
+      "beep_enabled": {
+        "name": "Sygnał dźwiękowy"
       }
     },
     "switch": {

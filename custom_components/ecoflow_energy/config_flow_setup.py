@@ -41,7 +41,6 @@ from .const import (
     CONF_USER_ID,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_POWEROCEAN,
-    DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
     MODE_ENHANCED,
@@ -50,6 +49,7 @@ from .const import (
     get_device_name,
     get_device_type,
     requires_enhanced_mode,
+    requires_standard_mode,
     store_iot_api_base,
 )
 from .coordinator.modbus_link import read_setup_blocks
@@ -180,7 +180,7 @@ def _device_label(device: dict[str, Any]) -> str:
     sn_short = short_serial(sn)
     status = "" if device.get("online", 0) else " (offline)"
     status += unsupported_suffix(device.get("device_type"))
-    if device.get("device_type") == DEVICE_TYPE_POWERSTREAM:
+    if requires_standard_mode(device.get("device_type")):
         status += " - requires Standard Mode"
     elif requires_enhanced_mode(device.get("device_type"), sn):
         status += " - requires Enhanced Mode"
@@ -570,17 +570,16 @@ class SetupFlowMixin(_Base):
                     return self.async_abort(reason="already_configured")
                 errors["base"] = "no_devices"
             elif self._auth_type == AUTH_METHOD_APP and any(
-                d["sn"] in selected_sns
-                and d.get("device_type") == DEVICE_TYPE_POWERSTREAM
+                d["sn"] in selected_sns and requires_standard_mode(d.get("device_type"))
                 for d in self._devices
             ):
-                errors["base"] = "powerstream_requires_standard"
+                errors["base"] = "device_requires_standard"
             elif self._auth_type != AUTH_METHOD_APP and any(
                 d["sn"] in selected_sns
                 and requires_enhanced_mode(d.get("device_type"), d["sn"])
                 for d in self._devices
             ):
-                # The mirror of the PowerStream case. These devices report
+                # The mirror of the Standard-only case. These devices report
                 # on the app channel only, so a developer-key entry would
                 # set one up and then never receive a reading.
                 errors["base"] = "device_requires_enhanced"
@@ -629,10 +628,11 @@ class SetupFlowMixin(_Base):
                             for sn in device_options
                             if sn not in held_elsewhere
                             and not (
-                                next(d for d in self._devices if d["sn"] == sn).get(
-                                    "device_type"
+                                requires_standard_mode(
+                                    next(d for d in self._devices if d["sn"] == sn).get(
+                                        "device_type"
+                                    )
                                 )
-                                == DEVICE_TYPE_POWERSTREAM
                                 if self._auth_type == AUTH_METHOD_APP
                                 else requires_enhanced_mode(
                                     next(d for d in self._devices if d["sn"] == sn).get(

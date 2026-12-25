@@ -126,7 +126,7 @@
       "no_devices": "Aucun appareil trouvé. Assurez-vous que des appareils sont liés dans l'application EcoFlow.",
       "enhanced_login_failed": "Échec de connexion en mode Enhanced. Vérifiez le courriel et le mot de passe de votre application EcoFlow.",
       "enhanced_decrypt_failed": "Échec du déchiffrement des identifiants du mode Enhanced.",
-      "powerstream_requires_standard": "PowerStream nécessite le mode Standard avec des clés Developer API.",
+      "device_requires_standard": "Cet appareil nécessite le mode Standard avec des clés Developer API.",
       "device_requires_enhanced": "Cet appareil nécessite le mode Enhanced avec votre compte EcoFlow.",
       "unknown": "Une erreur inattendue s'est produite.",
       "unsupported_device": "Cet appareil n'est pas un PowerOcean triphasé pris en charge. Seul ce modèle peut être lu ici via Modbus.",
@@ -199,7 +199,7 @@
       "enhanced_login_failed": "Échec de connexion en mode Enhanced.",
       "enhanced_decrypt_failed": "Échec du déchiffrement des identifiants du mode Enhanced.",
       "no_devices": "Veuillez sélectionner au moins un appareil.",
-      "powerstream_requires_standard": "PowerStream nécessite le mode Standard avec des clés Developer API.",
+      "device_requires_standard": "Cet appareil nécessite le mode Standard avec des clés Developer API.",
       "device_requires_enhanced": "Cet appareil nécessite le mode Enhanced avec votre compte EcoFlow.",
       "unknown": "Une erreur inattendue s'est produite.",
       "device_in_other_entry": "Un appareil sélectionné est déjà configuré dans une autre entrée EcoFlow Energy, par exemple une entrée Local. Désélectionnez-le pour continuer."
@@ -3053,6 +3053,33 @@
       },
       "port_priority_dc_cutoff_soc": {
         "name": "Niveau de coupure DC"
+      },
+      "ac_cfg_out_vol_v": {
+        "name": "Tension de sortie AC (réglage)"
+      },
+      "ac_cfg_out_freq_hz": {
+        "name": "Fréquence de sortie AC (réglage)"
+      },
+      "generator_start_soc_pct": {
+        "name": "SoC de démarrage Smart Generator"
+      },
+      "generator_stop_soc_pct": {
+        "name": "SoC d'arrêt Smart Generator"
+      },
+      "car_input_current_a": {
+        "name": "Courant d'entrée allume-cigare"
+      },
+      "screen_brightness_pct": {
+        "name": "Luminosité de l'écran"
+      },
+      "screen_timeout_s": {
+        "name": "Délai de mise en veille de l'écran"
+      },
+      "unit_timeout_min": {
+        "name": "Délai de mise en veille de l'appareil"
+      },
+      "ac_timeout_min": {
+        "name": "Délai de mise en veille AC"
       }
     },
     "binary_sensor": {
@@ -3346,6 +3373,15 @@
       },
       "port_priority_dc_limited": {
         "name": "DC non essentiel"
+      },
+      "ac_xboost": {
+        "name": "X-Boost"
+      },
+      "ac_auto_on": {
+        "name": "AC toujours activé"
+      },
+      "beep_enabled": {
+        "name": "Bip sonore"
       }
     },
     "switch": {

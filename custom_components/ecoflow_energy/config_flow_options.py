@@ -42,7 +42,6 @@ from .const import (
     CONF_VEHICLE_ENERGY,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_POWERPULSE2,
-    DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_UNKNOWN,
     MODE_ENHANCED,
     MODE_LOCAL,
@@ -53,6 +52,7 @@ from .const import (
     get_device_type,
     raw_capture_window_open,
     requires_enhanced_mode,
+    requires_standard_mode,
     store_iot_api_base,
 )
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
@@ -127,7 +127,7 @@ class OptionsFlowMixin(_Base):
             device_type, short_serial(sn)
         )
         label = f"{name} ({short_serial(sn)}){unsupported_suffix(device_type)}"
-        if device_type == DEVICE_TYPE_POWERSTREAM:
+        if requires_standard_mode(device_type):
             label += " - requires Standard Mode"
         if requires_enhanced_mode(device_type, sn):
             label += " - requires Enhanced Mode"
@@ -234,8 +234,8 @@ class OptionsFlowMixin(_Base):
                     *self._all_devices,
                 )
             }
-            selected_powerstream = any(
-                self._stored_device_type(known_devices, sn) == DEVICE_TYPE_POWERSTREAM
+            selected_standard_only = any(
+                requires_standard_mode(self._stored_device_type(known_devices, sn))
                 for sn in selected_sns
             )
             selected_enhanced_only = any(
@@ -254,11 +254,11 @@ class OptionsFlowMixin(_Base):
                 # Another entry already lists one of these devices. The
                 # entry's own devices are excluded, so keeping them is fine.
                 errors["base"] = "device_in_other_entry"
-            elif new_mode == MODE_ENHANCED and selected_powerstream:
+            elif new_mode == MODE_ENHANCED and selected_standard_only:
                 # Validate before either credential branch and before
-                # changing any pending option. PowerStream has no app-auth
+                # changing any pending option. These devices have no app-auth
                 # data path and must stay on the official Standard API.
-                errors["base"] = "powerstream_requires_standard"
+                errors["base"] = "device_requires_standard"
             elif new_mode != MODE_ENHANCED and selected_enhanced_only:
                 # The mirror of the line above. These devices report on
                 # the app channel only, so they must stay on Enhanced Mode.

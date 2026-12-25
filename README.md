@@ -44,7 +44,7 @@ Switch an outlet or set your backup reserve, depending on your device. The table
 
 Enhanced means you sign in with your EcoFlow account, Standard uses free developer keys, Local needs no account (see "Which connection do I need?" below). Local control was measured on one unit. While Modbus Control is on, the EcoFlow app is locked.
 
-Everything else is read only for now: Stream Micro, PowerStream, Smart Meter, Solar Tracker, OCEAN Pro, Smart Panel 40, Smart Home Panel 2, DELTA Pro Ultra, DELTA 3 Ultra Plus, the RIVER 3 family and the RIVER 2 Max.
+Everything else is read only for now: Stream Micro, PowerStream, Smart Meter, Solar Tracker, OCEAN Pro, Smart Panel 40, Smart Home Panel 2, DELTA Pro, DELTA Pro Ultra, DELTA 3 Ultra Plus, the RIVER 3 family and the RIVER 2 Max.
 
 ## Automate it your way
 
@@ -61,7 +61,7 @@ Home Assistant can use your tariff and the weather in the rules you set. Now it 
 Most likely, if it is on this list. Read only means you can see the values but not change them.
 
 - **Home batteries and inverters:** PowerOcean and PowerOcean Plus, Ocean 2, STREAM AC 5000 and STREAM 5000, the Stream family (AC Pro, Ultra, Ultra X, Pro, Max, AC). Read only: OCEAN Pro, Smart Panel 40, Smart Home Panel 2.
-- **Power stations:** Delta 2 Max, Delta 3 and Delta 3 Max Plus. Read only: DELTA 3 Ultra Plus, DELTA Pro Ultra, RIVER 3 family, RIVER 2 Max. Other Delta models should work with the Delta sensors.
+- **Power stations:** Delta 2 Max, Delta 3 and Delta 3 Max Plus. Read only: DELTA Pro, DELTA 3 Ultra Plus, DELTA Pro Ultra, RIVER 3 family, RIVER 2 Max. Other Delta models such as the Delta 2 and Delta Max should work with the Delta 2 Max sensors.
 - **Plugs, climate and car charging:** Smart Plug, WAVE 3, PowerPulse 2.
 - **Solar and meters, read only:** Stream Micro, PowerStream, Smart Meter, Smart Meter Dual CT, Solar Tracker.
 

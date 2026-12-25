@@ -6,7 +6,7 @@ Full list of all entities created for Delta 2 Max devices (`R351` and `R331` ser
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Delta 2 Max > Entities**.
 
-> **Other Delta models:** Delta Pro, Delta 2, Delta Max, and similar devices should work automatically with this sensor set. Serial numbers starting with R331 use a different command format. The switches use a separate R331 command table, but the number commands use the R351 form and are not confirmed on an R331. According to EcoFlow's R331 documentation, the 12V Port Timeout may change the AC standby time there instead.
+> **Other Delta models:** Delta 2, Delta Max, and similar devices should work automatically with this sensor set. The DELTA Pro has its own read-only sensor set, see [DELTA Pro](delta-pro.md). Serial numbers starting with R331 use a different command format. The switches use a separate R331 command table, but the number commands use the R351 form and are not confirmed on an R331. According to EcoFlow's R331 documentation, the 12V Port Timeout may change the AC standby time there instead.
 
 ---
 

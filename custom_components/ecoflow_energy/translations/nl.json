@@ -126,7 +126,7 @@
       "no_devices": "Geen apparaten gevonden. Zorg dat de apparaten in de EcoFlow-app gekoppeld zijn.",
       "enhanced_login_failed": "Aanmelden in de Enhanced-modus is mislukt. Controleer het e-mailadres en wachtwoord van je EcoFlow-app.",
       "enhanced_decrypt_failed": "Ontsleutelen van de inloggegevens voor de Enhanced-modus is mislukt.",
-      "powerstream_requires_standard": "PowerStream vereist de Standard-modus met Developer API-sleutels.",
+      "device_requires_standard": "Dit apparaat vereist de Standard-modus met Developer API-sleutels.",
       "device_requires_enhanced": "Dit apparaat vereist de Enhanced-modus met je EcoFlow-account.",
       "unknown": "Er is een onverwachte fout opgetreden.",
       "unsupported_device": "Dit apparaat is geen ondersteunde driefasige PowerOcean. Alleen dat model kan hier via Modbus worden uitgelezen.",
@@ -199,7 +199,7 @@
       "enhanced_login_failed": "Aanmelden in de Enhanced-modus is mislukt.",
       "enhanced_decrypt_failed": "Ontsleutelen van de Enhanced-modus-inloggegevens is mislukt.",
       "no_devices": "Selecteer minstens één apparaat.",
-      "powerstream_requires_standard": "PowerStream vereist de Standard-modus met Developer API-sleutels.",
+      "device_requires_standard": "Dit apparaat vereist de Standard-modus met Developer API-sleutels.",
       "device_requires_enhanced": "Dit apparaat vereist de Enhanced-modus met je EcoFlow-account.",
       "unknown": "Er is een onverwachte fout opgetreden.",
       "device_in_other_entry": "Een geselecteerd apparaat is al ingesteld in een ander EcoFlow Energy-item, bijvoorbeeld een Local-item. Deselecteer het om door te gaan."
@@ -3053,6 +3053,33 @@
       },
       "port_priority_dc_cutoff_soc": {
         "name": "DC-afschakelniveau"
+      },
+      "ac_cfg_out_vol_v": {
+        "name": "AC-uitgangsspanning (instelling)"
+      },
+      "ac_cfg_out_freq_hz": {
+        "name": "AC-uitgangsfrequentie (instelling)"
+      },
+      "generator_start_soc_pct": {
+        "name": "Smart Generator start-SoC"
+      },
+      "generator_stop_soc_pct": {
+        "name": "Smart Generator stop-SoC"
+      },
+      "car_input_current_a": {
+        "name": "Auto-ingangsstroom"
+      },
+      "screen_brightness_pct": {
+        "name": "Schermhelderheid"
+      },
+      "screen_timeout_s": {
+        "name": "Scherm-time-out"
+      },
+      "unit_timeout_min": {
+        "name": "Apparaat-time-out"
+      },
+      "ac_timeout_min": {
+        "name": "AC-time-out"
       }
     },
     "binary_sensor": {
@@ -3346,6 +3373,15 @@
       },
       "port_priority_dc_limited": {
         "name": "DC niet-essentieel"
+      },
+      "ac_xboost": {
+        "name": "X-Boost"
+      },
+      "ac_auto_on": {
+        "name": "AC altijd aan"
+      },
+      "beep_enabled": {
+        "name": "Pieptoon"
       }
     },
     "switch": {

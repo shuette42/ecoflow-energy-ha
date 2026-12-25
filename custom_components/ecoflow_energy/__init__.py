@@ -35,17 +35,18 @@ from .const import (
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
-    DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_STREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
     MODE_ENHANCED,
     MODE_LOCAL,
     POWERPULSE1_SN_PREFIX,
+    STANDARD_ONLY_PROBE_ELIGIBLE_TYPES,
     STREAM_MICRO_EXCLUDED_KEYS,
     get_device_type,
     raw_capture_window_open,
     requires_enhanced_mode,
+    requires_standard_mode,
     stream_reserve_floor_offset,
 )
 from .coordinator import EcoFlowDeviceCoordinator
@@ -615,12 +616,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
         device_type = get_device_type(product_name, sn)
         if device_type == DEVICE_TYPE_UNKNOWN:
             device_type = device_info.get("device_type", "")
-        if (
-            entry.data.get(CONF_AUTH_METHOD) == AUTH_METHOD_APP
-            and device_type == DEVICE_TYPE_POWERSTREAM
-        ):
+        if entry.data.get(
+            CONF_AUTH_METHOD
+        ) == AUTH_METHOD_APP and requires_standard_mode(device_type):
+            # No app-channel parser exists for these devices, so an account
+            # sign-in entry would create entities that never fill. A type
+            # whose app channel is unproven keeps the opt-in raw capture,
+            # which is how app-channel support would be learned.
+            label = DEVICE_TYPE_DISPLAY_NAMES.get(device_type, device_type)
             _LOGGER.warning(
-                "Skipping PowerStream %s: this device requires Standard Mode",
+                "Skipping %s %s: this device requires Standard Mode",
+                label,
                 device_log_tag(sn),
             )
             skipped_devices.append(
@@ -628,9 +634,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
                     "sn_prefix": sn[:4],
                     "device_tag": device_log_tag(sn),
                     "sn": sn,
-                    "product_name": product_name or "PowerStream",
-                    "reason": "PowerStream requires Standard Mode",
-                    "probe_eligible": False,
+                    "product_name": product_name or label,
+                    "reason": f"{label} requires Standard Mode",
+                    "probe_eligible": (
+                        device_type in STANDARD_ONLY_PROBE_ELIGIBLE_TYPES
+                    ),
                 }
             )
             continue

@@ -164,6 +164,11 @@ DEVICE_TYPE_OCEAN_PRO = "ocean_pro"
 # are decoded by its own parser (`delta_pro_ultra_proto.py`) rather than a
 # routing entry, and every frame is incremental.
 DEVICE_TYPE_DELTA_PRO_ULTRA = "delta_pro_ultra"
+# DELTA Pro (`DCAB`, #889). Standard Mode only and read-only: mapped from the
+# Developer API quota of two units (one idle, one in AC pass-through).
+# Its `bmsMaster.*` / `ems.*` key set shares little with the Delta 2 Max, so
+# it gets its own parser (`delta_pro_http.py`) rather than a routing entry.
+DEVICE_TYPE_DELTA_PRO = "delta_pro"
 # Smart Home Panel 2 (`HD31`, #464). Enhanced-only and read-only: the frames
 # on record came over the app broker. Its `cmd_func` 12 headers (cmd_id 1
 # for the time-series block, 32 for the push) are decoded by its own parser
@@ -486,6 +491,10 @@ _SN_PREFIX_MAP = {
     # app API reports an empty product name for it, so only the prefix
     # reaches it.
     "HD31": DEVICE_TYPE_SMART_HOME_PANEL_2,
+    # DELTA Pro (#889). The Developer API reports an empty product name for
+    # it, and where a channel does say "DELTA Pro" the "delta" keyword would
+    # land on the Delta 2 Max set, whose keys this unit does not send.
+    "DCAB": DEVICE_TYPE_DELTA_PRO,
 }
 
 _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
@@ -528,6 +537,8 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     # The name the EcoFlow app shows for the unit (owner screenshots on #427).
     "HR51": "OCEAN Pro",
     "Y711": "DELTA Pro Ultra",
+    # The name the EcoFlow app shows for the unit (#889).
+    "DCAB": "DELTA Pro",
     "HD31": "Smart Home Panel 2",
     "HZ31": "Solar Tracker",
     "S02F": "Solar Tracker",
@@ -706,8 +717,8 @@ def get_device_type(product_name: str, sn: str = "") -> str:
     DEVICE_TYPE_POWERSTREAM, DEVICE_TYPE_SMART_METER,
     DEVICE_TYPE_SOLAR_TRACKER, DEVICE_TYPE_WAVE3, DEVICE_TYPE_POWERPULSE2,
     DEVICE_TYPE_OCEAN2, DEVICE_TYPE_SMART_PANEL_40, DEVICE_TYPE_OCEAN_PRO,
-    DEVICE_TYPE_DELTA_PRO_ULTRA, DEVICE_TYPE_SMART_HOME_PANEL_2, or
-    DEVICE_TYPE_UNKNOWN.
+    DEVICE_TYPE_DELTA_PRO_ULTRA, DEVICE_TYPE_DELTA_PRO,
+    DEVICE_TYPE_SMART_HOME_PANEL_2, or DEVICE_TYPE_UNKNOWN.
 
     The Smart Meter, the Solar Tracker, the WAVE 3 and the PowerPulse 2 have
     no keyword of their own: all four are reached by their serial prefix
@@ -724,6 +735,10 @@ def get_device_type(product_name: str, sn: str = "") -> str:
 
     The Smart Home Panel 2 is reached by its prefix only: the app API
     reports an empty product name for it, so no keyword is involved.
+
+    The DELTA Pro is reached by its prefix too: the Developer API reports an
+    empty product name for it (#889), and the name "DELTA Pro" would match
+    the "delta" keyword and land on the Delta 2 Max set.
     """
     # The prefix is exact evidence, the product name a substring guess, so
     # the prefix wins. Every prefix mapped before this ordering existed
