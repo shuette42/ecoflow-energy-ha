@@ -17,6 +17,7 @@ from typing import Any, Literal, Protocol
 from .ecoflow.const import (  # noqa: E402
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_DELTA_PRO_ULTRA,
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_OCEAN_PRO,
@@ -642,6 +643,7 @@ DEVICE_TYPE_DISPLAY_NAMES: dict[str, str] = {
     DEVICE_TYPE_SMART_PANEL_40: "OCEAN Smart Electrical Panel 40",
     DEVICE_TYPE_OCEAN_PRO: "OCEAN Pro",
     DEVICE_TYPE_DELTA_PRO_ULTRA: "DELTA Pro Ultra",
+    DEVICE_TYPE_DELTA_PRO: "DELTA Pro",
     DEVICE_TYPE_SMART_HOME_PANEL_2: "Smart Home Panel 2",
 }
 
@@ -682,6 +684,22 @@ def requires_enhanced_mode(device_type: str | None, sn: str | None) -> bool:
         device_type in ENHANCED_ONLY_DEVICE_TYPES
         or (sn or "")[:4].upper() in ENHANCED_ONLY_SN_PREFIXES
     )
+
+
+# Device types that report through the Developer API only: no app-channel parser exists,
+# so an account sign-in entry would set one up and never receive a reading.
+STANDARD_ONLY_DEVICE_TYPES: frozenset[str] = frozenset(
+    {DEVICE_TYPE_POWERSTREAM, DEVICE_TYPE_DELTA_PRO}
+)
+# Standard-only types whose app channel is unproven rather than absent: in an account
+# sign-in entry they are still skipped, but the opt-in raw capture may probe them, which
+# is how app-channel support would be learned (#889).
+STANDARD_ONLY_PROBE_ELIGIBLE_TYPES: frozenset[str] = frozenset({DEVICE_TYPE_DELTA_PRO})
+
+
+def requires_standard_mode(device_type: str | None) -> bool:
+    """True when an account sign-in entry must not set this device up."""
+    return device_type in STANDARD_ONLY_DEVICE_TYPES
 
 
 # Delta write/profile variants.
@@ -10969,6 +10987,492 @@ for _pack in range(1, DELTAPROULTRA_MAX_PACKS + 1):
     DELTAPROULTRA_SENSORS.extend(_build_delta_pro_ultra_pack_sensors(_pack))
 
 
+# DELTA Pro (`DCAB`, #889). Standard Mode only and read-only. Built from two
+# owners' units, one idle and one in AC pass-through, checked against the
+# EcoFlow app. Readings shared with the Delta 2 Max (or another named set)
+# keep that definition's unit, device class, state class, icon, precision
+# and default; the settings the unit reports back are diagnostic readings
+# without a state class. The battery readings describe the master pack only.
+DELTAPRO_SENSORS: list[EcoFlowSensorDef] = [
+    # --- Battery ---
+    EcoFlowSensorDef(
+        "soc",
+        "SoC",
+        "%",
+        "battery",
+        "measurement",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "bms_precise_soc",
+        "Precise SoC",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery-sync",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "ems_precise_soc",
+        "EMS Precise SoC",
+        "%",
+        None,
+        "measurement",
+        "mdi:monitor",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "bms_soh_pct",
+        "Battery SoH",
+        "%",
+        None,
+        "measurement",
+        "mdi:battery-heart-variant",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "bms_cycles",
+        "Battery Cycles",
+        None,
+        None,
+        "total_increasing",
+        "mdi:counter",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "batt_voltage_v",
+        "Battery Voltage",
+        "V",
+        "voltage",
+        "measurement",
+        "mdi:flash-triangle",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "batt_current_a",
+        "Battery Current",
+        "A",
+        "current",
+        "measurement",
+        "mdi:current-dc",
+        suggested_display_precision=2,
+    ),
+    EcoFlowSensorDef(
+        "batt_temp_c",
+        "Battery Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "batt_max_cell_temp_c",
+        "Max Cell Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-high",
+        suggested_display_precision=1,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_min_cell_temp_c",
+        "Min Cell Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-low",
+        suggested_display_precision=1,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_max_cell_vol_mv",
+        "Max Cell Voltage",
+        "mV",
+        "voltage",
+        "measurement",
+        "mdi:flash-triangle-outline",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_min_cell_vol_mv",
+        "Min Cell Voltage",
+        "mV",
+        "voltage",
+        "measurement",
+        "mdi:flash-triangle-outline",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "bms_cell_vol_diff_mv",
+        "Battery Cell Voltage Spread",
+        "mV",
+        "voltage",
+        "measurement",
+        "mdi:arrow-expand-vertical",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "bms_max_mos_temp_c",
+        "Battery Max MOSFET Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-alert",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "bms_min_mos_temp_c",
+        "Battery Min MOSFET Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer-alert",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_remain_cap_mah",
+        "Remaining Capacity",
+        "mAh",
+        None,
+        "measurement",
+        "mdi:battery-50",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_full_cap_mah",
+        "Full Capacity",
+        "mAh",
+        None,
+        "measurement",
+        "mdi:battery",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "batt_design_cap_mah",
+        "Design Capacity",
+        "mAh",
+        None,
+        "measurement",
+        "mdi:battery",
+        "diagnostic",
+        suggested_display_precision=0,
+        disabled_by_default=True,
+    ),
+    EcoFlowSensorDef(
+        "remain_time_min",
+        "Remaining Time",
+        "min",
+        "duration",
+        "measurement",
+        "mdi:timer-sand",
+        suggested_display_precision=0,
+    ),
+    # --- Power ---
+    EcoFlowSensorDef(
+        "watts_in_sum",
+        "Input Total",
+        "W",
+        "power",
+        "measurement",
+        "mdi:flash",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "watts_out_sum",
+        "Output Total",
+        "W",
+        "power",
+        "measurement",
+        "mdi:flash",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "ac_in_w",
+        "AC Input",
+        "W",
+        "power",
+        "measurement",
+        "mdi:power-plug",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "ac_out_w",
+        "AC Output",
+        "W",
+        "power",
+        "measurement",
+        "mdi:power-plug-outline",
+        suggested_display_precision=0,
+    ),
+    # --- AC input / output ---
+    EcoFlowSensorDef(
+        "ac_in_vol_v",
+        "AC Input Voltage",
+        "V",
+        "voltage",
+        "measurement",
+        "mdi:sine-wave",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "ac_in_freq_hz",
+        "AC Input Frequency",
+        "Hz",
+        "frequency",
+        "measurement",
+        "mdi:sine-wave",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "ac_out_vol_v",
+        "AC Output Voltage",
+        "V",
+        "voltage",
+        "measurement",
+        "mdi:sine-wave",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "ac_out_amp_a",
+        "AC Output Current",
+        "A",
+        "current",
+        "measurement",
+        "mdi:current-ac",
+        suggested_display_precision=2,
+    ),
+    EcoFlowSensorDef(
+        "ac_out_freq_hz",
+        "AC Output Frequency",
+        "Hz",
+        "frequency",
+        "measurement",
+        "mdi:sine-wave",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "ac_cfg_out_vol_v",
+        "AC Output Voltage Setting",
+        "V",
+        "voltage",
+        None,
+        "mdi:sine-wave",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "ac_cfg_out_freq_hz",
+        "AC Output Frequency Setting",
+        "Hz",
+        "frequency",
+        None,
+        "mdi:sine-wave",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    # --- Temperatures ---
+    EcoFlowSensorDef(
+        "inv_out_temp_c",
+        "Inverter Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        suggested_display_precision=1,
+    ),
+    EcoFlowSensorDef(
+        "mppt_temp_c",
+        "MPPT Temp",
+        "\u00b0C",
+        "temperature",
+        "measurement",
+        "mdi:thermometer",
+        suggested_display_precision=1,
+    ),
+    # --- Settings, read back only ---
+    EcoFlowSensorDef(
+        "max_charge_soc_pct",
+        "Max Charge SoC",
+        "%",
+        None,
+        None,
+        "mdi:battery-charging-high",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "min_discharge_soc_pct",
+        "Min Discharge SoC",
+        "%",
+        None,
+        None,
+        "mdi:battery-arrow-down",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "backup_reserve_pct",
+        "Backup Reserve",
+        "%",
+        None,
+        None,
+        "mdi:battery-lock",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "ac_charge_power_limit_w",
+        "AC Charge Power Limit",
+        "W",
+        "power",
+        None,
+        "mdi:lightning-bolt",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "generator_start_soc_pct",
+        "Smart Generator Start SoC",
+        "%",
+        None,
+        None,
+        "mdi:engine",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "generator_stop_soc_pct",
+        "Smart Generator Stop SoC",
+        "%",
+        None,
+        None,
+        "mdi:engine-off",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "car_input_current_a",
+        "Car Input Current",
+        "A",
+        "current",
+        None,
+        "mdi:car-electric",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "screen_brightness_pct",
+        "Screen Brightness",
+        "%",
+        None,
+        None,
+        "mdi:brightness-6",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    # 0 means never, for all three timeouts below.
+    EcoFlowSensorDef(
+        "screen_timeout_s",
+        "Screen Timeout",
+        "s",
+        "duration",
+        None,
+        "mdi:monitor-off",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "unit_timeout_min",
+        "Unit Timeout",
+        "min",
+        "duration",
+        None,
+        "mdi:timer-off-outline",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    EcoFlowSensorDef(
+        "ac_timeout_min",
+        "AC Timeout",
+        "min",
+        "duration",
+        None,
+        "mdi:timer-off-outline",
+        "diagnostic",
+        suggested_display_precision=0,
+    ),
+    # --- Energy Dashboard (integrated from ac_in_w / ac_out_w) ---
+    EcoFlowSensorDef(
+        "ac_in_energy_kwh",
+        "AC Input Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:power-plug",
+        suggested_display_precision=2,
+    ),
+    EcoFlowSensorDef(
+        "ac_out_energy_kwh",
+        "AC Output Energy",
+        "kWh",
+        "energy",
+        "total_increasing",
+        "mdi:power-plug-outline",
+        suggested_display_precision=2,
+    ),
+]
+
+DELTAPRO_BINARY_SENSORS: list[EcoFlowBinarySensorDef] = [
+    EcoFlowBinarySensorDef("ac_enabled", "AC Enabled", "power", "mdi:power-plug"),
+    EcoFlowBinarySensorDef(
+        "ac_xboost",
+        "X-Boost",
+        None,
+        "mdi:lightning-bolt",
+        entity_category="diagnostic",
+    ),
+    EcoFlowBinarySensorDef("dc_out_enabled", "DC Output Enabled", "power", "mdi:flash"),
+    EcoFlowBinarySensorDef(
+        "car_12v_enabled", "12V Enabled", "power", "mdi:car-battery"
+    ),
+    EcoFlowBinarySensorDef(
+        "ac_auto_on",
+        "AC Always On",
+        None,
+        "mdi:power-plug",
+        entity_category="diagnostic",
+    ),
+    EcoFlowBinarySensorDef(
+        "backup_reserve_enabled",
+        "Backup Reserve",
+        None,
+        entity_category="diagnostic",
+    ),
+    EcoFlowBinarySensorDef(
+        "beep_enabled",
+        "Beeper",
+        None,
+        "mdi:volume-high",
+        entity_category="diagnostic",
+    ),
+]
+
+
 # Smart Home Panel 2 (`HD31`). Enhanced mode only and read-only. The panel
 # pushes incrementally, so the coordinator's merge keeps the readings a push
 # leaves out. Its twelve circuits come from the Smart Panel 40's builder (same
@@ -11686,6 +12190,15 @@ DELTA_POWER_TO_ENERGY: dict[str, str] = {
 }
 
 DELTA_ENERGY_FROM_API: list[tuple[str, str]] = []
+
+# DELTA Pro: both inputs are confirmed watts (#889). No solar energy (the
+# solar input is not mapped), no battery energy and no device counters.
+DELTAPRO_POWER_TO_ENERGY: dict[str, str] = {
+    "ac_in_w": "ac_in_energy_kwh",
+    "ac_out_w": "ac_out_energy_kwh",
+}
+
+DELTAPRO_ENERGY_FROM_API: list[tuple[str, str]] = []
 
 # The Delta 3 HTTP quota exposes no native energy counters, so these kWh
 # sensors are integrated from the live power keys. pow_out_sum_w is the

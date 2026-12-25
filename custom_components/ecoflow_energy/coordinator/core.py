@@ -36,8 +36,11 @@ from ..const import (
     DELTA3_POWER_TO_ENERGY,
     DELTA_ENERGY_FROM_API,
     DELTA_POWER_TO_ENERGY,
+    DELTAPRO_ENERGY_FROM_API,
+    DELTAPRO_POWER_TO_ENERGY,
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_OCEAN_PRO,
@@ -623,6 +626,10 @@ class EcoFlowDeviceCoordinator(
         elif self.device_type == DEVICE_TYPE_DELTA3:
             self._power_to_energy = DELTA3_POWER_TO_ENERGY
             self._energy_from_api = DELTA3_ENERGY_FROM_API
+        elif self.device_type == DEVICE_TYPE_DELTA_PRO:
+            # AC input and output only: no solar or battery power is mapped.
+            self._power_to_energy = DELTAPRO_POWER_TO_ENERGY
+            self._energy_from_api = DELTAPRO_ENERGY_FROM_API
         elif self.device_type == DEVICE_TYPE_SMARTPLUG:
             self._power_to_energy = SMARTPLUG_POWER_TO_ENERGY
             self._energy_from_api = SMARTPLUG_ENERGY_FROM_API

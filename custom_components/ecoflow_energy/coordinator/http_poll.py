@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from ..const import (
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_SMARTPLUG,
@@ -18,6 +19,10 @@ from ..const import (
 from ..ecoflow.firmware import extract_firmware_versions
 from ..ecoflow.parsers.delta3_http import parse_delta3_http_quota
 from ..ecoflow.parsers.delta_http import parse_delta_http_quota
+from ..ecoflow.parsers.delta_pro_http import (
+    delta_pro_raw_snapshot,
+    parse_delta_pro_http_quota,
+)
 from ..ecoflow.parsers.powerocean_http import parse_powerocean_http_quota
 from ..ecoflow.parsers.powerstream_http import parse_powerstream_quota
 from ..ecoflow.parsers.smartplug import parse_smartplug_http_quota
@@ -205,6 +210,14 @@ class HttpPollMixin(_Base):
             self._raw_quota = dict(raw)
             self._raw_quota_captured_at = time.monotonic()
             parsed = parse_powerstream_quota(raw)
+        elif self.device_type == DEVICE_TYPE_DELTA_PRO:
+            # Keep the raw snapshot for diagnostics, minus the battery pack
+            # serial the string redaction cannot see. The field map rests on
+            # two units without solar, USB or 12 V load, and a dump from a
+            # unit using those ports is what settles the unmapped keys (#889).
+            self._raw_quota = delta_pro_raw_snapshot(raw)
+            self._raw_quota_captured_at = time.monotonic()
+            parsed = parse_delta_pro_http_quota(raw)
         else:
             parsed = raw
         # Resolve the Stream unit/system SoC sources before merging, just as

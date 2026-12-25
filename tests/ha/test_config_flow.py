@@ -180,7 +180,7 @@ class TestPowerStreamModeBoundary:
         assert result["type"] is FlowResultType.FORM
         errors = result["errors"]
         assert errors is not None
-        assert errors["base"] == "powerstream_requires_standard"
+        assert errors["base"] == "device_requires_standard"
 
     async def test_app_auth_options_reject_before_entry_mutation(
         self, hass: HomeAssistant
@@ -226,7 +226,7 @@ class TestPowerStreamModeBoundary:
         assert result["type"] is FlowResultType.FORM
         errors = result["errors"]
         assert errors is not None
-        assert errors["base"] == "powerstream_requires_standard"
+        assert errors["base"] == "device_requires_standard"
         assert entry.data == before
 
     async def test_options_stored_fallback_keeps_standard_mode_hint(
@@ -264,6 +264,113 @@ class TestPowerStreamModeBoundary:
                 "label": "PowerStream (HW51...0001) - requires Standard Mode",
             }
         ]
+
+
+DELTA_PRO_DEVICE = {
+    "sn": "DCABTEST00000001",
+    "name": "",
+    "product_name": "",
+    "device_type": "delta_pro",
+    "online": 1,
+}
+
+
+class TestDeltaProModeBoundary:
+    """The DELTA Pro reports through the Developer API only (#889)."""
+
+    async def test_app_flow_shows_but_does_not_preselect_the_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await _advance_app_flow_with_enhanced_only_device(
+            hass, DELTA_PRO_DEVICE
+        )
+
+        marker = _device_marker(result)
+        options = result["data_schema"].schema[marker].config["options"]
+        assert any(
+            option["value"] == DELTA_PRO_DEVICE["sn"]
+            and "requires Standard Mode" in option["label"]
+            for option in options
+        )
+        assert marker.default() == ["HJ31TEST00000001"]
+
+    async def test_app_flow_rejects_explicit_selection(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await _advance_app_flow_with_enhanced_only_device(
+            hass, DELTA_PRO_DEVICE
+        )
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_DEVICES: [DELTA_PRO_DEVICE["sn"]]}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "device_requires_standard"}
+
+    async def test_developer_flow_preselects_and_accepts_the_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Negative control: the guard must not fire with developer keys.
+
+        The label marker is not part of this control: like the PowerStream
+        one it states which mode the device needs, whichever mode the flow
+        is in. What it must not say is "not supported".
+        """
+        result = await _advance_developer_flow_with_enhanced_only_device(
+            hass, DELTA_PRO_DEVICE
+        )
+
+        marker = _device_marker(result)
+        assert DELTA_PRO_DEVICE["sn"] in marker.default()
+        options = result["data_schema"].schema[marker].config["options"]
+        label = next(
+            option["label"]
+            for option in options
+            if option["value"] == DELTA_PRO_DEVICE["sn"]
+        )
+        assert label.startswith("DELTA Pro (")
+        assert "not supported" not in label
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_DEVICES: [DELTA_PRO_DEVICE["sn"]]}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    async def test_app_auth_options_reject_before_entry_mutation(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "secret",
+                CONF_USER_ID: "uid123",
+                CONF_DEVICES: [DELTA_PRO_DEVICE],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        before = dict(entry.data)
+
+        with patch(
+            "custom_components.ecoflow_energy.config_flow_options."
+            "_async_fetch_app_devices",
+            new_callable=AsyncMock,
+            return_value=[DELTA_PRO_DEVICE],
+        ):
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {CONF_MODE: MODE_ENHANCED, CONF_DEVICES: [DELTA_PRO_DEVICE["sn"]]},
+            )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "device_requires_standard"}
+        assert entry.data == before
 
 
 SMART_METER_DEVICE = {
@@ -3697,7 +3804,7 @@ class TestOptionsKeepStoredDevicesSelectable:
         result = await self._submit_enhanced(hass, entry, [_PLUG_KEEP_772])
 
         assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "powerstream_requires_standard"}
+        assert result["errors"] == {"base": "device_requires_standard"}
         assert entry.data == before
 
     async def test_listed_device_is_validated_by_its_fresh_record(

@@ -135,6 +135,7 @@ FAMILY_TO_FILE: dict[str, str] = {
     "CMSCORE": "smart-panel-40.md",
     "OCEANPRO": "ocean-pro.md",
     "DELTAPROULTRA": "delta-pro-ultra.md",
+    "DELTAPRO": "delta-pro.md",
     "SMARTHOMEPANEL2": "smart-home-panel-2.md",
     # The sensors that exist only in a PowerOcean Local (Modbus/TCP) entry
     # share the PowerOcean page: one device, one page. A file may therefore
@@ -1266,6 +1267,7 @@ _ENTITY_REFERENCE_SIMPLE_DEVICES: tuple[tuple[str, str, str], ...] = (
     ("Smart Meter", const.DEVICE_TYPE_SMART_METER, "BK21XXXXXXXXXXXX"),
     ("Smart Meter Dual CT", const.DEVICE_TYPE_SMART_METER, "ES81XXXXXXXXXXXX"),
     ("Solar Tracker", const.DEVICE_TYPE_SOLAR_TRACKER, "HZ31XXXXXXXXXXXX"),
+    ("DELTA Pro", const.DEVICE_TYPE_DELTA_PRO, "DCABTEST00000001"),
 )
 
 

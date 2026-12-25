@@ -21,6 +21,7 @@ from ..const import (
     CONF_USER_ID,
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_SMARTPLUG,
@@ -190,8 +191,8 @@ class SetupMixin(_Base):
         )
 
         # Standard Mode: HTTP polling is the primary data source.
-        # MQTT is for SET commands only - except Delta, Smart Plug, Stream
-        # and PowerStream, which also subscribe to the IoT MQTT /quota topic
+        # MQTT is for SET commands only - except Delta, DELTA Pro, Smart Plug,
+        # Stream and PowerStream, which also subscribe to the IoT MQTT /quota topic
         # for real-time push alongside HTTP polling. A subscription that
         # stays silent costs nothing here: with developer keys the HTTP poll
         # is the primary source and a stale MQTT only keeps it running.
@@ -219,6 +220,7 @@ class SetupMixin(_Base):
         return self.device_type in (
             DEVICE_TYPE_DELTA,
             DEVICE_TYPE_DELTA3,
+            DEVICE_TYPE_DELTA_PRO,
             DEVICE_TYPE_POWERSTREAM,
             DEVICE_TYPE_SMARTPLUG,
             DEVICE_TYPE_STREAM,

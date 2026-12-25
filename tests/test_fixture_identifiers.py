@@ -264,10 +264,15 @@ def _frame_leaks(frames: list[tuple[str, str, dict]], name: str) -> list[str]:
 # base64 characters). Masks (`XXXX...`), plain words and tags with `_` or `-`
 # fail the digit-and-letter rule or the alphabet. The six int lists are the
 # `pd.icoBytes` icon bitmaps in `usb_a_ports_frames.json` (14 ints each), a
-# named exception rather than a longer floor.
+# named exception rather than a longer floor. A list made only of 48 (the
+# character "0", 16 of them) is an empty battery pack serial in the two
+# DELTA Pro quotas (`bmsMaster.packSn`, #889): it carries no identifier and no
+# frame. It is exempt by content, not by name, so a pack serial that does
+# spell something still fails here.
 _MIN_BASE64_CHARS = 24
 _MIN_INT_LIST = 12
 _INT_LISTS_NOT_FRAMES = frozenset({"icoBytes"})
+_BLANK_SERIAL_BYTE = ord("0")
 _ZERO_X_HEX = re.compile(r"0[xX](?:[0-9a-fA-F]{2}){12,}")
 _SEPARATED_HEX = re.compile(r"(?:[0-9a-fA-F]{2}[ :,\-]){11,}[0-9a-fA-F]{2}")
 _ODD_HEX = re.compile(r"[0-9a-fA-F]{25,}")
@@ -304,7 +309,12 @@ def _foreign_encodings(payload: object, path: str = "$") -> list[tuple[str, str]
         is_ints = len(payload) >= _MIN_INT_LIST and all(
             type(item) is int and 0 <= item <= 255 for item in payload
         )
-        if is_ints and path.rsplit(".", 1)[-1] not in _INT_LISTS_NOT_FRAMES:
+        blank = all(item == _BLANK_SERIAL_BYTE for item in payload)
+        if (
+            is_ints
+            and not blank
+            and path.rsplit(".", 1)[-1] not in _INT_LISTS_NOT_FRAMES
+        ):
             found.append((path, "list of byte ints"))
         for index, value in enumerate(payload):
             found.extend(_foreign_encodings(value, f"{path}[{index}]"))
@@ -760,6 +770,16 @@ def test_the_known_icon_byte_lists_are_the_only_int_list_exception() -> None:
     assert _foreign_encodings({"pd": {"icoBytes": ints}}) == []
     assert _foreign_encodings({"pd": {"payload": ints}}) == [
         ("$.pd.payload", "list of byte ints")
+    ]
+
+
+def test_a_blank_pack_serial_is_excused_by_content_only() -> None:
+    """Sixteen "0" characters are no serial; one other character makes it one."""
+    blank = [48] * 16
+    spelled = [48] * 15 + [65]
+    assert _foreign_encodings({"bmsMaster": {"packSn": blank}}) == []
+    assert _foreign_encodings({"bmsMaster": {"packSn": spelled}}) == [
+        ("$.bmsMaster.packSn", "list of byte ints")
     ]
 
 

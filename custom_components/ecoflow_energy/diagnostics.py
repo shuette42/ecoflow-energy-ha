@@ -32,6 +32,7 @@ from .const import (
     DATA_DEVICE_PROBES,
     DATA_SKIPPED_DEVICES,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_STREAM,
@@ -885,12 +886,14 @@ def _device_diagnostics(coordinator: EcoFlowDeviceCoordinator) -> dict[str, Any]
     # existing mappings and reveal keys still to be added. For PowerOcean this
     # is also the only way to see what an attached accessory contributes, since
     # accessories report through the PowerOcean quota instead of as devices of
-    # their own.
+    # their own. For the DELTA Pro the snapshot already leaves out the battery
+    # pack serial (`*.packSn`), which the string redaction cannot see.
     if coordinator.device_type in (
         DEVICE_TYPE_DELTA3,
         DEVICE_TYPE_STREAM,
         DEVICE_TYPE_POWEROCEAN,
         DEVICE_TYPE_POWERSTREAM,
+        DEVICE_TYPE_DELTA_PRO,
     ):
         raw_quota = coordinator.raw_quota
         raw_age_s: float | None = None

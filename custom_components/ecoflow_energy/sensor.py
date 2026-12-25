@@ -30,9 +30,11 @@ from .const import (
     DELTA2MAX_SENSORS,
     DELTA3_NUMBERS,
     DELTA3_SENSORS,
+    DELTAPRO_SENSORS,
     DELTAPROULTRA_SENSORS,
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_DELTA_PRO_ULTRA,
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_OCEAN_PRO,
@@ -659,6 +661,8 @@ def _get_sensor_defs(device_type: str) -> list[EcoFlowSensorDef]:
         return OCEANPRO_SENSORS
     if device_type == DEVICE_TYPE_DELTA_PRO_ULTRA:
         return DELTAPROULTRA_SENSORS
+    if device_type == DEVICE_TYPE_DELTA_PRO:
+        return DELTAPRO_SENSORS
     if device_type == DEVICE_TYPE_SMART_HOME_PANEL_2:
         return SMARTHOMEPANEL2_SENSORS
     return []
