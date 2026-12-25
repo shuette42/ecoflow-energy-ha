@@ -1479,14 +1479,40 @@ class TestByteListSerials:
             pack_sn: list[int]
             soc: int
 
+        # Fifteen ASCII-byte fields: fails if the byte-list branch runs ahead
+        # of the NamedTuple `_asdict` branch and collapses the row to an alias.
+        class _WideAsciiRow(NamedTuple):
+            f0: int
+            f1: int
+            f2: int
+            f3: int
+            f4: int
+            f5: int
+            f6: int
+            f7: int
+            f8: int
+            f9: int
+            f10: int
+            f11: int
+            f12: int
+            f13: int
+            f14: int
+
         serial_tuple = tuple(self._to_bytes(self.SERIAL_A))
         non_serial_tuple = (48, 49, "ok")
         named = _PackRow(pack_sn=self._to_bytes(self.SERIAL_A), soc=80)
+        wide_named = _WideAsciiRow(*self._to_bytes(self.SERIAL_15))
 
         assert _redact_serials({"pack": serial_tuple}) == {"pack": REDACTED}
         assert _redact_serials({"meta": non_serial_tuple}) == {"meta": [48, 49, "ok"]}
         assert _redact_serials({"row": named}) == {
             "row": {"pack_sn": REDACTED, "soc": 80}
+        }
+        assert _redact_serials({"wide": wide_named}) == {
+            "wide": {
+                f"f{idx}": code
+                for idx, code in enumerate(self._to_bytes(self.SERIAL_15))
+            }
         }
 
     @pytest.mark.parametrize(
@@ -1494,7 +1520,11 @@ class TestByteListSerials:
         [
             pytest.param([True] * 16, id="bool_true"),
             pytest.param([False] * 16, id="bool_false"),
-            pytest.param([65] * 15 + [True], id="mixed_int_bool"),
+            pytest.param([65] * 15 + [True], id="mixed_int_bool_true"),
+            pytest.param(
+                [ord(c) for c in "DCABTEST00000001"] + [False],
+                id="serial_followed_by_bool_false",
+            ),
             pytest.param([-1] * 16, id="negative_int"),
             pytest.param([256] * 16, id="int_above_255"),
             pytest.param([65.0] * 16, id="floats"),
