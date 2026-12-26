@@ -943,6 +943,14 @@ EXCLUDE_FROM_ORPHAN: tuple[Exclusion, ...] = (
     ),
     Exclusion(
         "STREAM",
+        "numbers",
+        re.compile(r"^Scheduled Discharge Task N Power$"),
+        "one number per discharge task of a Stream Ultra, created from the "
+        "task list the unit reports (#738), so there is no fixed const.py "
+        "name; N is the unit's task number. Documented in stream.md, 'Numbers'",
+    ),
+    Exclusion(
+        "STREAM",
         "sensors",
         re.compile(r"^PV 1 Energy to PV 4 Energy$"),
         "range notation in '## Sensors - Energy Dashboard' standing for "

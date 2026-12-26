@@ -51,6 +51,7 @@ from .const import (
     supports_ocean2_reserve,
     supports_powerpulse_controls,
     supports_stream_ac5000_controls,
+    supports_stream_task_controls,
 )
 from .coordinator import (
     DeviceValueNotReported,
@@ -79,10 +80,13 @@ from .ecoflow.delta3_commands import (
 )
 from .ecoflow.energy_stream import (
     STREAM_BACKUP_RESERVE_MAX,
+    STREAM_TASK_POWER_MIN_W,
+    STREAM_TASK_POWER_STEP_W,
     powerglow_max_power_w,
     powerpulse_controls,
     stream_backup_reserve_ceiling,
     stream_backup_reserve_floor,
+    stream_task_power_upper_w,
 )
 from .ecoflow.parsers.smartplug import (
     build_plug_brightness_payload,
@@ -105,6 +109,9 @@ from .entity import (
     reading_reported,
     stream_is_main,
     stream_reserve_bk_main,
+    stream_task,
+    stream_task_unique_id,
+    watch_stream_tasks,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,6 +212,24 @@ async def async_setup_entry(
 
         if pending:
             _watch_for_accessory(entry, coordinator, pending, async_add_entities)
+
+        if (
+            coordinator.device_type == DEVICE_TYPE_STREAM
+            and supports_stream_task_controls(coordinator.device_sn)
+            and coordinator.enhanced_mode
+        ):
+            entities.extend(
+                watch_stream_tasks(
+                    entry,
+                    coordinator,
+                    async_add_entities,
+                    domain="number",
+                    suffix="power",
+                    factory=EcoFlowStreamTaskPowerNumber,
+                    kinds=frozenset({"discharge"}),
+                    main_only=True,
+                )
+            )
 
     async_add_entities(entities)
 
@@ -1365,6 +1390,114 @@ class EcoFlowLocalNumber(
     def _handle_coordinator_update(self) -> None:
         """Handle a poll or a confirmed write."""
         self._write_state_if_changed(self.native_value)
+
+
+class EcoFlowStreamTaskPowerNumber(
+    EcoFlowWriteGateMixin,
+    CoordinatorEntity[EcoFlowDeviceCoordinator],
+    NumberEntity,
+):
+    """The power of one Stream Ultra discharge task (#738, Discussion #864).
+
+    Follows the task's switch: created on the unit that reports `main`,
+    unavailable on any other role or while the list is unknown, and removed
+    once the task leaves the list (`watch_stream_tasks`). The value is the
+    task's entry in `scheduled_tasks`, also one outside the steps offered here.
+    """
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:battery-arrow-down"
+    _attr_translation_key = "scheduled_discharge_task_power"
+    _attr_native_unit_of_measurement = "W"
+    _attr_native_min_value = float(STREAM_TASK_POWER_MIN_W)
+    _attr_native_step = float(STREAM_TASK_POWER_STEP_W)
+    # A slider snaps to the steps and could not reach a maximum between two.
+    _attr_mode = NumberMode.BOX
+
+    def __init__(
+        self, coordinator: EcoFlowDeviceCoordinator, slot: int, kind: str
+    ) -> None:
+        """Initialize the power of discharge task `slot`."""
+        super().__init__(coordinator)
+        self._slot = slot
+        self._kind = kind
+        self._attr_unique_id = stream_task_unique_id(
+            coordinator.device_sn, slot, kind, "power"
+        )
+        self._attr_translation_placeholders = {"slot": str(slot)}
+        self._optimistic_value: float | None = None
+        self._optimistic_lock_until: float = 0.0
+
+    @property
+    def available(self) -> bool:
+        """Return True while the main unit is reachable and lists this task."""
+        return (
+            self.coordinator.device_available
+            and super().available
+            and stream_is_main(self.coordinator)
+            and stream_task(self.coordinator, self._slot, self._kind) is not None
+        )
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return device info from coordinator."""
+        return self.coordinator.device_info
+
+    @property
+    def native_max_value(self) -> float:
+        """Return the ceiling the unit reports, 800 W until it has."""
+        data = self.coordinator.data or {}
+        return float(
+            stream_task_power_upper_w(
+                as_known_int(data.get("feed_grid_power_max_w")),
+                as_known_int(data.get("feed_grid_safety_power_max_w")),
+            )
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the task's power, the sent one during the lock."""
+        if time.monotonic() < self._optimistic_lock_until:
+            return self._optimistic_value
+        task = stream_task(self.coordinator, self._slot, self._kind)
+        power = as_known_int(task.get("power_w")) if task is not None else None
+        return None if power is None else float(power)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Send the task back with the new power."""
+        if not float(value).is_integer():
+            raise_set_rejected(self.entity_id, "whole numbers only")
+        try:
+            ok = await self.coordinator.async_set_stream_task_power(
+                self._slot, int(value)
+            )
+        except StreamNotMainUnit:
+            raise_set_not_main_unit(self.entity_id)
+        except DeviceValueNotReported:
+            if stream_task(
+                self.coordinator, self._slot, self._kind
+            ) is not None or not isinstance(
+                (self.coordinator.data or {}).get("scheduled_tasks"), list
+            ):
+                raise_set_not_ready(self.entity_id)
+            # The list is known and this task is not in it any more.
+            raise_set_gone(self.entity_id)
+        except ValueError as err:
+            raise_set_rejected(self.entity_id, str(err))
+        if not ok:
+            raise_set_failed(self.entity_id)
+        self._optimistic_value = float(value)
+        self._optimistic_lock_until = time.monotonic() + 5.0
+        self._write_state_always(self._gate_value())
+
+    def _gate_value(self) -> tuple[float | None, float]:
+        """The value plus its upper end, so a new maximum reaches the state."""
+        return self.native_value, self.native_max_value
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._write_state_if_changed(self._gate_value())
 
 
 def _get_number_defs(

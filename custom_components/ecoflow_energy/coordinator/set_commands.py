@@ -85,6 +85,11 @@ STREAM_AC5000_TASK_ENABLED_HOLD_S = 5.0
 # at most a day or two older than that, and an overnight window adds one more.
 STREAM_ONCE_TASK_PAST_DAYS = 3
 
+# How long the entry of a Stream Ultra task write stands in for the unit's
+# report of that task, unless a newer report arrives first (#864). Reports of
+# a write came after 1 to 3 s.
+STREAM_TASK_CARRY_S = 10.0
+
 
 # Linked units report their own task list a few seconds after a grouped write.
 STREAM_GROUPED_CHARGE_HOLD_S = 10.0
@@ -2145,34 +2150,94 @@ class SetCommandsMixin(_Base):
     ) -> bool:
         """Switch one Stream Ultra schedule task on or off from the main unit (#738).
 
-        The entry goes back as the unit last reported it
-        (`stream_task_echo`), with only the on/off flag changed; see
-        `build_stream_task_enabled_payload`. Under this unit's own write
-        lock the role must be `main` right now, the same check as the
-        system limits, so a toggle that queued behind another write is
-        judged by the role of the moment it runs.
+        Only the on/off flag changes; see `_async_write_stream_task` for the
+        checks and what else is refused.
+
+        Raises:
+            StreamOnceTaskDatePassed: switch-on of a once task dated
+                STREAM_ONCE_TASK_PAST_DAYS or more days back; nothing is sent.
+        """
+        from ..ecoflow.energy_stream import build_stream_task_enabled_payload
+
+        def _build(base: bytes, task: dict[str, Any]) -> bytes:
+            if enabled is True:
+                self._refuse_past_once_task(task)
+            return build_stream_task_enabled_payload(
+                base, slot, kind, enabled, self.device_sn
+            )
+
+        return await self._async_write_stream_task(
+            slot, kind, _build, f"stream_{kind}_task_enabled", enabled=enabled
+        )
+
+    async def async_set_stream_task_power(self, slot: int, power_w: int) -> bool:
+        """Set the power of one Stream Ultra discharge task from the main unit (#864).
+
+        Only the watts change; see `_async_write_stream_task` for the checks
+        and what else is refused. A power that is neither a 100 W step nor the
+        ceiling the unit reports raises ValueError; nothing is sent.
+        """
+        from ..ecoflow.energy_stream import (
+            build_stream_task_power_payload,
+            stream_task_power_upper_w,
+        )
+
+        def _build(base: bytes, _task: dict[str, Any]) -> bytes:
+            data = self.data or {}
+            upper_w = stream_task_power_upper_w(
+                as_known_int(data.get("feed_grid_power_max_w")),
+                as_known_int(data.get("feed_grid_safety_power_max_w")),
+            )
+            return build_stream_task_power_payload(
+                base, slot, "discharge", power_w, upper_w, self.device_sn
+            )
+
+        return await self._async_write_stream_task(
+            slot, "discharge", _build, "stream_discharge_task_power", power_w=power_w
+        )
+
+    async def _async_write_stream_task(
+        self,
+        slot: int,
+        kind: str,
+        build: Callable[[bytes, dict[str, Any]], bytes],
+        label: str,
+        *,
+        enabled: bool | None = None,
+        power_w: int | None = None,
+    ) -> bool:
+        """Send one Stream Ultra task back with one of its values changed.
+
+        `build` gets the entry to start from and the decoded task, and returns
+        the frame. The entry is the one the unit last reported
+        (`stream_task_echo`). Under this unit's own write lock the role must
+        be `main` right now, the same check as the system limits, so a change
+        that queued behind another write is judged by the role of the moment
+        it runs.
 
         Nothing is seeded: the task list in the shared data changes only by
-        the unit's own report. The switch holds the sent state for its
-        optimistic lock against the stale report right after the send.
+        the unit's own report. An entry carries the on/off flag and the power
+        together, so a second write before that report would put the first
+        one's old value back. `_stream_task_carry` therefore keeps the entry
+        sent, next to the reported entry it was built on: while that one is
+        still the latest report, the next write starts from the entry sent.
+        Any other report of the task wins at once, an app edit included.
 
         Raises:
             StreamNotMainUnit: Enhanced Mode off, unloading, or the unit does
                 not report `main`.
             DeviceValueNotReported: no decoded task list, or no task with
                 this number and kind in it.
-            StreamOnceTaskDatePassed: switch-on of a once task dated
-                STREAM_ONCE_TASK_PAST_DAYS or more days back; nothing is sent.
-            ValueError: the number is listed twice, or the task is one the
-                builder refuses (run-out or unknown repeat).
+            ValueError: the number is listed twice, or the task or the value
+                is one the builder refuses (run-out or unknown repeat).
         """
-        from ..ecoflow.energy_stream import build_stream_task_enabled_payload
+        from ..ecoflow.energy_stream import build_stream_task_entry
         from ..ecoflow.parsers.stream_proto import STREAM_TASK_ECHO_KEY
 
         async with self._device_config_lock:
             if not self._enhanced_mode or self._shutdown or not stream_is_main(self):
                 _LOGGER.debug(
-                    "Stream task switch refused for %s: not the main unit",
+                    "Stream task write refused for %s: not the main unit",
                     self.device_tag,
                 )
                 raise StreamNotMainUnit(self.device_tag)
@@ -2193,14 +2258,29 @@ class SetCommandsMixin(_Base):
             reported = echoes.get(slot)
             if not isinstance(reported, str):
                 raise DeviceValueNotReported(f"scheduled task {slot} {kind}")
-            if enabled is True:
-                self._refuse_past_once_task(listed[0])
-            payload = build_stream_task_enabled_payload(
-                bytes.fromhex(reported), slot, kind, enabled, self.device_sn
+
+            base = bytes.fromhex(reported)
+            carry = self._stream_task_carry.get(slot)
+            if carry is not None:
+                built_on, entry_sent, deadline = carry
+                if built_on == reported and time.monotonic() < deadline:
+                    base = entry_sent
+                else:
+                    del self._stream_task_carry[slot]
+            payload = build(base, listed[0])
+            entry = build_stream_task_entry(
+                base, slot, kind, enabled=enabled, power_w=power_w
             )
-            return await self.async_send_proto_set_command(
-                payload, label=f"stream_{kind}_task_enabled"
+            if not await self.async_send_proto_set_command(payload, label=label):
+                return False
+            # The reported entry, not `base`: a chained write waits for the
+            # same report as the write before it.
+            self._stream_task_carry[slot] = (
+                reported,
+                entry,
+                time.monotonic() + STREAM_TASK_CARRY_S,
             )
+            return True
 
     @staticmethod
     def _refuse_past_once_task(task: dict[str, Any]) -> None:

@@ -1,0 +1,25 @@
+{
+  "source": "issue #738 diagnostics download of 16 Dec 2026, one Stream Ultra (BK11, main unit) linked with a Stream AC Pro; the power of a weekly discharge task changed from 300 to 400 W in the iOS app. The case holds the task as the BK11 last reported it before the edit (field 584 entry), the app write (254/17), the device acknowledgement (254/18 under the same sequence) and the next report of the task. The integration masked the serial bytes as X.",
+  "cases": [
+    {
+      "written_at": "2026-12-16T07:23:53.141728+00:00",
+      "slot": 1,
+      "kind": "discharge",
+      "enabled": false,
+      "power_w": 400,
+      "seq": 7,
+      "timestamp": 1797405833,
+      "reported_at": "2026-12-16T07:23:34.228048+00:00",
+      "reported_entry": "1002180128004002487e5204fc87c82460ac02",
+      "write": "0a540a1e3089f988d9069a25150a131002180128004002487e5204fc87c8246090031020180220012801380340fe014811501e58017007800103880101ba0103696f73ca011058585858585858585858585858585858",
+      "ack": {
+        "at": "2026-12-16T07:23:53.395484+00:00",
+        "hex": "0a270a0508d30410011002182020012801380340fe0148125005580160017007788270800103880101"
+      },
+      "readback": {
+        "at": "2026-12-16T07:23:54.935929+00:00",
+        "entry": "1002180128004002487e5204fc87c824609003"
+      }
+    }
+  ]
+}

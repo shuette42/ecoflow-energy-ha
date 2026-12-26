@@ -3684,6 +3684,9 @@
       }
     },
     "number": {
+      "scheduled_discharge_task_power": {
+        "name": "Zaplanowane zadanie rozładowania {slot} moc"
+      },
       "ac_charge_speed": {
         "name": "Szybkość ładowania AC"
       },
