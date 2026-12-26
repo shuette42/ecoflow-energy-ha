@@ -942,6 +942,15 @@ EXCLUDE_FROM_ORPHAN: tuple[Exclusion, ...] = (
         "task number. Documented in stream-ac-5000.md, 'Scheduled Task switches'",
     ),
     Exclusion(
+        "OCEAN2",
+        "sensors",
+        re.compile(r"^Backup Reserve$"),
+        "read-only sensor for the variants without the Backup Reserve number "
+        "(RE17, RE42), added per serial by ocean2_reserve_readback_defs() in "
+        "sensor.py rather than listed in OCEAN2_SENSORS; the RE11, RE41 and "
+        "RE43 have the number of the same name instead",
+    ),
+    Exclusion(
         "STREAM",
         "sensors",
         re.compile(r"^PV 1 Energy to PV 4 Energy$"),
@@ -1378,7 +1387,7 @@ def test_readme_delta3_primary_and_footnote_counts_match_const_py():
 _OCEAN2_ENTITY_DOC_PATH = DOCS_DIR / "ocean-2.md"
 _OCEAN2_TOTALS_RE = re.compile(r"\*\*Totals:\*\*\s*(\d+) system sensors")
 _OCEAN2_README_TABLE_RE = re.compile(
-    r"\|\s*\*\*Ocean 2\*\*\s*\|.*?\|\s*(\d+)\s*\+\s*12 per module\s*\|"
+    r"\|\s*\*\*Ocean 2\*\*\s*\|.*?\|\s*(\d+)\s*\+\s*12 per module(?:\s*\([^)]*\))?\s*\|"
 )
 
 

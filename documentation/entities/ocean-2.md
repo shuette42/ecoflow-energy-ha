@@ -2,15 +2,15 @@
 
 Full list of all entities created for the EcoFlow Ocean 2.
 
-**Totals:** 54 system sensors, plus 12 per battery module. 1 number and 1 switch on the `RE11` and `RE41`, 1 number on the `RE43`
+**Totals:** 54 system sensors (55 on the `RE17` and `RE42`, which add a read-only Backup Reserve), plus 12 per battery module. 1 number and 1 switch on the `RE11` and `RE41`, 1 number on the `RE43`
 
 The Ocean 2 reports through the account connection only, so it needs **Enhanced Mode**. The Developer API answers error 1006 for this device, the same position the `J32D`/`J32E` PowerOcean variants are in, so Standard Mode creates no usable entities.
 
 Five serial prefixes, one device: `RE11` for the 10 kW unit, `RE17` for the 12 kW one, `RE41` for the 8 kW single-phase Ocean 2 Plus, `RE43` for the 12 kW single-phase Ocean 2 Plus and `RE42`, a single-phase unit whose power rating is not established here. They differ in power rating and phase count. The inverter and grid phase sensors below read whatever phases a unit actually reports, so a single-phase `RE41`, `RE42` or `RE43` simply leaves Phase B and C empty rather than needing a separate entity set.
 
-`RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone; no frame from an `RE17` exists yet, so if you own one, a note either way is welcome.
+`RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone, and is confirmed on one installation through an owner's diagnostics recording (discussion #892), which showed the Backup Reserve being reported and following the app.
 
-Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE17` and `RE42` have no controls at all.
+Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE17` and `RE42` have no controls at all; they show the Backup Reserve as a read-only sensor.
 
 Battery modules are read as well: 12 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
 
@@ -78,6 +78,7 @@ Work Mode, System State and Control Mode come mostly with the unit's full status
 | Power Saving Mode | - | diagnostic | enabled | `Deep`, `Standard` or `Off`, as set in the app. Read-only, appears once the unit reports it |
 | Power Saving Entry Threshold | W | diagnostic | enabled | The entry power of the power saving setting. Read-only, appears once the unit reports it |
 | Power Saving Exit Threshold | W | diagnostic | enabled | The exit power of the power saving setting. Read-only, appears once the unit reports it |
+| Backup Reserve | % | - | enabled | `RE17` and `RE42` only: the charge level the battery keeps back, as set in the app, read-only. The `RE11`, `RE41` and `RE43` have the Backup Reserve number instead. Appears once the unit reports it |
 
 ---
 

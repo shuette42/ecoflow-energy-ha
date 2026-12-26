@@ -7041,6 +7041,31 @@ def supports_ocean2_reserve(device_sn: str) -> bool:
     return row is not None and row.reserve_floor is not None
 
 
+def ocean2_reserve_readback_defs(device_sn: str) -> list[EcoFlowSensorDef]:
+    """Return a read-only Backup Reserve sensor for a variant without the number.
+
+    The unit reports the Backup Reserve (field 10 of 254/39) whatever the
+    model, but the number is only created where a write is on record
+    (`OCEAN2_CONTROLS`). Elsewhere (the RE17, the RE42) the setting shows as a
+    sensor: nothing is written, and the value can be checked against the app.
+    No state class: a setting, not a measurement. An accessory like the
+    number, so it is created once the unit has reported the value.
+    """
+    if not device_sn or supports_ocean2_reserve(device_sn):
+        return []
+    return [
+        EcoFlowSensorDef(
+            "backup_reserve_pct",
+            "Backup Reserve",
+            "%",
+            icon="mdi:battery-lock",
+            suggested_display_precision=0,
+            enhanced_only=True,
+            accessory=True,
+        )
+    ]
+
+
 def supports_ocean2_storm_guard(device_sn: str) -> bool:
     """Return whether this Ocean 2 variant has a Storm Guard switch."""
     row = ocean2_controls(device_sn)
