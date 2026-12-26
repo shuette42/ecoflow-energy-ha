@@ -1,0 +1,38 @@
+{
+  "note": "EcoFlow Ocean 2 (RE17) 254/39 property pushes from one owner's diagnostics recording of 2026-12-25 (discussion #892): the two pushes that carry the Backup Reserve (field 10) about a second after the EcoFlow app changed it, to 7 % and to 50 %. The second also carries the unit's charge reading (field 92) at 50. The recording had already replaced the device serial with 'XXXXXXXXXXXXXXXX', which stays. Every other byte is as the device sent it. No readable ASCII run of six bytes or more is left in the frames besides the mask. 'capture_index' is the index in the source recording's frame list. Built by a script, never edited by hand.",
+  "serial_mask": "XXXXXXXXXXXXXXXX",
+  "frames": [
+    {
+      "tag": "re17_property_reserve_7",
+      "recording": "re17-backup-reserve",
+      "capture_index": 9,
+      "ts_iso": "2026-12-25T14:47:33.760139+00:00",
+      "role": "property",
+      "kind": "f10_7",
+      "size": 194,
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 39
+        }
+      ],
+      "hex": "0abf010a663a0a0d00005243150000d64250078a0403800107ba050a0d00005c43150000ea42b20705450000e04092013a0a1a0d00d04a451500d04a451801200e2d0000a841350000984138010a1a0d00a04d451500904d451801200e2d0000b841350000a841380210011060182020012801380340fe0148275066580170dfb4c00a78fe01800104c2011058585858585858585858585858585858ca011058585858585858585858585858585858d2011058585858585858585858585858585858"
+    },
+    {
+      "tag": "re17_property_reserve_50",
+      "recording": "re17-backup-reserve",
+      "capture_index": 20,
+      "ts_iso": "2026-12-25T14:47:50.211021+00:00",
+      "role": "property",
+      "kind": "f10_50",
+      "size": 178,
+      "cmds": [
+        {
+          "cmd_func": 254,
+          "cmd_id": 39
+        }
+      ],
+      "hex": "0aaf010a5650328a0403800132ba05140d000067431d0000c24225000006c3350000c242e00532b207054500004842222a1a090a071dead6bcc1300122090a07250e4dd141280172120a07080215b656c1430a07080315205883431060182020012801380340fe014827505658017084b8c00a78fe01800104c2011058585858585858585858585858585858ca011058585858585858585858585858585858d2011058585858585858585858585858585858"
+    }
+  ]
+}

@@ -942,6 +942,15 @@ EXCLUDE_FROM_ORPHAN: tuple[Exclusion, ...] = (
         "task number. Documented in stream-ac-5000.md, 'Scheduled Task switches'",
     ),
     Exclusion(
+        "OCEAN2",
+        "sensors",
+        re.compile(r"^Backup Reserve$"),
+        "read-only sensor for the variants without the Backup Reserve number "
+        "(RE17, RE42), added per serial by ocean2_reserve_readback_defs() in "
+        "sensor.py rather than listed in OCEAN2_SENSORS; the RE11, RE41 and "
+        "RE43 have the number of the same name instead",
+    ),
+    Exclusion(
         "STREAM",
         "sensors",
         re.compile(r"^PV 1 Energy to PV 4 Energy$"),
