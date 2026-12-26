@@ -1540,6 +1540,39 @@ class TestTheScheduleChargePowerCeiling:
 
         assert schedule_power_max_w("hj37test00000001") == 12000
 
+    def test_a_parallel_single_phase_pair_doubles_the_ceiling(self) -> None:
+        """The app multiplies the single-phase ceiling by the linked units.
+        Two J329 inverters (6000 W each) are offered 12000 W, while the
+        single-unit default and the three-phase table are unchanged."""
+        from ecoflow_energy.ecoflow.const import schedule_power_max_w
+
+        assert schedule_power_max_w("J329TEST00000001", 2) == 12000
+        assert schedule_power_max_w("J32ETEST00000001", 2) == 12000
+        assert schedule_power_max_w("J329TEST00000001", 1) == 6000
+        assert schedule_power_max_w("HJ31TEST00000001", 2) == 10000
+        assert schedule_power_max_w("R372TEST00000001", 2) == 29900
+
+    def test_parallel_units_are_counted_from_the_per_inverter_readings(self) -> None:
+        """The pair puts inverter_N_soc_pct keys beside the system totals; a
+        single unit sends none, and an empty slot does not count."""
+        from ecoflow_energy.ecoflow.const import powerocean_parallel_units
+
+        assert powerocean_parallel_units(None) == 1
+        assert powerocean_parallel_units({"soc_pct": 89}) == 1
+        assert powerocean_parallel_units({"inverter_1_soc_pct": 89}) == 1
+        assert (
+            powerocean_parallel_units(
+                {"soc_pct": 89, "inverter_1_soc_pct": 89, "inverter_2_soc_pct": 84}
+            )
+            == 2
+        )
+        assert (
+            powerocean_parallel_units(
+                {"inverter_1_soc_pct": 89, "inverter_2_soc_pct": None}
+            )
+            == 1
+        )
+
     def test_the_floor_is_a_hundred_watts_per_online_pack(self) -> None:
         from ecoflow_energy.ecoflow.const import schedule_power_min_w
 

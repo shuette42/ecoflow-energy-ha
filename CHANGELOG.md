@@ -22,6 +22,10 @@ All notable changes to this project will be documented in this file.
 - Diagnostics downloads: serial numbers encoded as lists of ASCII byte integers in raw quota snapshots (such as battery pack `packSn` fields on unsupported or multi-pack devices) are now redacted consistently alongside plain and base64-encoded serials, while blank all-zero placeholders and numeric telemetry lists remain unchanged.
 - Standard Mode: Developer API keys issued outside Europe now work without editing any files. When the keys are checked during setup, re-authentication, reconfiguration or a switch to Standard Mode, the integration tries the European server first, then the Americas server (`api-a.ecoflow.com`) and then the global server (`api.ecoflow.com`), and keeps using the one that accepts the keys. Existing European setups keep their server and need no action. If no server answers, setup now reports a connection problem instead of invalid credentials. Thanks to @VisceralLogic for confirming the Americas server and @howinator for confirming the global server. (Ref #890, Ref #8, Discussion #889)
 
+### Fixed
+
+- PowerOcean single-phase parallel pair (`J32*`), Enhanced Mode: Schedule N Charge Power now follows the app's combined ceiling, 6000 W per linked inverter (12000 W for a two-inverter pair), instead of capping at the single-unit 6000 W. The number of linked inverters comes from the per-inverter readings the pair already publishes, so a single unit keeps its 6000 W ceiling. (Ref #436)
+
 ## [1.31.0] - 2026-12-19
 
 ### Added

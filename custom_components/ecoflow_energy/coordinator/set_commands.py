@@ -55,6 +55,7 @@ from ..ecoflow.const import (
     POWERPULSE2_DISPLAY_BRIGHTNESS_STEPS,
     POWERPULSE2_DISPLAY_KEYS,
     POWERPULSE2_DISPLAY_SWITCH_KEYS,
+    powerocean_parallel_units,
     powerocean_soc_surplus_field,
     powerpulse2_display_value_valid,
     schedule_power_max_w,
@@ -373,9 +374,13 @@ def _read_tou_task_echoed(
 
 
 def _schedule_power_bounds(data: dict[str, Any], device_sn: str) -> tuple[int, int]:
-    """Charge schedule (`schedule`): pack-derived floor, prefix ceiling."""
+    """Charge schedule (`schedule`): pack-derived floor, prefix ceiling.
+
+    A parallel pair of single-phase units gets the single-unit ceiling
+    multiplied by the number of linked inverters it reports.
+    """
     floor = schedule_power_min_w(as_known_int(data.get("bp_online_sum")))
-    ceiling = schedule_power_max_w(device_sn)
+    ceiling = schedule_power_max_w(device_sn, powerocean_parallel_units(data))
     return floor, ceiling
 
 
