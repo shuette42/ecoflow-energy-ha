@@ -1387,7 +1387,7 @@ def test_readme_delta3_primary_and_footnote_counts_match_const_py():
 _OCEAN2_ENTITY_DOC_PATH = DOCS_DIR / "ocean-2.md"
 _OCEAN2_TOTALS_RE = re.compile(r"\*\*Totals:\*\*\s*(\d+) system sensors")
 _OCEAN2_README_TABLE_RE = re.compile(
-    r"\|\s*\*\*Ocean 2\*\*\s*\|.*?\|\s*(\d+)\s*\+\s*12 per module\s*\|"
+    r"\|\s*\*\*Ocean 2\*\*\s*\|.*?\|\s*(\d+)\s*\+\s*12 per module(?:\s*\([^)]*\))?\s*\|"
 )
 
 
