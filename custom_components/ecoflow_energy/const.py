@@ -6929,7 +6929,10 @@ STREAM_TASK_CONTROL_PREFIXES: frozenset[str] = frozenset({"BK11"})
 
 
 def supports_stream_task_controls(device_sn: str) -> bool:
-    """Return whether this Stream variant gets the schedule task switches."""
+    """Return whether this Stream variant gets the schedule task controls.
+
+    The on/off switch per task and the power number per discharge task.
+    """
     if not device_sn:
         return False
     return device_sn[:4].upper() in STREAM_TASK_CONTROL_PREFIXES

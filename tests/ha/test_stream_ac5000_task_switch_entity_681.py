@@ -314,7 +314,7 @@ class TestTaskGoneAndBack:
     ) -> None:
         coordinator, _created = await _platform(hass, "task2_off")
         with patch(
-            "custom_components.ecoflow_energy.switch.er.async_entries_for_config_entry"
+            "custom_components.ecoflow_energy.entity.er.async_entries_for_config_entry"
         ) as scan:
             for role in ("task2_off", "task2_on_again", "task2_on_stale"):
                 await _apply(hass, coordinator, _report(role))

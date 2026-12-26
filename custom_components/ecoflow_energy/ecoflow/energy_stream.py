@@ -2017,34 +2017,59 @@ def _raw_task_fields(entry: bytes) -> list[tuple[int, int, int, bytes]]:
     return out
 
 
-def build_stream_task_enabled_payload(
-    reported_entry: bytes,
+# Power of a discharge task (Discussion #864): 100 W steps from 100 W, and the
+# ceiling the unit reports, which need not be a multiple of 100 (790 W on the
+# recorded BK11).
+STREAM_TASK_POWER_MIN_W = 100
+STREAM_TASK_POWER_STEP_W = 100
+# The ceiling until the unit has reported one, and the highest plausible one.
+_STREAM_TASK_POWER_DEFAULT_UPPER_W = 800
+_STREAM_TASK_POWER_PLAUSIBLE_W = 3600
+
+
+def stream_task_power_upper_w(feed_max_w: int | None, safety_max_w: int | None) -> int:
+    """Return the highest discharge task power the unit allows, in watts.
+
+    The higher of its two reported ceilings (fields 727 and 1543). A value
+    outside 1 to 3600 W is no ceiling: 800 W stands in for the first, and the
+    second then does not count.
+    """
+    feed = _STREAM_TASK_POWER_DEFAULT_UPPER_W
+    if feed_max_w is not None and 0 < feed_max_w <= _STREAM_TASK_POWER_PLAUSIBLE_W:
+        feed = feed_max_w
+    safety = 0
+    if safety_max_w is not None and 0 < safety_max_w <= _STREAM_TASK_POWER_PLAUSIBLE_W:
+        safety = safety_max_w
+    return max(feed, safety)
+
+
+def build_stream_task_entry(
+    base_entry: bytes,
     slot: int,
     kind: str,
-    enabled: bool,
-    device_sn: str,
-    seq: int = 0,
-    timestamp: int | None = None,
+    *,
+    enabled: bool | None = None,
+    power_w: int | None = None,
 ) -> bytes:
-    """Build the Stream Ultra task on/off SET frame from the reported task.
+    """Build the update entry of one Stream Ultra task from `base_entry`.
 
-    The app switches a task with one 254/17 frame: field 6 is the Unix
-    timestamp, field 595 holds one entry. The entry is 2 = 2 (update, the only
-    operation this builder emits), 3 the slot, 4 = 1 when on and absent when
-    off, then fields 5, 8, 9, 10 and 11 as raw bytes exactly as the unit last
-    reported them, and 12 the reported power for a discharge task or 0 for a
-    charge task (the report leaves 12 out there, the app writes 0). Recorded
-    app toggles of daily, weekly and once tasks on a BK11 come out byte for
-    byte identical (#738).
+    The entry is 2 = 2 (update, the only operation this builder emits), 3 the
+    slot, 4 = 1 when on and absent when off, then fields 5, 8, 9, 10 and 11 as
+    raw bytes exactly as in `base_entry`, and 12 the power of a discharge task
+    or 0 for a charge task (the report leaves 12 out there, the app writes 0).
+    `enabled` and `power_w` replace their field, None keeps what the base has.
 
-    `reported_entry` is the task's field 584 entry from the last report.
-    Refused with ValueError: a slot or kind the entry does not show, a repeat
-    other than daily, weekly or once (a run-out task reports 0), a field the
-    recorded tasks never carried, and a timestamp that is not a uint32.
+    `base_entry` is the task's field 584 entry from the last report, or an
+    entry this function built from it. Refused with ValueError: a slot or kind
+    the entry does not show, a repeat other than daily, weekly or once (a
+    run-out task reports 0), a field the recorded tasks never carried, and a
+    power for a charge task.
     """
     if kind not in ("charge", "discharge"):
         raise ValueError(f"unknown task kind {kind!r}")
-    fields = _raw_task_fields(reported_entry)
+    if power_w is not None and kind != "discharge":
+        raise ValueError(f"a {kind} task has no power to set")
+    fields = _raw_task_fields(base_entry)
     numbers = [number for number, _w, _v, _r in fields]
     if len(numbers) != len(set(numbers)):
         raise ValueError("task entry repeats a field")
@@ -2073,10 +2098,8 @@ def build_stream_task_enabled_payload(
         raise ValueError(f"reported task {slot} is not a {kind} task")
     if kind == "discharge" and 12 not in by_number:
         raise ValueError("reported discharge task has no power")
-    if timestamp is None:
-        timestamp = int(time.time())
-    if not 0 <= timestamp <= 0xFFFFFFFF:
-        raise ValueError(f"timestamp must be a uint32, got {timestamp}")
+    if enabled is None:
+        enabled = 4 in by_number and by_number[4][1] == 1
 
     entry = bytearray()
     entry += encode_field_varint(2, _STREAM_TASK_UPDATE)
@@ -2086,17 +2109,90 @@ def build_stream_task_enabled_payload(
     for number in _TASK_ECHO_FIELDS:
         if number in by_number:
             entry += by_number[number][2]
-    entry += encode_field_varint(12, 0) if is_charge else by_number[12][2]
+    if is_charge:
+        entry += encode_field_varint(12, 0)
+    elif power_w is not None:
+        entry += encode_field_varint(12, power_w)
+    else:
+        entry += by_number[12][2]
+    return bytes(entry)
 
+
+def wrap_stream_task_entry(
+    entry: bytes,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Wrap one task entry in the app's 254/17 frame.
+
+    Field 6 is the Unix timestamp, field 595 holds the entry. A timestamp that
+    is not a uint32 is refused with ValueError.
+    """
+    if timestamp is None:
+        timestamp = int(time.time())
+    if not 0 <= timestamp <= 0xFFFFFFFF:
+        raise ValueError(f"timestamp must be a uint32, got {timestamp}")
     return build_delta3_config_write_payload(
         config_field=_STREAM_TASK_WRITE_FIELD,
         value=0,
         device_sn=device_sn,
         seq=seq,
         companions=((6, timestamp),),
-        submessage=encode_field_bytes(1, bytes(entry)),
+        submessage=encode_field_bytes(1, entry),
         source="ios",
     )
+
+
+def build_stream_task_enabled_payload(
+    reported_entry: bytes,
+    slot: int,
+    kind: str,
+    enabled: bool,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Build the Stream Ultra task on/off SET frame from the reported task.
+
+    Only the on/off flag changes; see `build_stream_task_entry` for the entry
+    and what is refused. Recorded app toggles of daily, weekly and once tasks
+    on a BK11 come out byte for byte identical (#738).
+    """
+    entry = build_stream_task_entry(reported_entry, slot, kind, enabled=enabled)
+    return wrap_stream_task_entry(entry, device_sn, seq, timestamp)
+
+
+def build_stream_task_power_payload(
+    reported_entry: bytes,
+    slot: int,
+    kind: str,
+    power_w: int,
+    upper_w: int,
+    device_sn: str,
+    seq: int = 0,
+    timestamp: int | None = None,
+) -> bytes:
+    """Build the Stream Ultra discharge task power SET frame.
+
+    Only field 12 changes; see `build_stream_task_entry` for the entry and
+    what is refused. The recorded app edit of a weekly task from 300 to 400 W
+    on a BK11 comes out byte for byte identical (#738).
+
+    Refused with ValueError on top: a power that is not an int, and one that
+    is neither a 100 W step from 100 W up to `upper_w` nor `upper_w` itself.
+    """
+    if type(power_w) is not int:
+        raise ValueError(f"power must be a whole number, got {power_w!r}")
+    if not STREAM_TASK_POWER_MIN_W <= power_w <= upper_w or (
+        power_w % STREAM_TASK_POWER_STEP_W and power_w != upper_w
+    ):
+        raise ValueError(
+            f"{power_w} W is neither a {STREAM_TASK_POWER_STEP_W} W step from "
+            f"{STREAM_TASK_POWER_MIN_W} W nor the maximum of {upper_w} W"
+        )
+    entry = build_stream_task_entry(reported_entry, slot, kind, power_w=power_w)
+    return wrap_stream_task_entry(entry, device_sn, seq, timestamp)
 
 
 def build_stream_led_brightness_payload(
