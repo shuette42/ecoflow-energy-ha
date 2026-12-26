@@ -67,6 +67,7 @@ from .const import (
     WAVE3_SENSORS,
     EcoFlowSensorDef,
     filter_defs_for_serial,
+    ocean2_reserve_readback_defs,
     prefix_connection_bound_keys,
     readback_sensor_defs_for_serial,
 )
@@ -126,6 +127,8 @@ async def async_setup_entry(
             sensor_defs += readback_sensor_defs_for_serial(
                 DELTA3_NUMBERS, DELTA3_SENSORS, coordinator.device_sn
             )
+        if not is_local and coordinator.device_type == DEVICE_TYPE_OCEAN2:
+            sensor_defs += ocean2_reserve_readback_defs(coordinator.device_sn)
         pending: list[EcoFlowSensorDef] = []
         for sensor_def in sensor_defs:
             if sensor_def.enhanced_only and not coordinator.enhanced_mode:
