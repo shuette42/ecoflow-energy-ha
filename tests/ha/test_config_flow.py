@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import ExitStack
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
@@ -26,6 +26,7 @@ from custom_components.ecoflow_energy.const import (
     CONF_AUTH_METHOD,
     CONF_DEVICES,
     CONF_EMAIL,
+    CONF_IOT_API_BASE,
     CONF_MODE,
     CONF_PASSWORD,
     CONF_RAW_CAPTURE,
@@ -36,6 +37,10 @@ from custom_components.ecoflow_energy.const import (
     MODE_ENHANCED,
     MODE_STANDARD,
     RAW_CAPTURE_DURATION_S,
+)
+from custom_components.ecoflow_energy.ecoflow.const import (
+    IOT_API_BASE,
+    IOT_API_BASE_AMERICAS,
 )
 
 from .conftest import (  # noqa: F401
@@ -54,6 +59,34 @@ POWERSTREAM_DEVICE = {
     "device_type": "powerstream",
     "online": 1,
 }
+
+
+def _host_factory(
+    accepting: set[str],
+    unreachable: set[str] | frozenset[str] = frozenset(),
+    devices: list[dict[str, Any]] | None = None,
+):
+    """A stand-in for `IoTApiClient` whose answer depends on its host.
+
+    A host in `accepting` hands out credentials, one in `unreachable` gives
+    no answer, every other host refuses the keys.
+    """
+
+    def build(*_args: Any, base_url: str = IOT_API_BASE, **_kwargs: Any):
+        client = MagicMock()
+        client.base_url = base_url
+        client.unreachable = base_url in unreachable
+        client.get_mqtt_credentials = AsyncMock(
+            return_value=MOCK_MQTT_CREDENTIALS if base_url in accepting else None
+        )
+        client.get_device_list = AsyncMock(
+            return_value=devices
+            if devices is not None
+            else [{"sn": "SN001", "productName": "Delta 2 Max", "online": 1}]
+        )
+        return client
+
+    return build
 
 
 # ===========================================================================
@@ -147,7 +180,7 @@ class TestPowerStreamModeBoundary:
         assert result["type"] is FlowResultType.FORM
         errors = result["errors"]
         assert errors is not None
-        assert errors["base"] == "powerstream_requires_standard"
+        assert errors["base"] == "device_requires_standard"
 
     async def test_app_auth_options_reject_before_entry_mutation(
         self, hass: HomeAssistant
@@ -193,7 +226,7 @@ class TestPowerStreamModeBoundary:
         assert result["type"] is FlowResultType.FORM
         errors = result["errors"]
         assert errors is not None
-        assert errors["base"] == "powerstream_requires_standard"
+        assert errors["base"] == "device_requires_standard"
         assert entry.data == before
 
     async def test_options_stored_fallback_keeps_standard_mode_hint(
@@ -231,6 +264,113 @@ class TestPowerStreamModeBoundary:
                 "label": "PowerStream (HW51...0001) - requires Standard Mode",
             }
         ]
+
+
+DELTA_PRO_DEVICE = {
+    "sn": "DCABTEST00000001",
+    "name": "",
+    "product_name": "",
+    "device_type": "delta_pro",
+    "online": 1,
+}
+
+
+class TestDeltaProModeBoundary:
+    """The DELTA Pro reports through the Developer API only (#889)."""
+
+    async def test_app_flow_shows_but_does_not_preselect_the_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await _advance_app_flow_with_enhanced_only_device(
+            hass, DELTA_PRO_DEVICE
+        )
+
+        marker = _device_marker(result)
+        options = result["data_schema"].schema[marker].config["options"]
+        assert any(
+            option["value"] == DELTA_PRO_DEVICE["sn"]
+            and "requires Standard Mode" in option["label"]
+            for option in options
+        )
+        assert marker.default() == ["HJ31TEST00000001"]
+
+    async def test_app_flow_rejects_explicit_selection(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await _advance_app_flow_with_enhanced_only_device(
+            hass, DELTA_PRO_DEVICE
+        )
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_DEVICES: [DELTA_PRO_DEVICE["sn"]]}
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "device_requires_standard"}
+
+    async def test_developer_flow_preselects_and_accepts_the_device(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Negative control: the guard must not fire with developer keys.
+
+        The label marker is not part of this control: like the PowerStream
+        one it states which mode the device needs, whichever mode the flow
+        is in. What it must not say is "not supported".
+        """
+        result = await _advance_developer_flow_with_enhanced_only_device(
+            hass, DELTA_PRO_DEVICE
+        )
+
+        marker = _device_marker(result)
+        assert DELTA_PRO_DEVICE["sn"] in marker.default()
+        options = result["data_schema"].schema[marker].config["options"]
+        label = next(
+            option["label"]
+            for option in options
+            if option["value"] == DELTA_PRO_DEVICE["sn"]
+        )
+        assert label.startswith("DELTA Pro (")
+        assert "not supported" not in label
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_DEVICES: [DELTA_PRO_DEVICE["sn"]]}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    async def test_app_auth_options_reject_before_entry_mutation(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "secret",
+                CONF_USER_ID: "uid123",
+                CONF_DEVICES: [DELTA_PRO_DEVICE],
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+        before = dict(entry.data)
+
+        with patch(
+            "custom_components.ecoflow_energy.config_flow_options."
+            "_async_fetch_app_devices",
+            new_callable=AsyncMock,
+            return_value=[DELTA_PRO_DEVICE],
+        ):
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {CONF_MODE: MODE_ENHANCED, CONF_DEVICES: [DELTA_PRO_DEVICE["sn"]]},
+            )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "device_requires_standard"}
+        assert entry.data == before
 
 
 SMART_METER_DEVICE = {
@@ -1803,14 +1943,8 @@ class TestOptionsDeveloperStep:
         with patch(
             "custom_components.ecoflow_energy.config_flow_options.IoTApiClient",
         ) as mock_cls:
-            mock_cls.return_value.get_device_list = AsyncMock(
-                return_value=[
-                    {
-                        "sn": "HJ31FAKE00000001",
-                        "productName": "PowerOcean",
-                        "online": 1,
-                    },
-                ]
+            mock_cls.return_value.get_mqtt_credentials = AsyncMock(
+                return_value=MOCK_MQTT_CREDENTIALS
             )
             result = await hass.config_entries.options.async_configure(
                 result["flow_id"],
@@ -1820,20 +1954,34 @@ class TestOptionsDeveloperStep:
         assert entry.data[CONF_MODE] == MODE_STANDARD
         assert entry.data[CONF_ACCESS_KEY] == "test_ak"
         assert entry.data[CONF_SECRET_KEY] == "test_sk"
+        # A European key is stored as absence of the host key
+        assert CONF_IOT_API_BASE not in entry.data
         # App credentials are removed on the Standard branch
         assert CONF_EMAIL not in entry.data
         assert CONF_PASSWORD not in entry.data
         assert CONF_USER_ID not in entry.data
 
-    async def test_device_list_none_shows_invalid_auth(
-        self, hass: HomeAssistant
-    ) -> None:
-        """get_device_list returning None shows invalid_auth."""
+    async def test_americas_keys_store_their_host(self, hass: HomeAssistant) -> None:
+        """Keys accepted by the Americas host are saved with that host."""
+        entry, result = await self._advance_to_developer(hass)
+        with patch(
+            "custom_components.ecoflow_energy.config_flow_options.IoTApiClient",
+        ) as mock_cls:
+            mock_cls.side_effect = _host_factory({IOT_API_BASE_AMERICAS})
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"],
+                {CONF_ACCESS_KEY: "test_ak", CONF_SECRET_KEY: "test_sk"},
+            )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert entry.data[CONF_IOT_API_BASE] == IOT_API_BASE_AMERICAS
+
+    async def test_refused_keys_show_invalid_auth(self, hass: HomeAssistant) -> None:
+        """Keys refused by every host show invalid_auth."""
         _entry, result = await self._advance_to_developer(hass)
         with patch(
             "custom_components.ecoflow_energy.config_flow_options.IoTApiClient",
         ) as mock_cls:
-            mock_cls.return_value.get_device_list = AsyncMock(return_value=None)
+            mock_cls.return_value.get_mqtt_credentials = AsyncMock(return_value=None)
             result = await hass.config_entries.options.async_configure(
                 result["flow_id"],
                 {CONF_ACCESS_KEY: "test_ak", CONF_SECRET_KEY: "test_sk"},
@@ -1852,7 +2000,7 @@ class TestOptionsDeveloperStep:
         with patch(
             "custom_components.ecoflow_energy.config_flow_options.IoTApiClient",
         ) as mock_cls:
-            mock_cls.return_value.get_device_list = AsyncMock(
+            mock_cls.return_value.get_mqtt_credentials = AsyncMock(
                 side_effect=aiohttp.ClientError("boom")
             )
             result = await hass.config_entries.options.async_configure(
@@ -3656,7 +3804,7 @@ class TestOptionsKeepStoredDevicesSelectable:
         result = await self._submit_enhanced(hass, entry, [_PLUG_KEEP_772])
 
         assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "powerstream_requires_standard"}
+        assert result["errors"] == {"base": "device_requires_standard"}
         assert entry.data == before
 
     async def test_listed_device_is_validated_by_its_fresh_record(
@@ -3936,3 +4084,194 @@ class TestNewEntryRefusesHeldDevice:
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert [d["sn"] for d in pair.data[CONF_DEVICES]] == [_HELD_SN]
+
+
+# ===========================================================================
+# Developer API host outside Europe (#890, #8)
+# ===========================================================================
+
+_REAUTH_IOT = "custom_components.ecoflow_energy.config_flow_reauth.IoTApiClient"
+_RECONF_IOT = "custom_components.ecoflow_energy.config_flow_reconfigure.IoTApiClient"
+_OPTIONS_IOT = "custom_components.ecoflow_energy.config_flow_options.IoTApiClient"
+_DELTA_STORED = {
+    "sn": "SN001",
+    "name": "Delta 2 Max",
+    "product_name": "Delta 2 Max",
+    "device_type": "delta",
+    "online": 1,
+}
+
+
+def _developer_entry(
+    hass: HomeAssistant, *, mode: str = MODE_STANDARD, host: str | None = None
+) -> MockConfigEntry:
+    data: dict[str, Any] = {
+        CONF_ACCESS_KEY: "old_ak",
+        CONF_SECRET_KEY: "old_sk",
+        CONF_MODE: mode,
+        CONF_DEVICES: [dict(_DELTA_STORED)],
+    }
+    if mode == MODE_ENHANCED:
+        data.update(
+            {
+                CONF_EMAIL: "old@example.com",
+                CONF_PASSWORD: "old_pass",
+                CONF_USER_ID: "old_uid",
+            }
+        )
+    if host is not None:
+        data[CONF_IOT_API_BASE] = host
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="EcoFlow Energy", data=data, unique_id="old_ak"
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+class TestRegionalDeveloperHost:
+    async def _standard_setup(self, hass: HomeAssistant, factory):
+        with patch(_SETUP_IOT) as mock_cls:
+            mock_cls.side_effect = factory
+            result = await _select_mode(hass, MODE_STANDARD)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_ACCESS_KEY: "test_ak", CONF_SECRET_KEY: "test_sk"},
+            )
+            if result["step_id"] != "devices":
+                return result
+            return await hass.config_entries.flow.async_configure(
+                result["flow_id"], {CONF_DEVICES: ["SN001"]}
+            )
+
+    async def test_setup_with_americas_keys_stores_the_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await self._standard_setup(
+            hass, _host_factory({IOT_API_BASE_AMERICAS})
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_IOT_API_BASE] == IOT_API_BASE_AMERICAS
+
+    async def test_setup_with_european_keys_stores_nothing(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await self._standard_setup(hass, _host_factory({IOT_API_BASE}))
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert CONF_IOT_API_BASE not in result["data"]
+
+    async def test_a_silent_host_is_a_connection_problem(
+        self, hass: HomeAssistant
+    ) -> None:
+        result = await self._standard_setup(
+            hass, _host_factory(set(), unreachable={IOT_API_BASE_AMERICAS})
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "developer"
+        assert result["errors"] == {"base": "cannot_connect"}
+
+    async def _reauth(self, hass: HomeAssistant, entry: MockConfigEntry, factory):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_REAUTH, "entry_id": entry.entry_id},
+            data=entry.data,
+        )
+        with patch(_REAUTH_IOT) as mock_cls:
+            mock_cls.side_effect = factory
+            return await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_ACCESS_KEY: "new_ak", CONF_SECRET_KEY: "new_sk"},
+            )
+
+    async def test_reauth_standard_stores_the_americas_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass)
+        result = await self._reauth(hass, entry, _host_factory({IOT_API_BASE_AMERICAS}))
+        assert result["reason"] == "reauth_successful"
+        assert entry.data[CONF_IOT_API_BASE] == IOT_API_BASE_AMERICAS
+
+    async def test_reauth_back_in_europe_drops_the_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass, host=IOT_API_BASE_AMERICAS)
+        result = await self._reauth(hass, entry, _host_factory({IOT_API_BASE}))
+        assert result["reason"] == "reauth_successful"
+        assert CONF_IOT_API_BASE not in entry.data
+
+    async def test_reauth_legacy_enhanced_stores_the_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass, mode=MODE_ENHANCED)
+        result = await self._reauth(hass, entry, _host_factory({IOT_API_BASE_AMERICAS}))
+        assert result["step_id"] == "reauth_enhanced"
+        with patch(
+            "custom_components.ecoflow_energy.config_flow_reauth.enhanced_login",
+            new_callable=AsyncMock,
+            return_value={"token": "new_jwt", "user_id": "new_uid"},
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_EMAIL: "new@example.com", CONF_PASSWORD: "new_pass"},
+            )
+        assert result["reason"] == "reauth_successful"
+        assert entry.data[CONF_IOT_API_BASE] == IOT_API_BASE_AMERICAS
+
+    async def _reconfigure(self, hass: HomeAssistant, entry: MockConfigEntry, factory):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id},
+        )
+        result = await _past_reconfigure_menu(hass, result)
+        with patch(_RECONF_IOT) as mock_cls:
+            mock_cls.side_effect = factory
+            return await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_ACCESS_KEY: "new_ak", CONF_SECRET_KEY: "new_sk"},
+            )
+
+    async def test_reconfigure_standard_stores_the_americas_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass)
+        result = await self._reconfigure(
+            hass, entry, _host_factory({IOT_API_BASE_AMERICAS})
+        )
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data[CONF_IOT_API_BASE] == IOT_API_BASE_AMERICAS
+
+    async def test_reconfigure_back_in_europe_drops_the_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass, host=IOT_API_BASE_AMERICAS)
+        result = await self._reconfigure(hass, entry, _host_factory({IOT_API_BASE}))
+        assert result["reason"] == "reconfigure_successful"
+        assert CONF_IOT_API_BASE not in entry.data
+
+    async def test_reconfigure_legacy_enhanced_stores_the_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass, mode=MODE_ENHANCED)
+        result = await self._reconfigure(
+            hass, entry, _host_factory({IOT_API_BASE_AMERICAS})
+        )
+        assert result["step_id"] == "reconfigure_enhanced"
+        with patch(
+            "custom_components.ecoflow_energy.config_flow_reconfigure.enhanced_login",
+            new_callable=AsyncMock,
+            return_value={"token": "new_jwt", "user_id": "new_uid"},
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_EMAIL: "new@example.com", CONF_PASSWORD: "new_pass"},
+            )
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data[CONF_IOT_API_BASE] == IOT_API_BASE_AMERICAS
+
+    async def test_options_list_the_devices_on_the_stored_host(
+        self, hass: HomeAssistant
+    ) -> None:
+        entry = _developer_entry(hass, host=IOT_API_BASE_AMERICAS)
+        with patch(_OPTIONS_IOT) as mock_cls:
+            mock_cls.return_value.get_device_list = AsyncMock(return_value=[])
+            await hass.config_entries.options.async_init(entry.entry_id)
+        assert mock_cls.call_args.kwargs["base_url"] == IOT_API_BASE_AMERICAS

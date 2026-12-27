@@ -10634,3 +10634,58 @@ class TestAppWriteCapture:
             )
 
         assert any(f["topic"] == "set" for f in coordinator.raw_frames)
+
+
+class TestDeveloperApiHost:
+    """The host stored at setup reaches every runtime client (#890, #8)."""
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            (None, "https://api-e.ecoflow.com"),
+            ("https://api-a.ecoflow.com", "https://api-a.ecoflow.com"),
+            ("https://evil.example", "https://api-e.ecoflow.com"),
+        ],
+    )
+    async def test_setup_passes_the_stored_host(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        mock_mqtt_client,
+        stored: str | None,
+        expected: str,
+    ) -> None:
+        from custom_components.ecoflow_energy.const import CONF_IOT_API_BASE
+
+        data = dict(standard_config_entry.data)
+        if stored is not None:
+            data[CONF_IOT_API_BASE] = stored
+        entry = MockConfigEntry(
+            domain=standard_config_entry.domain,
+            title=standard_config_entry.title,
+            data=data,
+            unique_id=standard_config_entry.unique_id,
+        )
+        entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(hass, entry, MOCK_DELTA_DEVICE)
+        with (
+            patch(
+                "custom_components.ecoflow_energy.coordinator.setup.IoTApiClient",
+            ) as api_cls,
+            patch(
+                "custom_components.ecoflow_energy.coordinator.setup.EcoFlowHTTPQuota",
+            ) as http_cls,
+        ):
+            api_cls.return_value.get_mqtt_credentials = AsyncMock(
+                return_value={
+                    "certificateAccount": "acc",
+                    "certificatePassword": "pw",
+                }
+            )
+            http_cls.return_value.get_quota_all = AsyncMock(return_value={})
+            await coordinator.async_setup()
+
+        assert api_cls.call_args.kwargs["base_url"] == expected
+        assert http_cls.call_args.kwargs["base_url"] == expected
+
+        await coordinator.async_shutdown()

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ..const import (
     DEVICE_TYPE_DELTA,
     DEVICE_TYPE_DELTA3,
+    DEVICE_TYPE_DELTA_PRO,
     DEVICE_TYPE_DELTA_PRO_ULTRA,
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_OCEAN_PRO,
@@ -51,6 +52,7 @@ from ..ecoflow.parsers.delta3_proto import (
     parse_delta3_get_reply,
 )
 from ..ecoflow.parsers.delta_http import parse_delta_http_quota
+from ..ecoflow.parsers.delta_pro_http import parse_delta_pro_http_quota
 from ..ecoflow.parsers.delta_pro_ultra_proto import parse_delta_pro_ultra_message
 from ..ecoflow.parsers.ocean2_proto import parse_ocean2_proto_message
 from ..ecoflow.parsers.ocean_pro_proto import parse_hr51_proto_message
@@ -339,11 +341,12 @@ class MqttIngestMixin(_Base):
         if not self._enhanced_mode and self.device_type not in (
             DEVICE_TYPE_DELTA,
             DEVICE_TYPE_DELTA3,
+            DEVICE_TYPE_DELTA_PRO,
             DEVICE_TYPE_POWERSTREAM,
             DEVICE_TYPE_SMARTPLUG,
             DEVICE_TYPE_STREAM,
         ):
-            return  # Standard Mode (non-Delta/SmartPlug): ignore MQTT data
+            return  # Standard Mode (no /quota push parser): ignore MQTT data
         parsed = self._parse_message(topic, payload)
         self._capture_raw_frame(topic, payload, parsed)
         if parsed:
@@ -754,6 +757,16 @@ class MqttIngestMixin(_Base):
                 if self.device_type == DEVICE_TYPE_DELTA and data.get("typeCode"):
                     parsed = parse_delta_report(data)
                     return parsed if parsed else None
+                # DELTA Pro in Standard mode: the Developer Portal documents
+                # flat `params` with the same dot keys as the HTTP quota,
+                # values as strings, so it goes through the same parser.
+                # HTTP polling stays the source confirmed on hardware (#889).
+                if self.device_type == DEVICE_TYPE_DELTA_PRO:
+                    params = data.get("params")
+                    if isinstance(params, dict) and params:
+                        parsed = parse_delta_pro_http_quota(params)
+                        return parsed if parsed else None
+                    return None
                 # Smart Plug MQTT reports: may use params/param envelope
                 if self.device_type == DEVICE_TYPE_SMARTPLUG:
                     parsed = parse_smartplug_report(data)

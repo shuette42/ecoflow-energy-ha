@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Any
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -1369,6 +1369,283 @@ class TestTuplesAndHexEchoes:
         assert _redact_serials({"stream_task_echo": value}) == {
             "stream_task_echo": value
         }
+
+
+class TestByteListSerials:
+    """ASCII byte-int lists and tuples spelling serials are redacted."""
+
+    SERIAL_A = "DCABTEST00000001"
+    SERIAL_B = "DCABTEST00000002"
+    SKIPPED_SN = "DCABFAKE00000001"
+    SERIAL_15 = "DCABTESTSERIA1X"
+    PREFIX_14 = "DCABTESTSERIA1"
+    DIAG_QUOTA_PATH = "custom_components.ecoflow_energy.diagnostics.EcoFlowHTTPQuota"
+
+    @staticmethod
+    def _to_bytes(text: str) -> list[int]:
+        return [ord(ch) for ch in text]
+
+    def test_ascii_byte_list_redacted_across_shapes(self) -> None:
+        raw_bytes = self._to_bytes(self.SERIAL_A)
+        payload = {
+            "bmsMaster.packSn": list(raw_bytes),
+            "unknownKey": list(raw_bytes),
+            "nested": {"deep": [list(raw_bytes)]},
+            "nested_lists": [[list(raw_bytes)]],
+        }
+
+        out = _redact_serials(payload)
+
+        assert out["bmsMaster.packSn"] == REDACTED
+        assert out["unknownKey"] == REDACTED
+        assert out["nested"]["deep"] == [REDACTED]
+        assert out["nested_lists"] == [[REDACTED]]
+        dumped = json.dumps(out)
+        assert self.SERIAL_A not in dumped
+        assert json.dumps(raw_bytes) not in dumped
+
+    def test_length_floor_boundary(self) -> None:
+        serial_15_bytes = self._to_bytes(self.SERIAL_15)
+        prefix_14_bytes = self._to_bytes(self.PREFIX_14)
+
+        assert _redact_serials({"pack": serial_15_bytes}) == {"pack": REDACTED}
+        assert _redact_serials({"pack": prefix_14_bytes}) == {"pack": prefix_14_bytes}
+
+    def test_trailing_nul_padding_rules(self) -> None:
+        serial_bytes = self._to_bytes(self.SERIAL_A)
+        padded_serial = serial_bytes + [0] * 16
+        padded_short = self._to_bytes(self.PREFIX_14) + [0, 0]
+        leading_nul = [0, *serial_bytes]
+        embedded_nul = [*serial_bytes, 0, 65]
+
+        assert _redact_serials({"pack": padded_serial}) == {"pack": REDACTED}
+        assert _redact_serials({"pack": padded_short}) == {"pack": padded_short}
+        assert _redact_serials({"pack": leading_nul}) == {"pack": leading_nul}
+        assert _redact_serials({"pack": embedded_nul}) == {"pack": embedded_nul}
+
+    def test_blank_placeholders_preserved_but_near_blank_redacted(self) -> None:
+        blank_zeros = [48] * 16
+        blank_zeros_padded = [48] * 16 + [0] * 16
+        all_nuls = [0] * 16
+        near_blank_alpha = [48] * 15 + [65]
+        near_blank_digit = [48] * 15 + [49]
+
+        assert _redact_serials({"pack": blank_zeros}) == {"pack": blank_zeros}
+        assert _redact_serials({"pack": blank_zeros_padded}) == {
+            "pack": blank_zeros_padded
+        }
+        assert _redact_serials({"pack": all_nuls}) == {"pack": all_nuls}
+        assert _redact_serials({"pack": near_blank_alpha}) == {"pack": REDACTED}
+        assert _redact_serials({"pack": near_blank_digit}) == {"pack": REDACTED}
+
+    def test_shared_alias_map_is_order_independent(self) -> None:
+        b64 = base64.b64encode(self.SERIAL_A.encode()).decode()
+        raw_bytes = self._to_bytes(self.SERIAL_A)
+        padded_bytes = raw_bytes + [0] * 16
+
+        plain_first = _redact_serials(
+            {
+                "plain": self.SERIAL_A,
+                "b64": b64,
+                "bytes": raw_bytes,
+                "padded": padded_bytes,
+            }
+        )
+        bytes_first = _redact_serials(
+            {
+                "bytes": raw_bytes,
+                "padded": padded_bytes,
+                "b64": b64,
+                "plain": self.SERIAL_A,
+            }
+        )
+
+        assert set(plain_first.values()) == {REDACTED}
+        assert set(bytes_first.values()) == {REDACTED}
+
+    def test_distinct_byte_list_packs_keep_distinct_aliases(self) -> None:
+        out = _redact_serials(
+            {
+                "bmsMaster.packSn": self._to_bytes(self.SERIAL_A),
+                "bmsSlave1.packSn": self._to_bytes(self.SERIAL_B),
+            }
+        )
+
+        assert out["bmsMaster.packSn"] == REDACTED
+        assert out["bmsSlave1.packSn"] == "**REDACTED-2**"
+
+    def test_plain_tuple_and_namedtuple_handling(self) -> None:
+        class _PackRow(NamedTuple):
+            pack_sn: list[int]
+            soc: int
+
+        # Fifteen ASCII-byte fields: fails if the byte-list branch runs ahead
+        # of the NamedTuple `_asdict` branch and collapses the row to an alias.
+        class _WideAsciiRow(NamedTuple):
+            f0: int
+            f1: int
+            f2: int
+            f3: int
+            f4: int
+            f5: int
+            f6: int
+            f7: int
+            f8: int
+            f9: int
+            f10: int
+            f11: int
+            f12: int
+            f13: int
+            f14: int
+
+        serial_tuple = tuple(self._to_bytes(self.SERIAL_A))
+        non_serial_tuple = (48, 49, "ok")
+        named = _PackRow(pack_sn=self._to_bytes(self.SERIAL_A), soc=80)
+        wide_named = _WideAsciiRow(*self._to_bytes(self.SERIAL_15))
+
+        assert _redact_serials({"pack": serial_tuple}) == {"pack": REDACTED}
+        assert _redact_serials({"meta": non_serial_tuple}) == {"meta": [48, 49, "ok"]}
+        assert _redact_serials({"row": named}) == {
+            "row": {"pack_sn": REDACTED, "soc": 80}
+        }
+        assert _redact_serials({"wide": wide_named}) == {
+            "wide": {
+                f"f{idx}": code
+                for idx, code in enumerate(self._to_bytes(self.SERIAL_15))
+            }
+        }
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param([True] * 16, id="bool_true"),
+            pytest.param([False] * 16, id="bool_false"),
+            pytest.param([65] * 15 + [True], id="mixed_int_bool_true"),
+            pytest.param(
+                [ord(c) for c in "DCABTEST00000001"] + [False],
+                id="serial_followed_by_bool_false",
+            ),
+            pytest.param([-1] * 16, id="negative_int"),
+            pytest.param([256] * 16, id="int_above_255"),
+            pytest.param([65.0] * 16, id="floats"),
+            pytest.param([65] * 15 + [None], id="trailing_none"),
+            pytest.param([128] * 16, id="non_ascii_high_bit"),
+            pytest.param([86, 48, 46, 48, 46, 48], id="hw_edition"),
+            pytest.param([3340] * 15, id="cell_vol"),
+            pytest.param([9, 9, 9, 9], id="cell_temp"),
+            pytest.param(list(range(14)), id="ico_bytes"),
+            pytest.param([ord(c) for c in "dcabtest00000001"], id="lowercase_ascii"),
+            pytest.param(
+                [ord(c) for c in "DCAB-TEST 000001"], id="punctuation_and_space"
+            ),
+            pytest.param([0] * 20, id="modbus_clear_fault_block"),
+            pytest.param(
+                [None, None, 1000, 2000] + [300] * 12, id="modbus_0x0206_block"
+            ),
+        ],
+    )
+    def test_negative_controls_stay_unchanged(self, value: list[Any]) -> None:
+        out = _redact_serials({"field": value})
+
+        assert out["field"] == value
+        assert [type(item) for item in out["field"]] == [type(item) for item in value]
+
+    async def test_skipped_device_raw_quota_end_to_end(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_ACCESS_KEY: "test_access_key",
+                CONF_SECRET_KEY: "test_secret_key",
+                CONF_MODE: MODE_STANDARD,
+                CONF_DEVICES: [],
+            },
+            unique_id="test_access_key_byte_list",
+        )
+        entry.add_to_hass(hass)
+        hass.data.setdefault(DATA_SKIPPED_DEVICES, {})[entry.entry_id] = [
+            {
+                "sn_prefix": self.SKIPPED_SN[:4],
+                "sn": self.SKIPPED_SN,
+                "product_name": "Unmapped Device",
+                "reason": "no parser available for this device type",
+            }
+        ]
+
+        pack1_bytes = self._to_bytes(self.SERIAL_A)
+        pack2_bytes = self._to_bytes(self.SERIAL_B) + [0] * 16
+        blank_pack = [48] * 16
+        hw_edition = [86, 48, 46, 48, 46, 48]
+        cell_vol = [3340] * 16
+        cell_temp = [9, 9, 9, 9]
+        quota_response = {
+            "bmsMaster.packSn": pack1_bytes,
+            "bmsSlave1.packSn": pack2_bytes,
+            "bmsSlave2.packSn": blank_pack,
+            "bmsMaster.hwEdition": hw_edition,
+            "bmsMaster.cellVol": cell_vol,
+            "bmsMaster.cellTemp": cell_temp,
+        }
+
+        with patch(self.DIAG_QUOTA_PATH) as quota_cls:
+            quota_cls.return_value.get_quota_all = AsyncMock(
+                return_value=quota_response
+            )
+            result = await async_get_config_entry_diagnostics(hass, entry)
+
+        raw = result["skipped_devices"][0]["raw_quota"]
+        assert raw["bmsMaster.packSn"] == REDACTED
+        assert raw["bmsSlave1.packSn"] == "**REDACTED-2**"
+        assert raw["bmsSlave2.packSn"] == blank_pack
+        assert raw["bmsMaster.hwEdition"] == hw_edition
+        assert raw["bmsMaster.cellVol"] == cell_vol
+        assert raw["bmsMaster.cellTemp"] == cell_temp
+
+        dumped = json.dumps(result)
+        assert self.SERIAL_A not in dumped
+        assert self.SERIAL_B not in dumped
+        assert self.SKIPPED_SN not in dumped
+        assert json.dumps(pack1_bytes) not in dumped
+        assert json.dumps(pack2_bytes) not in dumped
+
+    async def test_routed_device_raw_quota_shares_alias_with_plain_serial(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_DELTA3_DEVICE
+        )
+        pack_bytes = self._to_bytes(self.SERIAL_A)
+        coordinator._raw_quota = {
+            "sn": self.SERIAL_A,
+            "bmsMaster.packSn": pack_bytes,
+            "bpSoc": 80,
+        }
+        coordinator._raw_quota_captured_at = 1000.0
+        hass.data.setdefault(DOMAIN, {})[standard_config_entry.entry_id] = {
+            coordinator.device_sn: coordinator
+        }
+
+        with patch(
+            "custom_components.ecoflow_energy.diagnostics.time.monotonic",
+            return_value=1005.0,
+        ):
+            result = await async_get_config_entry_diagnostics(
+                hass, standard_config_entry
+            )
+
+        values = result["devices"][0]["raw_quota"]["values"]
+        assert values["sn"] == REDACTED
+        assert values["bmsMaster.packSn"] == REDACTED
+        assert values["bpSoc"] == 80
+        dumped = json.dumps(result)
+        assert self.SERIAL_A not in dumped
+        assert json.dumps(pack_bytes) not in dumped
 
 
 class TestBase64SerialsInBothQuotaSections:

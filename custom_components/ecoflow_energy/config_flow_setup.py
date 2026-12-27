@@ -41,7 +41,6 @@ from .const import (
     CONF_USER_ID,
     DEVICE_TYPE_DISPLAY_NAMES,
     DEVICE_TYPE_POWEROCEAN,
-    DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_UNKNOWN,
     DOMAIN,
     MODE_ENHANCED,
@@ -50,10 +49,12 @@ from .const import (
     get_device_name,
     get_device_type,
     requires_enhanced_mode,
+    requires_standard_mode,
+    store_iot_api_base,
 )
 from .coordinator.modbus_link import read_setup_blocks
 from .ecoflow.enhanced_auth import enhanced_login, get_app_device_list
-from .ecoflow.iot_api import IoTApiClient
+from .ecoflow.iot_api import IoTApiClient, resolve_iot_api
 from .ecoflow.modbus_local import (
     MODBUS_DEFAULT_PORT,
     ModbusConnectError,
@@ -179,7 +180,7 @@ def _device_label(device: dict[str, Any]) -> str:
     sn_short = short_serial(sn)
     status = "" if device.get("online", 0) else " (offline)"
     status += unsupported_suffix(device.get("device_type"))
-    if device.get("device_type") == DEVICE_TYPE_POWERSTREAM:
+    if requires_standard_mode(device.get("device_type")):
         status += " - requires Standard Mode"
     elif requires_enhanced_mode(device.get("device_type"), sn):
         status += " - requires Enhanced Mode"
@@ -330,14 +331,20 @@ class SetupFlowMixin(_Base):
             self._secret_key = user_input[CONF_SECRET_KEY].strip()
 
             session = async_get_clientsession(self.hass)
-            api = IoTApiClient(session, self._access_key, self._secret_key)
-
             try:
-                creds = await api.get_mqtt_credentials()
-                if creds is None:
-                    errors["base"] = "invalid_auth"
+                res = await resolve_iot_api(
+                    session,
+                    self._access_key,
+                    self._secret_key,
+                    client_cls=IoTApiClient,
+                )
+                if res.credentials is None:
+                    errors["base"] = (
+                        "cannot_connect" if res.unreachable else "invalid_auth"
+                    )
                 else:
-                    devices = await api.get_device_list()
+                    self._iot_api_base = res.base_url
+                    devices = await res.client.get_device_list()
                     if devices is None or len(devices) == 0:
                         errors["base"] = "no_devices"
                     else:
@@ -563,17 +570,16 @@ class SetupFlowMixin(_Base):
                     return self.async_abort(reason="already_configured")
                 errors["base"] = "no_devices"
             elif self._auth_type == AUTH_METHOD_APP and any(
-                d["sn"] in selected_sns
-                and d.get("device_type") == DEVICE_TYPE_POWERSTREAM
+                d["sn"] in selected_sns and requires_standard_mode(d.get("device_type"))
                 for d in self._devices
             ):
-                errors["base"] = "powerstream_requires_standard"
+                errors["base"] = "device_requires_standard"
             elif self._auth_type != AUTH_METHOD_APP and any(
                 d["sn"] in selected_sns
                 and requires_enhanced_mode(d.get("device_type"), d["sn"])
                 for d in self._devices
             ):
-                # The mirror of the PowerStream case. These devices report
+                # The mirror of the Standard-only case. These devices report
                 # on the app channel only, so a developer-key entry would
                 # set one up and then never receive a reading.
                 errors["base"] = "device_requires_enhanced"
@@ -622,10 +628,11 @@ class SetupFlowMixin(_Base):
                             for sn in device_options
                             if sn not in held_elsewhere
                             and not (
-                                next(d for d in self._devices if d["sn"] == sn).get(
-                                    "device_type"
+                                requires_standard_mode(
+                                    next(d for d in self._devices if d["sn"] == sn).get(
+                                        "device_type"
+                                    )
                                 )
-                                == DEVICE_TYPE_POWERSTREAM
                                 if self._auth_type == AUTH_METHOD_APP
                                 else requires_enhanced_mode(
                                     next(d for d in self._devices if d["sn"] == sn).get(
@@ -703,6 +710,7 @@ class SetupFlowMixin(_Base):
         else:
             data[CONF_ACCESS_KEY] = self._access_key
             data[CONF_SECRET_KEY] = self._secret_key
+            store_iot_api_base(data, self._iot_api_base)
             if mode == MODE_ENHANCED:
                 data[CONF_EMAIL] = email
                 data[CONF_PASSWORD] = password

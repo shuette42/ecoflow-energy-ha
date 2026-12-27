@@ -21,6 +21,8 @@ from ecoflow_energy.const import (
     DELTA3_SENSORS,
     DELTA_PROFILE_R331,
     DELTA_PROFILE_R351,
+    DELTAPRO_BINARY_SENSORS,
+    DELTAPRO_SENSORS,
     DEVICE_TYPE_DISPLAY_NAMES,
     ENHANCED_ONLY_DEVICE_TYPES,
     OCEAN2_CONTROLS,
@@ -130,6 +132,23 @@ class TestDeviceTypeRouting:
         assert get_device_type("Power Stream", "") == "powerstream"
         assert get_device_type("STREAM AC Pro", "") == "stream"
         assert get_device_type("Power Stream", "HW51TEST00000001") == "powerstream"
+
+    def test_the_delta_pro_is_routed_by_its_prefix(self) -> None:
+        """`DCAB` reports an empty product name through the Developer API, and
+        the name "DELTA Pro" would reach the "delta" keyword and land on the
+        Delta 2 Max set, whose keys this unit does not send (#889)."""
+        assert get_device_type("", "DCABTEST00000001") == "delta_pro"
+        assert get_device_type("DELTA Pro", "DCABTEST00000001") == "delta_pro"
+        assert get_device_name("", "DCABTEST00000001").startswith("DELTA Pro")
+        assert DEVICE_TYPE_DISPLAY_NAMES["delta_pro"] == "DELTA Pro"
+
+    def test_the_delta_pro_prefix_leaves_the_other_deltas_alone(self) -> None:
+        assert get_device_type("DELTA 2 Max", "R351TEST00000001") == "delta"
+        assert get_device_type("DELTA Max", "R331TEST00000001") == "delta"
+        assert get_device_type("", "R611TEST00000001") == "delta"
+        assert get_device_type("", "Y711TEST00000001") == "delta_pro_ultra"
+        # Without the prefix the name still takes the keyword route.
+        assert get_device_type("DELTA Pro", "") == "delta"
 
     def test_both_solar_tracker_prefixes_classify_and_are_named(self) -> None:
         """One product, two account prefixes, and the classification is the
@@ -1243,6 +1262,8 @@ _STANDARD_MODE_SOURCES = (
     ("DELTA3_SELECTS", DELTA3_SELECTS, "delta3_http.py"),
     ("POWEROCEAN_SENSORS", POWEROCEAN_SENSORS, "powerocean_http.py"),
     ("POWEROCEAN_BINARY_SENSORS", POWEROCEAN_BINARY_SENSORS, "powerocean_http.py"),
+    ("DELTAPRO_SENSORS", DELTAPRO_SENSORS, "delta_pro_http.py"),
+    ("DELTAPRO_BINARY_SENSORS", DELTAPRO_BINARY_SENSORS, "delta_pro_http.py"),
 )
 
 _PARSER_DIR = (

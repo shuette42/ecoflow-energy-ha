@@ -568,6 +568,84 @@ class TestUnsupportedDeviceSkip:
             }
         ]
 
+    async def test_app_auth_delta_pro_is_skipped_but_keeps_the_probe(
+        self,
+        hass: HomeAssistant,
+        mock_mqtt_client,
+        mock_enhanced_auth,
+        caplog,
+    ) -> None:
+        """A DELTA Pro has no app-channel parser, but its app channel is
+        unproven rather than absent: the opt-in raw capture still probes it,
+        which is how app-channel support would be learned (#889)."""
+        delta_pro = {
+            "sn": "DCABTEST00000001",
+            "name": "",
+            "product_name": "",
+            "device_type": "unknown",
+            "online": 1,
+        }
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy",
+            data={
+                CONF_AUTH_METHOD: AUTH_METHOD_APP,
+                CONF_MODE: MODE_ENHANCED,
+                CONF_EMAIL: "test@example.com",
+                CONF_PASSWORD: "test_password",
+                CONF_USER_ID: "uid",
+                CONF_DEVICES: [MOCK_POWEROCEAN_DEVICE, delta_pro],
+                CONF_RAW_CAPTURE: True,
+                CONF_RAW_CAPTURE_UNTIL: 9_000_000_000.0,
+            },
+            unique_id="test@example.com",
+        )
+        entry.add_to_hass(hass)
+
+        with (
+            patch(
+                "custom_components.ecoflow_energy.coordinator."
+                "EcoFlowDeviceCoordinator.async_config_entry_first_refresh",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "custom_components.ecoflow_energy.async_start_probes",
+                new_callable=AsyncMock,
+                return_value=[],
+            ) as start_probes,
+        ):
+            assert await hass.config_entries.async_setup(entry.entry_id) is True
+            await hass.async_block_till_done()
+
+        coordinators = hass.data[DOMAIN][entry.entry_id]
+        assert set(coordinators) == {MOCK_POWEROCEAN_DEVICE["sn"]}
+        skipped = hass.data[DATA_SKIPPED_DEVICES][entry.entry_id]
+        assert skipped == [
+            {
+                "sn_prefix": "DCAB",
+                "device_tag": device_log_tag("DCABTEST00000001"),
+                "sn": "DCABTEST00000001",
+                "product_name": "DELTA Pro",
+                "reason": "DELTA Pro requires Standard Mode",
+                "probe_eligible": True,
+            }
+        ]
+        start_probes.assert_awaited_once()
+        await_args = start_probes.await_args
+        assert await_args is not None
+        assert await_args.args[1] == [
+            {"sn": "DCABTEST00000001", "product_name": "DELTA Pro"}
+        ]
+        warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelname == "WARNING" and "DELTA Pro" in record.getMessage()
+        ]
+        assert warnings == [
+            f"Skipping DELTA Pro {device_log_tag('DCABTEST00000001')}: "
+            "this device requires Standard Mode"
+        ]
+
     @pytest.mark.parametrize(
         ("sn", "device_type", "label"),
         [

@@ -126,7 +126,7 @@
       "no_devices": "No devices found. Make sure devices are bound in the EcoFlow app.",
       "enhanced_login_failed": "Enhanced Mode login failed. Check your EcoFlow app email and password.",
       "enhanced_decrypt_failed": "Enhanced Mode credential decryption failed.",
-      "powerstream_requires_standard": "PowerStream requires Standard Mode with Developer API keys.",
+      "device_requires_standard": "This device requires Standard Mode with Developer API keys.",
       "device_requires_enhanced": "This device requires Enhanced Mode with your EcoFlow account.",
       "unknown": "An unexpected error occurred.",
       "unsupported_device": "This device is not a supported three-phase PowerOcean. Only that model can be read over Modbus here.",
@@ -199,7 +199,7 @@
       "enhanced_login_failed": "Enhanced Mode login failed.",
       "enhanced_decrypt_failed": "Enhanced Mode credential decryption failed.",
       "no_devices": "Please select at least one device.",
-      "powerstream_requires_standard": "PowerStream requires Standard Mode with Developer API keys.",
+      "device_requires_standard": "This device requires Standard Mode with Developer API keys.",
       "device_requires_enhanced": "This device requires Enhanced Mode with your EcoFlow account.",
       "unknown": "An unexpected error occurred.",
       "device_in_other_entry": "A selected device is already set up in another EcoFlow Energy entry, for example a Local entry. Deselect it to continue."
@@ -3053,6 +3053,33 @@
       },
       "port_priority_dc_cutoff_soc": {
         "name": "DC cutoff level"
+      },
+      "ac_cfg_out_vol_v": {
+        "name": "AC Output Voltage Setting"
+      },
+      "ac_cfg_out_freq_hz": {
+        "name": "AC Output Frequency Setting"
+      },
+      "generator_start_soc_pct": {
+        "name": "Smart Generator Start SoC"
+      },
+      "generator_stop_soc_pct": {
+        "name": "Smart Generator Stop SoC"
+      },
+      "car_input_current_a": {
+        "name": "Car Input Current"
+      },
+      "screen_brightness_pct": {
+        "name": "Screen Brightness"
+      },
+      "screen_timeout_s": {
+        "name": "Screen Timeout"
+      },
+      "unit_timeout_min": {
+        "name": "Unit Timeout"
+      },
+      "ac_timeout_min": {
+        "name": "AC Timeout"
       }
     },
     "binary_sensor": {
@@ -3346,6 +3373,15 @@
       },
       "port_priority_dc_limited": {
         "name": "DC non-essential"
+      },
+      "ac_xboost": {
+        "name": "X-Boost"
+      },
+      "ac_auto_on": {
+        "name": "AC Always On"
+      },
+      "beep_enabled": {
+        "name": "Beeper"
       }
     },
     "switch": {

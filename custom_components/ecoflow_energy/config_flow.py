@@ -22,7 +22,14 @@ from .config_flow_options import OptionsFlowMixin
 from .config_flow_reauth import ReauthFlowMixin
 from .config_flow_reconfigure import ReconfigureFlowMixin
 from .config_flow_setup import SetupFlowMixin
-from .const import AUTH_METHOD_DEVELOPER, CONF_MODE, DOMAIN, MODE_LOCAL, MODE_STANDARD
+from .const import (
+    AUTH_METHOD_DEVELOPER,
+    CONF_MODE,
+    DOMAIN,
+    IOT_API_BASE,
+    MODE_LOCAL,
+    MODE_STANDARD,
+)
 
 # hassfest requires config_flow to be a literal file - do not convert this
 # module into a config_flow/ package.
@@ -56,6 +63,7 @@ class EcoFlowEnergyConfigFlow(
         """Initialize the config flow."""
         self._access_key: str = ""
         self._secret_key: str = ""
+        self._iot_api_base: str = IOT_API_BASE
         self._email: str = ""
         self._password: str = ""
         self._user_id: str = ""
