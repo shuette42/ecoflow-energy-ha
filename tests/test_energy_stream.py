@@ -1002,3 +1002,74 @@ class TestPowerPulseStandaloneModeCtrlPayload:
                 keep_charging_en=0,
                 solar_current_da=100,
             )
+
+
+class TestPowerPulseC371StandaloneControls:
+    """PowerPulse 2 C371 standalone registration and 2/81 payloads (#899)."""
+
+    C371_SN = "C371TEST00000001"
+
+    def test_c371_row_enables_own_route_only(self):
+        from ecoflow_energy.ecoflow.energy_stream import powerpulse_controls
+
+        row = powerpulse_controls(self.C371_SN)
+        assert row is not None
+        assert row.max_current_a == 32
+        assert row.own_route is True
+        assert row.settings_controls is False
+        assert row.solar_min_current_a == 16
+        assert row.own_charge_mode is False
+
+    @pytest.mark.parametrize(
+        ("action", "expected_pdata"), [("start", "2001"), ("stop", "2002")]
+    )
+    def test_c371_standalone_start_stop_payload(self, action: str, expected_pdata: str):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_charge_ctrl_payload,
+        )
+
+        payload = build_powerpulse_standalone_charge_ctrl_payload(
+            action,
+            self.C371_SN,
+            seq=11,  # type: ignore[arg-type]
+        )
+        headers, _ = decode_header_message(payload)
+        assert len(headers) == 1
+        hdr = headers[0]
+        assert hdr["cmd_func"] == 2
+        assert hdr["cmd_id"] == 81
+        assert hdr["dest"] == 2
+        assert hdr["device_sn"] == self.C371_SN
+        assert hdr["pdata"] == expected_pdata
+
+    @pytest.mark.parametrize(
+        ("amps", "expected_pdata"),
+        [(6, "283c3802"), (15, "2896013802"), (32, "28c0023802")],
+    )
+    def test_c371_standalone_current_payload_up_to_32_a(
+        self, amps: int, expected_pdata: str
+    ):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_current_ctrl_payload,
+        )
+
+        payload = build_powerpulse_standalone_current_ctrl_payload(
+            amps, self.C371_SN, seq=12
+        )
+        headers, _ = decode_header_message(payload)
+        assert len(headers) == 1
+        hdr = headers[0]
+        assert hdr["cmd_func"] == 2
+        assert hdr["cmd_id"] == 81
+        assert hdr["dest"] == 2
+        assert hdr["device_sn"] == self.C371_SN
+        assert hdr["pdata"] == expected_pdata
+
+    @pytest.mark.parametrize("amps", [5, 33])
+    def test_c371_standalone_current_rejects_out_of_range(self, amps: int):
+        from ecoflow_energy.ecoflow.energy_stream import (
+            build_powerpulse_standalone_current_ctrl_payload,
+        )
+
+        with pytest.raises(ValueError, match=r"6\.\.32"):
+            build_powerpulse_standalone_current_ctrl_payload(amps, self.C371_SN, seq=1)
