@@ -1553,8 +1553,9 @@ class TestTheScheduleChargePowerCeiling:
         assert schedule_power_max_w("R372TEST00000001", 2) == 29900
 
     def test_parallel_units_are_counted_from_the_per_inverter_readings(self) -> None:
-        """The pair puts inverter_N_soc_pct keys beside the system totals; a
-        single unit sends none, and an empty slot does not count."""
+        """The pair puts inverter_N_{soc_pct,solar_w,batt_w} keys beside the
+        system totals; a single unit sends none, and an empty, non-finite, or
+        invalid slot does not count."""
         from ecoflow_energy.ecoflow.const import powerocean_parallel_units
 
         assert powerocean_parallel_units(None) == 1
@@ -1601,6 +1602,25 @@ class TestTheScheduleChargePowerCeiling:
         assert (
             powerocean_parallel_units(
                 {"inverter_1_soc_pct": True, "inverter_2_soc_pct": 84}
+            )
+            == 1
+        )
+        assert (
+            powerocean_parallel_units(
+                {
+                    "inverter_1_solar_w": float("nan"),
+                    "inverter_2_batt_w": float("inf"),
+                }
+            )
+            == 1
+        )
+        assert (
+            powerocean_parallel_units(
+                {
+                    "inverter_0_soc_pct": 80,
+                    "inverter_-1_soc_pct": 80,
+                    "inverter_1_soc_pct": 89,
+                }
             )
             == 1
         )

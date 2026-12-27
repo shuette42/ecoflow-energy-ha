@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from hashlib import sha256
 from typing import Any
 
@@ -627,6 +628,7 @@ def powerocean_parallel_units(data: dict[str, Any] | None) -> int:
             or not key.startswith("inverter_")
             or isinstance(value, bool)
             or not isinstance(value, (int, float))
+            or not math.isfinite(value)
         ):
             continue
         for suffix in suffixes:

@@ -545,9 +545,16 @@ class TestTheNumber:
         number = _prepare(_by_key(numbers, "schedule_1_power_w"), hass)
         assert number.native_max_value == 6000
 
+        # Seed initial bounds and pack floor before parallel readings arrive,
+        # so the assertion below proves the 6000 -> 12000 ceiling move itself
+        # triggers async_write_ha_state().
+        coordinator._apply_data({"bp_online_sum": 4})
+        number._handle_coordinator_update()
+        assert number.native_min_value == 400
+        assert number.native_max_value == 6000
+
         coordinator._apply_data(
             {
-                "bp_online_sum": 4,
                 "inverter_1_soc_pct": 89,
                 "inverter_2_soc_pct": 89,
             }
