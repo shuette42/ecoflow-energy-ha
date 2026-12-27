@@ -1551,6 +1551,38 @@ class TestTheScheduleChargePowerCeiling:
             )
             == 1
         )
+        assert (
+            powerocean_parallel_units(
+                {"inverter_1_solar_w": 120, "inverter_2_solar_w": 80}
+            )
+            == 2
+        )
+        assert (
+            powerocean_parallel_units(
+                {
+                    "inverter_1_batt_w": 120,
+                    "inverter_2_batt_w": 0,
+                    "inverter_2_soc_pct": None,
+                }
+            )
+            == 2
+        )
+        assert (
+            powerocean_parallel_units(
+                {
+                    "inverter_1_soc_pct": 89,
+                    "inverter_2_soc_pct": None,
+                    "inverter_2_batt_w": 0,
+                }
+            )
+            == 2
+        )
+        assert (
+            powerocean_parallel_units(
+                {"inverter_1_soc_pct": True, "inverter_2_soc_pct": 84}
+            )
+            == 1
+        )
 
     def test_the_floor_is_a_hundred_watts_per_online_pack(self) -> None:
         from ecoflow_energy.ecoflow.const import schedule_power_min_w

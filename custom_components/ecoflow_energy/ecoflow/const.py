@@ -574,19 +574,30 @@ def powerocean_parallel_units(data: dict[str, Any] | None) -> int:
 
     The per-inverter readings of a parallel system arrive as a list of unit
     rows next to the system total; the parser publishes them as
-    ``inverter_N_soc_pct`` (see ``remap_parallel_unit_keys``). A single unit
-    never sends the list and has none of these keys. Count the slots carrying
-    a reading, with a floor of one for a single unit or data not yet received.
+    ``inverter_N_soc_pct``, ``inverter_N_solar_w`` and ``inverter_N_batt_w``
+    (see ``remap_parallel_unit_keys``). A single unit never sends the list and
+    has none of these keys. Count distinct positive indices across all three
+    keys with a numeric, non-bool value: a zero SoC can be omitted from the
+    protobuf frame, while the remapped solar and battery power keys are
+    zero-filled for every linked unit. The floor is one for a single unit or
+    data not yet received.
     """
+    suffixes = ("_soc_pct", "_solar_w", "_batt_w")
     indices: set[int] = set()
     for key, value in (data or {}).items():
-        if value is None or not isinstance(key, str):
+        if (
+            not isinstance(key, str)
+            or not key.startswith("inverter_")
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
             continue
-        if not (key.startswith("inverter_") and key.endswith("_soc_pct")):
-            continue
-        index = key[len("inverter_") : -len("_soc_pct")]
-        if index.isdigit() and int(index) >= 1:
-            indices.add(int(index))
+        for suffix in suffixes:
+            if key.endswith(suffix):
+                index = key[len("inverter_") : -len(suffix)]
+                if index.isascii() and index.isdigit() and int(index) >= 1:
+                    indices.add(int(index))
+                break
     return max(len(indices), 1)
 
 

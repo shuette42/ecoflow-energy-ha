@@ -552,6 +552,9 @@ class TestTheNumber:
                 "inverter_2_soc_pct": 89,
             }
         )
+        number.async_write_ha_state.reset_mock()
+        number._handle_coordinator_update()
+        assert number.async_write_ha_state.called
         assert number.native_min_value == 400
         assert number.native_max_value == 12000
 
