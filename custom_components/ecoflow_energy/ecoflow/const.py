@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from hashlib import sha256
 from typing import Any
 
@@ -561,9 +562,8 @@ POWEROCEAN_SCHEDULE_POWER_MAX_W: dict[str, int] = {
     "HJ36": 8000,
     "HJ37": 12000,
     # Single-phase units. The app multiplies this by the number of linked
-    # units when a system runs in parallel. Nothing in this integration reads
-    # that count, so a parallel installation is offered the single-unit
-    # ceiling rather than a guessed multiple of it.
+    # units when a system runs in parallel; powerocean_parallel_units() reads
+    # that count from the per-inverter readings (see schedule_power_max_w).
     "J32B": 6000,
     "J32D": 6000,
     "J32E": 6000,
@@ -607,16 +607,60 @@ POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W = 100
 POWEROCEAN_FEED_SCHEDULE_POWER_MAX_DEFAULT_W = 5000
 
 
-def schedule_power_max_w(sn: str) -> int:
-    """Return the scheduled charge power ceiling for this unit, in watts."""
+def powerocean_parallel_units(data: dict[str, Any] | None) -> int:
+    """Return the number of inverters reporting in a parallel PowerOcean pair.
+
+    The per-inverter readings of a parallel system arrive as a list of unit
+    rows next to the system total; the parser publishes them as
+    ``inverter_N_soc_pct``, ``inverter_N_solar_w`` and ``inverter_N_batt_w``
+    (see ``remap_parallel_unit_keys``). A single unit never sends the list and
+    has none of these keys. Count distinct positive indices across all three
+    keys with a numeric, non-bool value: a zero SoC can be omitted from the
+    protobuf frame, while the remapped solar and battery power keys are
+    zero-filled for every linked unit. The floor is one for a single unit or
+    data not yet received.
+    """
+    suffixes = ("_soc_pct", "_solar_w", "_batt_w")
+    indices: set[int] = set()
+    for key, value in (data or {}).items():
+        if (
+            not isinstance(key, str)
+            or not key.startswith("inverter_")
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            continue
+        for suffix in suffixes:
+            if key.endswith(suffix):
+                index = key[len("inverter_") : -len(suffix)]
+                if index.isascii() and index.isdigit() and int(index) >= 1:
+                    indices.add(int(index))
+                break
+    return max(len(indices), 1)
+
+
+def schedule_power_max_w(sn: str, linked_units: int = 1) -> int:
+    """Return the scheduled charge power ceiling for this unit, in watts.
+
+    ``linked_units`` is the number of inverters in the system, from
+    ``powerocean_parallel_units()``. A parallel pair of single-phase units is
+    offered that multiple of the single-unit ceiling by the app; the default
+    of one keeps the single-unit ceiling.
+    """
     prefix = (sn or "")[:4].upper()
     exact = POWEROCEAN_SCHEDULE_POWER_MAX_W.get(prefix)
     if exact is not None:
-        return exact
-    for family, ceiling in _POWEROCEAN_SCHEDULE_POWER_MAX_FAMILY_W:
-        if prefix.startswith(family):
-            return ceiling
-    return POWEROCEAN_SCHEDULE_POWER_MAX_DEFAULT_W
+        ceiling = exact
+    else:
+        ceiling = POWEROCEAN_SCHEDULE_POWER_MAX_DEFAULT_W
+        for family, family_ceiling in _POWEROCEAN_SCHEDULE_POWER_MAX_FAMILY_W:
+            if prefix.startswith(family):
+                ceiling = family_ceiling
+                break
+    if prefix.startswith("J32") and linked_units > 1:
+        return ceiling * linked_units
+    return ceiling
 
 
 # Which surplus field the SoC/surplus pair write sends, by serial prefix. The

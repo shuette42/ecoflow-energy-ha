@@ -65,6 +65,7 @@ from .coordinator.local_modbus import (
 )
 from .ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
+    powerocean_parallel_units,
     schedule_power_max_w,
     schedule_power_min_w,
     supports_powerocean_led_write,
@@ -730,8 +731,11 @@ class EcoFlowNumber(
                 return None
             return float(POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W), float(ceiling)
 
-        packs = as_known_int((self.coordinator.data or {}).get("bp_online_sum"))
-        upper = schedule_power_max_w(self.coordinator.device_sn)
+        data = self.coordinator.data or {}
+        packs = as_known_int(data.get("bp_online_sum"))
+        upper = schedule_power_max_w(
+            self.coordinator.device_sn, powerocean_parallel_units(data)
+        )
         lower = schedule_power_min_w(packs)
         if lower > upper:
             # More packs than the model's ceiling allows for at 100 W each.

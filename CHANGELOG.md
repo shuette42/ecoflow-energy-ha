@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.32.1] - 2026-12-27
+
+### Fixed
+
+- PowerOcean single-phase parallel pair (`J32*`), Enhanced Mode: Schedule N Charge Power now follows the app's combined ceiling, 6000 W per linked inverter (12000 W for a two-inverter pair), instead of capping at the single-unit 6000 W. The number of linked inverters comes from the per-inverter readings the pair already publishes, so a single unit keeps its 6000 W ceiling. (Ref #436) Thanks to @jepickup for the hardware check on a J329 parallel pair and PR #888.
+
 ## [1.32.0] - 2026-12-27
 
 ### Added
