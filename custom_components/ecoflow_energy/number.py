@@ -516,9 +516,10 @@ class EcoFlowNumber(
         follows the prefix of the rod's own serial (`heating_rod_sn`), the
         declared range until that serial is reported.
         The PowerPulse 2 current numbers are an eighth: each ends at its
-        wallbox row's ceiling (16 A Solar Minimum on every variant), and the
-        Custom Charging Current also at the reported Maximum Current, rounded
-        down to whole amps and never below the 6 A floor (#725).
+        wallbox row's ceiling (16 A Solar Minimum on every variant), and both
+        Custom Charging Current and Charging Current Setpoint also end at the
+        reported Maximum Current, rounded down to whole amps and never below
+        the 6 A floor (#725, #899).
         Every other number keeps the range its definition declares.
         """
         if _is_main_only_limit(self.coordinator, self._definition):
@@ -631,12 +632,13 @@ class EcoFlowNumber(
                 pulse_upper = float(pulse_row.solar_min_current_a)
             else:
                 pulse_upper = float(pulse_row.max_current_a)
-            if key == "ev_custom_current_a":
-                # The app keeps the Custom current at or below the reported
-                # Maximum Current, and the setter refuses above it. Whole
-                # amps only, so a non-whole maximum rounds down; one at or
-                # below the floor collapses the range to the floor. An
-                # unreported maximum keeps the row ceiling: never guessed.
+            if key in ("ev_custom_current_a", "ev_charge_current_a"):
+                # The app keeps Custom Charging Current and standalone Charging
+                # Current Setpoint at or below the reported Maximum Current,
+                # and the setters refuse above it. Whole amps only, so a
+                # non-whole maximum rounds down; one at or below the floor
+                # collapses the range to the floor. An unreported maximum keeps
+                # the row ceiling: never guessed.
                 maximum = (self.coordinator.data or {}).get("ev_max_current_a")
                 if (
                     isinstance(maximum, (int, float))

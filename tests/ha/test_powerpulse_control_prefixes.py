@@ -52,12 +52,13 @@ async def test_control_creation_by_prefix(
         (switch_setup, 5 * int(sibling)),
     ]
     if prefix == "C371":
-        # #725: behind one PowerOcean the start/stop buttons, the three
-        # current numbers and the charging mode; no own route, no settings or
-        # display controls.
+        # #725 / #899: behind one PowerOcean the start/stop buttons, the three
+        # current numbers and the charging mode; standalone gets start/stop and
+        # the charging current setpoint; no standalone mode select and no
+        # settings or display controls.
         counts = [
-            (button_setup, 2 * int(sibling)),
-            (number_setup, 3 * int(sibling)),
+            (button_setup, 2),
+            (number_setup, 3 if sibling else 1),
             (select_setup, 1 * int(sibling)),
             (switch_setup, 0),
         ]

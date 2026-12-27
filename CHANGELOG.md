@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.32.1] - 2026-12-27
+## [1.33.0] - 2026-12-27
+
+### Added
+
+- PowerPulse 2 (`C371`), Enhanced Mode: standalone installations without a PowerOcean now get the Wallbox Start Charging and Wallbox Stop Charging buttons and the Wallbox Charging Current Setpoint number, using the wallbox's own channel. Charging Current Setpoint runs from 6 A up to the wallbox's reported Maximum Current (32 A at most on `C371`, 16 A at most on `C376` and `C374`) and refuses values above that limit before sending. Setting a charging current switches the wallbox from Fast into Custom mode, and the Wallbox Charging Mode select, Wallbox Maximum Current, Wallbox Phase Setting and settings switches remain unavailable on a standalone `C371`. Coupled `C371` (with one PowerOcean), multi-PowerOcean setups and Standard Mode are unchanged. Thanks to @robertopasianot for the diagnostics and recordings. (Ref #899, Ref #725)
 
 ### Fixed
 

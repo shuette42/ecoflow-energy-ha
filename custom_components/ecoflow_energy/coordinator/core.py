@@ -828,11 +828,11 @@ class EcoFlowDeviceCoordinator(
         set topic, addressed to the wallbox accessory (ADR-009 decisions
         1-3). `"own"`: no PowerOcean in the entry - `2/81` on the wallbox's
         own set topic (ADR-009 addendum of 2026-09-12, from one recording of
-        the app doing exactly that). `None`: two or more PowerOceans, where
-        the relayed command has no way to pick the parent and the own-topic
-        command has not been observed on such an account; with no
-        PowerOcean for a variant whose `POWERPULSE_CONTROLS` row has
-        `own_route` False (`C371`, #725) or that has no row at all - and also while
+        the app doing exactly that; extended to `C371` in #899). `None`: two
+        or more PowerOceans, where the relayed command has no way to pick the
+        parent and the own-topic command has not been observed on such an
+        account; with no PowerOcean for a variant whose `POWERPULSE_CONTROLS`
+        row has `own_route` False or that has no row at all - and also while
         the entry is torn down and its coordinator table is gone, so a press
         racing the unload sends nothing on either route. Resolved fresh on
         every call, like `powerocean_sibling()`.
@@ -843,8 +843,7 @@ class EcoFlowDeviceCoordinator(
         if len(matches) == 1:
             return "sibling"
         if not matches:
-            # The own route only where the variant's row admits it (#725): a
-            # `C371` was never seen written on its own topic.
+            # The own route only where the variant's row admits it (#725, #899).
             row = powerpulse_controls(self.device_sn)
             return "own" if row is not None and row.own_route else None
         return None

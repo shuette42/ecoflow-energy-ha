@@ -1,10 +1,12 @@
-"""PowerPulse 2 `C371` controls behind one PowerOcean (#725).
+"""PowerPulse 2 `C371` controls behind one PowerOcean (#725) and standalone (#899).
 
 The `C371` row in `POWERPULSE_CONTROLS` admits the three current numbers up
-to 32 A, the charging mode and start/stop through a PowerOcean, and nothing
-on its own topic and no settings or display control. `C376` keeps 16 A and
-every control on both routes. The `C371` read-back frames come from the
-reporter's recording (`c371_param_writes_20261113.json`).
+to 32 A, the charging mode and start/stop through a PowerOcean (#725), and
+start/stop plus charging current setpoint up to 32 A (capped at reported
+Maximum Current) on its own topic without a PowerOcean (#899), with no
+standalone charging mode select and no settings or display control. `C376`
+keeps 16 A and every control on both routes. The coupled `C371` read-back
+frames come from the reporter's recording (`c371_param_writes_20261113.json`).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from custom_components.ecoflow_energy.switch import async_setup_entry as switch_
 from . import test_powerpulse2_charge_action as charge_action
 from . import test_powerpulse2_controls as controls
 from .conftest import add_entities_collector
+from .test_powerpulse2_charge_current import _heartbeat_frame_with_charge_current
 from .test_powerpulse2_max_current import _heartbeat_frame_with_max_current
 
 C371_SN = "C371TEST00000001"
@@ -96,10 +99,12 @@ async def _wallbox_entities(
     hass: HomeAssistant, serial: str, oceans: int
 ) -> tuple[EcoFlowDeviceCoordinator, dict[str, Any]]:
     """Set up all four platforms; return the wallbox and its entities by key."""
+    ocean_devices = [
+        {**controls.POWEROCEAN_DEVICE, "sn": f"HJ31TEST0000000{i + 1}"}
+        for i in range(oceans)
+    ]
     with patch.dict(controls.POWERPULSE2_DEVICE, {"sn": serial}):
-        entry, _, wallbox = controls._wire_entry(
-            hass, [controls.POWEROCEAN_DEVICE] * oceans
-        )
+        entry, _, wallbox = controls._wire_entry(hass, ocean_devices)
     _report_everything(wallbox, serial)
     by_key: dict[str, Any] = {}
     for setup in (button_setup, number_setup, select_setup, switch_setup):
@@ -195,12 +200,216 @@ async def test_c371_custom_current_bound_is_whole_amps_and_never_below_6(
     assert (custom.native_min_value, custom.native_max_value) == (6.0, ceiling)
 
 
-async def test_c371_without_a_powerocean_has_no_route_and_no_controls(
+async def test_c371_without_a_powerocean_gets_only_start_stop_and_charge_current(
     hass: HomeAssistant,
 ) -> None:
+    """Standalone C371 exposes start, stop and charging current setpoint only (#899)."""
     wallbox, entities = await _wallbox_entities(hass, C371_SN, oceans=0)
+    assert wallbox.charge_action_route() == "own"
+    assert set(entities) == {
+        "ev_start_charging",
+        "ev_stop_charging",
+        "ev_charge_current_a",
+    }
+    assert not (CORE_KEYS | SETTINGS_KEYS) & set(entities)
+
+
+async def test_c371_with_two_poweroceans_has_no_route_and_no_controls(
+    hass: HomeAssistant,
+) -> None:
+    wallbox, entities = await _wallbox_entities(hass, C371_SN, oceans=2)
     assert wallbox.charge_action_route() is None
     assert entities == {}
+
+
+async def test_c371_standalone_charge_current_bounds_follow_reported_maximum(
+    hass: HomeAssistant,
+) -> None:
+    """Standalone C371 setpoint runs 6..32 A and tracks reported ev_max_current_a."""
+    wallbox, entities = await _wallbox_entities(hass, C371_SN, oceans=0)
+    charge_current = entities["ev_charge_current_a"]
+    platform = MockEntityPlatform(hass, domain="number", platform_name=DOMAIN)
+    await platform.async_add_entities([charge_current])
+
+    # Unreported ev_max_current_a keeps row ceiling (32 A).
+    wallbox._device_data.pop("ev_max_current_a")
+    _publish_state(wallbox)
+    await hass.async_block_till_done()
+    assert (charge_current.native_min_value, charge_current.native_max_value) == (
+        6.0,
+        32.0,
+    )
+    state = hass.states.get(charge_current.entity_id)
+    assert state is not None
+    assert state.attributes["max"] == 32.0
+
+    # Reported 16 A narrows max and publishes new attribute even without value change.
+    wallbox.set_device_value("ev_max_current_a", 16.0)
+    _publish_state(wallbox)
+    await hass.async_block_till_done()
+    assert charge_current.native_max_value == 16.0
+    state = hass.states.get(charge_current.entity_id)
+    assert state is not None
+    assert state.attributes["max"] == 16.0
+
+    # Raising ev_max_current_a to 32 A widens max back to 32 A.
+    wallbox.set_device_value("ev_max_current_a", 32.0)
+    _publish_state(wallbox)
+    await hass.async_block_till_done()
+    assert charge_current.native_max_value == 32.0
+    state = hass.states.get(charge_current.entity_id)
+    assert state is not None
+    assert state.attributes["max"] == 32.0
+
+    # Non-whole max rounds down; below floor collapses to 6 A; >32 A stays at 32 A.
+    for reported, expected_max in [(16.5, 16.0), (6.0, 6.0), (4.0, 6.0), (40.0, 32.0)]:
+        wallbox.set_device_value("ev_max_current_a", reported)
+        _publish_state(wallbox)
+        await hass.async_block_till_done()
+        assert (charge_current.native_min_value, charge_current.native_max_value) == (
+            6.0,
+            expected_max,
+        )
+
+
+def _wire_standalone_writer(
+    hass: HomeAssistant, serial: str
+) -> EcoFlowDeviceCoordinator:
+    with patch.dict(charge_action.POWERPULSE2_DEVICE, {"sn": serial}):
+        _, _, wallbox = charge_action._wire_entry(hass, [])
+    charge_action._apply_status(wallbox, 3)
+    return wallbox
+
+
+async def test_c371_standalone_start_stop_and_current_send_2_81_and_confirm_on_2_33(
+    hass: HomeAssistant,
+) -> None:
+    """Standalone C371 start, stop and current send 2/81 and confirm on 2/33."""
+    wallbox = _wire_standalone_writer(hass, C371_SN)
+
+    # Start from preparing -> 2/81 f4=1 -> confirms on 2/33 charging.
+    charge_action._apply_status(wallbox, 2)  # preparing
+    start_task = asyncio.create_task(
+        wallbox.async_set_powerpulse_charge_action("start")
+    )
+    await asyncio.sleep(0.05)
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 1
+    published = charge_action._mqtt(wallbox).send_proto_set.call_args.args[0]
+    headers, _ = decode_header_message(published)
+    assert (headers[0]["cmd_func"], headers[0]["cmd_id"], headers[0]["dest"]) == (
+        2,
+        81,
+        2,
+    )
+    assert headers[0]["device_sn"] == C371_SN
+    assert bytes.fromhex(headers[0]["pdata"]) == b"\x20\x01"
+    charge_action._apply_status(wallbox, 3)  # charging
+    await asyncio.wait_for(start_task, timeout=2)
+
+    # Current 32 A (with ev_max_current_a=32.0): 2/81 f5=320, f7=2 -> 2/33 f17=320.
+    wallbox.set_device_value("ev_max_current_a", 32.0)
+    current_task = asyncio.create_task(wallbox.async_set_powerpulse_charge_current(32))
+    await asyncio.sleep(0.05)
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 2
+    published = charge_action._mqtt(wallbox).send_proto_set.call_args.args[0]
+    headers, _ = decode_header_message(published)
+    assert (headers[0]["cmd_func"], headers[0]["cmd_id"], headers[0]["dest"]) == (
+        2,
+        81,
+        2,
+    )
+    assert headers[0]["pdata"] == "28c0023802"
+    _apply(wallbox, _heartbeat_frame_with_charge_current(3, 320))
+    await asyncio.wait_for(current_task, timeout=2)
+    assert wallbox.device_data["ev_charge_current_a"] == 32.0
+
+    # Stop from charging -> 2/81 f4=2 -> confirms on 2/33 finishing.
+    stop_task = asyncio.create_task(wallbox.async_set_powerpulse_charge_action("stop"))
+    await asyncio.sleep(0.05)
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 3
+    published = charge_action._mqtt(wallbox).send_proto_set.call_args.args[0]
+    headers, _ = decode_header_message(published)
+    assert (headers[0]["cmd_func"], headers[0]["cmd_id"], headers[0]["dest"]) == (
+        2,
+        81,
+        2,
+    )
+    assert bytes.fromhex(headers[0]["pdata"]) == b"\x20\x02"
+    charge_action._apply_status(wallbox, 6)  # finishing
+    await asyncio.wait_for(stop_task, timeout=2)
+    assert wallbox._pending_write is None
+
+
+@pytest.mark.parametrize(
+    ("reported_max", "rejected_a", "expected_max_str"),
+    [
+        (16.0, 17, "16"),
+        (16.5, 17, "16"),
+        (4.0, 7, "6"),
+        (None, 33, "32"),
+    ],
+)
+async def test_c371_standalone_charge_current_refuses_above_effective_ceiling(
+    hass: HomeAssistant,
+    reported_max: float | None,
+    rejected_a: int,
+    expected_max_str: str,
+) -> None:
+    """Setter enforces reported ev_max_current_a cap before publishing (#899)."""
+    wallbox = _wire_standalone_writer(hass, C371_SN)
+    if reported_max is not None:
+        wallbox.set_device_value("ev_max_current_a", reported_max)
+    else:
+        wallbox._device_data.pop("ev_max_current_a", None)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await wallbox.async_set_powerpulse_charge_current(rejected_a)
+    assert err.value.translation_key == "powerpulse_charge_current_range"
+    assert err.value.translation_placeholders == {"min": "6", "max": expected_max_str}
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 0
+
+
+async def test_c371_standalone_charge_current_accepts_at_cap_and_ignores_invalid_max(
+    hass: HomeAssistant,
+) -> None:
+    """16 A at cap succeeds; bool/NaN ev_max_current_a falls back to 32 A."""
+    wallbox = _wire_standalone_writer(hass, C371_SN)
+    wallbox.set_device_value("ev_max_current_a", 16.0)
+    task = asyncio.create_task(wallbox.async_set_powerpulse_charge_current(16))
+    await asyncio.sleep(0.05)
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 1
+    _apply(wallbox, _heartbeat_frame_with_charge_current(3, 160))
+    await asyncio.wait_for(task, timeout=2)
+
+    for invalid_max in (True, float("nan")):
+        wallbox._device_data["ev_max_current_a"] = invalid_max
+        task2 = asyncio.create_task(wallbox.async_set_powerpulse_charge_current(32))
+        await asyncio.sleep(0.05)
+        _apply(wallbox, _heartbeat_frame_with_charge_current(3, 320))
+        await asyncio.wait_for(task2, timeout=2)
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 3
+
+
+async def test_c371_standalone_refuses_charge_mode_write(hass: HomeAssistant) -> None:
+    """Standalone C371 still withholds charging mode writes (own_charge_mode=False)."""
+    wallbox = _wire_standalone_writer(hass, C371_SN)
+    with pytest.raises(HomeAssistantError) as err:
+        await wallbox.async_set_powerpulse_charge_mode("fast")
+    assert err.value.translation_key == "powerpulse_charge_mode_needs_powerocean"
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 0
+
+
+async def test_c371_coupled_still_refuses_standalone_charge_current(
+    hass: HomeAssistant,
+) -> None:
+    """Coupled C371 (1 PowerOcean) stays on sibling route and refuses setpoint."""
+    ocean, wallbox = _wire_writer(hass, C371_SN)
+    assert wallbox.charge_action_route() == "sibling"
+    with pytest.raises(HomeAssistantError) as err:
+        await wallbox.async_set_powerpulse_charge_current(16)
+    assert err.value.translation_key == "powerpulse_charge_current_needs_own_channel"
+    assert charge_action._mqtt(ocean).send_proto_set.call_count == 0
+    assert charge_action._mqtt(wallbox).send_proto_set.call_count == 0
 
 
 async def test_c376_without_a_powerocean_keeps_its_own_route(

@@ -889,16 +889,17 @@ class PowerPulseControls(NamedTuple):
 # The PowerPulse 2 variants that may be written to, keyed by serial prefix. A
 # prefix not listed here stays read-only. `C376`/`C374`: the 6-16 A sweep on
 # #7 and every control on both routes. `C371`: maximum and custom current
-# written and read back up to 32 A, start/stop through a PowerOcean; no app
-# write on its own topic and no confirmed settings or display write (#725).
-# The Solar Minimum Current ends at 16 A on every variant: the app stops it
-# there on a C371 with the Maximum Current at 32 A (#725 app screenshots).
-# This table is the only copy; callers ask `powerpulse_controls`.
+# written and read back up to 32 A, start/stop through a PowerOcean (#725),
+# and standalone start/stop and charging current up to 32 A on its own topic
+# (#899); no standalone charging mode write and no confirmed settings or
+# display write. The Solar Minimum Current ends at 16 A on every variant: the
+# app stops it there on a C371 with the Maximum Current at 32 A (#725 app
+# screenshots). This table is the only copy; callers ask `powerpulse_controls`.
 POWERPULSE_MIN_CURRENT_A = 6
 POWERPULSE_CONTROLS: dict[str, PowerPulseControls] = {
     "C376": PowerPulseControls(16, True, True, 16, own_charge_mode=True),
     "C374": PowerPulseControls(16, True, True, 16, own_charge_mode=False),
-    "C371": PowerPulseControls(32, False, False, 16, own_charge_mode=False),
+    "C371": PowerPulseControls(32, True, False, 16, own_charge_mode=False),
 }
 
 

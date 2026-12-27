@@ -337,3 +337,50 @@ async def test_refusals(
     assert _mqtt(wallbox).send_proto_set.call_count == 0
     for ocean in oceans:
         assert _mqtt(ocean).send_proto_set.call_count == 0
+
+
+async def test_c376_charge_current_capped_at_reported_maximum_below_16(
+    hass: HomeAssistant,
+) -> None:
+    """C376 standalone setpoint caps at reported ev_max_current_a < 16 A (#899)."""
+    from custom_components.ecoflow_energy.number import (
+        async_setup_entry as number_setup,
+    )
+
+    from .conftest import add_entities_collector
+
+    entry, _oceans, wallbox = _wire_entry(hass, [])
+    _apply_status(wallbox, 3)
+    wallbox.set_device_value("ev_charge_current_a", 6.0)
+    wallbox.set_device_value("ev_max_current_a", 12.0)
+    wallbox.async_set_updated_data(dict(wallbox._device_data))
+
+    entities: list[Any] = []
+    await number_setup(hass, entry, add_entities_collector(entities))
+    (number_entity,) = [
+        e for e in entities if e.unique_id == f"{wallbox.device_sn}_ev_charge_current_a"
+    ]
+    assert (number_entity.native_min_value, number_entity.native_max_value) == (
+        6.0,
+        12.0,
+    )
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await wallbox.async_set_powerpulse_charge_current(13)
+    assert excinfo.value.translation_key == "powerpulse_charge_current_range"
+    assert excinfo.value.translation_placeholders == {"min": "6", "max": "12"}
+    assert _mqtt(wallbox).send_proto_set.call_count == 0
+
+    task = asyncio.create_task(wallbox.async_set_powerpulse_charge_current(12))
+    await asyncio.sleep(0.05)
+    assert _mqtt(wallbox).send_proto_set.call_count == 1
+    _apply_frame(wallbox, _heartbeat_frame_with_charge_current(3, 120))
+    await asyncio.wait_for(task, timeout=2)
+
+    # Reported maximum >= 16 A or unreported keeps row ceiling (16 A).
+    wallbox.set_device_value("ev_max_current_a", 20.0)
+    wallbox.async_set_updated_data(dict(wallbox._device_data))
+    assert number_entity.native_max_value == 16.0
+    wallbox._device_data.pop("ev_max_current_a")
+    wallbox.async_set_updated_data(dict(wallbox._device_data))
+    assert number_entity.native_max_value == 16.0

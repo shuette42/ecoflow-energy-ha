@@ -2961,11 +2961,23 @@ class SetCommandsMixin(_Base):
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_action_not_delivered",
                 )
-            if type(current_a) is not int or not (low <= current_a <= high):
+            effective_high = high
+            maximum = self._device_data.get("ev_max_current_a")
+            if (
+                isinstance(maximum, (int, float))
+                and not isinstance(maximum, bool)
+                and math.isfinite(maximum)
+                and maximum < effective_high
+            ):
+                effective_high = max(low, math.floor(maximum))
+            if type(current_a) is not int or not (low <= current_a <= effective_high):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_charge_current_range",
-                    translation_placeholders={"min": str(low), "max": str(high)},
+                    translation_placeholders={
+                        "min": str(low),
+                        "max": str(effective_high),
+                    },
                 )
             if self._pending_write is not None:
                 raise HomeAssistantError(
