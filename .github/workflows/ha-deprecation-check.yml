@@ -1,0 +1,93 @@
+name: Home Assistant deprecation check
+
+# Runs the integration against the newest Home Assistant, betas included, so a
+# deprecation shows up here before it reaches an installation. It never runs on
+# a pull request: a new Home Assistant release must not block unrelated work.
+# The versions float on purpose, tests.yml keeps the pinned ones.
+on:
+  schedule:
+    - cron: '15 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  latest-test-framework:
+    name: Test suite on the latest test framework
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ">=3.14.2 <3.15"
+      # Pre-releases are allowed for the framework and the Home Assistant it
+      # pins, not for the runtime libraries installed after it.
+      - name: Install dependencies
+        run: |
+          python -m pip install --quiet "uv==0.13.11"
+          uv pip install --system --prerelease allow pytest-homeassistant-custom-component
+          uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=6.31.0" "cryptography>=42.0.0"
+      # habluetooth 10 removed the function the framework patches in an autouse
+      # fixture. The limit applies only while the framework still patches it.
+      # The full name matters: the framework also patches the function of the
+      # same name in bluetooth_auto_recovery, which still exists.
+      - name: Match habluetooth to the test framework
+        run: |
+          framework="$(python -c 'import importlib.util as u; print(u.find_spec("pytest_homeassistant_custom_component").submodule_search_locations[0])')"
+          if grep -rqF --include='*.py' "habluetooth.util.recover_adapter" "$framework"; then
+            echo "The framework still patches habluetooth.util.recover_adapter"
+            uv pip install --system "habluetooth<10"
+          fi
+      - name: Resolved versions
+        shell: python
+        run: |
+          from importlib.metadata import PackageNotFoundError, version
+
+          for name in (
+              "homeassistant",
+              "pytest-homeassistant-custom-component",
+              "habluetooth",
+              "protobuf",
+          ):
+              try:
+                  print(name, version(name))
+              except PackageNotFoundError:
+                  print(f"{name} (not installed)")
+      # The switch makes tests/conftest.py fail a test on a deprecation caused
+      # by the integration, Home Assistant reports and Python warnings alike.
+      - name: Run tests
+        env:
+          ECOFLOW_STRICT_HA_DEPRECATIONS: "1"
+        run: pytest tests/ -n auto -q --durations=15
+
+  # The test framework follows Home Assistant with a delay of weeks. This job
+  # does without it and therefore reaches the newest release and beta.
+  latest-ha-core:
+    name: Import check on the latest Home Assistant
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ">=3.14.2 <3.15"
+      - name: Install dependencies
+        run: |
+          python -m pip install --quiet "uv==0.13.11"
+          uv pip install --system --prerelease allow homeassistant
+          uv pip install --system "paho-mqtt>=2.1.0" "protobuf>=6.31.0" "cryptography>=42.0.0"
+      # Prints the Home Assistant and protobuf versions it ran on.
+      - name: Import every module and build the device info
+        run: python .github/tools/ha_import_smoke.py
