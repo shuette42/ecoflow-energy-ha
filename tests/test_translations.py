@@ -13,6 +13,7 @@ import ast
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1189,3 +1190,90 @@ class TestWallboxChargingStatusLabels:
             data = json.loads(path.read_text(encoding="utf-8"))
             message = data["exceptions"]["powerpulse_action_state"]["message"]
             assert "{" not in message, (path.name, message)
+
+
+class TestIssueTranslations:
+    """Every repair issue key exists across all languages with matching placeholders."""
+
+    SIMPLE_ISSUE_KEYS = (
+        "local_device_not_answering",
+        "device_requires_standard_mode",
+        "device_requires_enhanced_mode",
+    )
+    FIX_FLOW_ISSUE_KEYS = ("local_counter_held",)
+    ALL_ISSUE_KEYS = SIMPLE_ISSUE_KEYS + FIX_FLOW_ISSUE_KEYS
+
+    @staticmethod
+    def _issue_texts(issues: dict[str, Any], key: str) -> dict[str, str]:
+        entry = issues[key]
+        if key in TestIssueTranslations.FIX_FLOW_ISSUE_KEYS:
+            confirm = entry["fix_flow"]["step"]["confirm"]
+            return {
+                "title": entry["title"],
+                "confirm.title": confirm["title"],
+                "confirm.description": confirm["description"],
+            }
+        return {
+            "title": entry["title"],
+            "description": entry["description"],
+        }
+
+    @pytest.mark.parametrize("path", ALL_PATHS, ids=lambda p: p.name)
+    def test_all_issue_keys_present_and_non_empty(self, path: Path) -> None:
+        issues = _load_translations(path).get("issues", {})
+        missing = set(self.ALL_ISSUE_KEYS) - set(issues)
+        assert not missing, f"{path.name} is missing repair issues: {sorted(missing)}"
+
+        for key in self.ALL_ISSUE_KEYS:
+            texts = self._issue_texts(issues, key)
+            for field, text in texts.items():
+                assert isinstance(text, str) and text.strip(), (
+                    f"{path.name}: issues.{key}.{field} is empty"
+                )
+                assert "\u2014" not in text, (
+                    f"{path.name}: issues.{key}.{field} contains an em-dash"
+                )
+
+    def test_issue_placeholders_match_english(self) -> None:
+        en_issues = _load_translations(EN_PATH)["issues"]
+        expected = {
+            key: {
+                field: _find_placeholders_in_text(text)
+                for field, text in self._issue_texts(en_issues, key).items()
+            }
+            for key in self.ALL_ISSUE_KEYS
+        }
+        assert expected["device_requires_standard_mode"] == {
+            "title": {"device"},
+            "description": {"device"},
+        }
+        assert expected["device_requires_enhanced_mode"] == {
+            "title": {"device"},
+            "description": {"device"},
+        }
+
+        for path in ALL_PATHS:
+            issues = _load_translations(path)["issues"]
+            for key in self.ALL_ISSUE_KEYS:
+                actual = {
+                    field: _find_placeholders_in_text(text)
+                    for field, text in self._issue_texts(issues, key).items()
+                }
+                assert actual == expected[key], (
+                    f"{path.name}: issues.{key} placeholders {actual} "
+                    f"differ from en.json {expected[key]}"
+                )
+
+    @pytest.mark.parametrize("lang", LANGS[1:])
+    def test_non_english_issue_translations_differ_from_english(
+        self, lang: str
+    ) -> None:
+        en_issues = _load_translations(EN_PATH)["issues"]
+        lang_issues = _load_translations(TRANSLATION_FILES[lang])["issues"]
+        for key in self.ALL_ISSUE_KEYS:
+            en_texts = self._issue_texts(en_issues, key)
+            lang_texts = self._issue_texts(lang_issues, key)
+            for field, en_text in en_texts.items():
+                assert lang_texts[field] != en_text, (
+                    f"{lang}.json: issues.{key}.{field} still carries English text"
+                )

@@ -4213,6 +4213,14 @@
           }
         }
       }
+    },
+    "device_requires_standard_mode": {
+      "title": "{device} requires Standard Mode",
+      "description": "{device} cannot be read with an EcoFlow account sign-in (Enhanced Mode) and was skipped. To add it, either deselect it in Configure and add a separate EcoFlow Energy entry in Standard Mode with Developer API keys, or switch this entry to Standard Mode in Configure if all of its devices work there. If you kept this device selected only to record diagnostic data, you can ignore this notice. This notice goes away once the device is no longer skipped by this entry."
+    },
+    "device_requires_enhanced_mode": {
+      "title": "{device} requires Enhanced Mode",
+      "description": "{device} cannot be read with Developer API keys (Standard Mode) and was skipped. To add it, either deselect it in Configure and add a separate EcoFlow Energy entry in Enhanced Mode with your EcoFlow account, or switch this entry to Enhanced Mode in Configure. This notice goes away once the device is no longer skipped by this entry."
     }
   },
   "exceptions": {
