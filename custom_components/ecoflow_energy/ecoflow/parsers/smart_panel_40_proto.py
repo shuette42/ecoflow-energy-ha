@@ -243,24 +243,46 @@ def _iter_packed_varints(raw: bytes) -> list[int]:
 
 
 def _decode_access_dev_info(raw: bytes) -> tuple[int, frozenset[int]]:
-    """Decode one `AccessDevInfo` message into ``(dev_type, circuit_slots)``."""
+    """Decode one `AccessDevInfo` message into ``(dev_type, circuit_slots)``.
+
+    Raises ``ValueError`` on unexpected wire types or out-of-range channel
+    numbers so the caller fails closed instead of accepting a truncated or
+    malformed equipment entry as an empty exclusion set.
+    """
     dev_type = 0
     channels: set[int] = set()
     for sub_num, sub_wire, sub_raw in _iter_fields(raw):
-        if sub_num == _ACCESS_DEV_TYPE_FIELD and sub_wire == 0:
+        if sub_num == _ACCESS_DEV_TYPE_FIELD:
+            if sub_wire != 0:
+                raise ValueError("unexpected wire type for AccessDevInfo.dev_type")
             decoded = _decode_scalar(0, sub_raw, _TYPE_INT)
-            if isinstance(decoded, int):
-                dev_type = decoded
+            if not isinstance(decoded, int):
+                raise ValueError("malformed AccessDevInfo.dev_type")
+            dev_type = decoded
         elif sub_num in (_ACCESS_DEV_CH_FIELD, _ACCESS_DEV_CFG_CH_FIELD):
             if sub_wire == 0:
                 decoded = _decode_scalar(0, sub_raw, _TYPE_INT)
-                if isinstance(decoded, int) and 1 <= decoded <= CIRCUIT_COUNT:
-                    channels.add(decoded)
+                if not isinstance(decoded, int) or not (1 <= decoded <= CIRCUIT_COUNT):
+                    raise ValueError("out-of-range AccessDevInfo channel")
+                channels.add(decoded)
             elif sub_wire == 2:
                 for value in _iter_packed_varints(sub_raw):
-                    if 1 <= value <= CIRCUIT_COUNT:
-                        channels.add(value)
+                    if not (1 <= value <= CIRCUIT_COUNT):
+                        raise ValueError("out-of-range packed AccessDevInfo channel")
+                    channels.add(value)
+            else:
+                raise ValueError("unexpected wire type for AccessDevInfo channel list")
     return dev_type, frozenset(channels)
+
+
+def _expected_module_circuits(module_mask: int) -> frozenset[int]:
+    """Return every circuit slot (1..40) belonging to installed relay modules."""
+    circuits: set[int] = set()
+    for bit in range(5):
+        if module_mask & (1 << bit):
+            base = bit * 8 + 1
+            circuits.update(range(base, base + 8))
+    return frozenset(circuits)
 
 
 def _decode_panel_controllability(
@@ -277,26 +299,28 @@ def _decode_panel_controllability(
     """
     module_mask: int | None = None
     slots: dict[int, frozenset[int]] = {}
-    has_circuit_states = False
+    circuit_slots_present: set[int] = set()
     valid = True
     for field_num, wire_type, raw in _iter_fields(pdata):
         if field_num == _MODULE_ACCESS_MASK_FIELD and wire_type == 0:
             decoded = _decode_scalar(0, raw, _TYPE_INT)
             if isinstance(decoded, int):
                 module_mask = decoded
-        elif wire_type == 2 and _load_ch_sta_circuit(field_num) is not None:
-            has_circuit_states = True
+        elif wire_type == 2:
+            circuit_num = _load_ch_sta_circuit(field_num)
+            if circuit_num is not None:
+                circuit_slots_present.add(circuit_num)
+            elif field_num in _ACCESS_DEV_FIELD_TO_SLOT:
+                try:
+                    dev_type, channels = _decode_access_dev_info(raw)
+                except (IndexError, ValueError):
+                    valid = False
+                    continue
+                slot = _ACCESS_DEV_FIELD_TO_SLOT[field_num]
+                slots[slot] = channels if dev_type != 0 else frozenset()
         elif field_num in _ACCESS_DEV_FIELD_TO_SLOT:
-            if wire_type != 2:
-                valid = False
-                continue
-            try:
-                dev_type, channels = _decode_access_dev_info(raw)
-            except (IndexError, ValueError):
-                valid = False
-                continue
-            slot = _ACCESS_DEV_FIELD_TO_SLOT[field_num]
-            slots[slot] = channels if dev_type != 0 else frozenset()
+            valid = False
+            continue
 
     out: dict[str, Any] = {}
     if module_mask is not None:
@@ -307,10 +331,15 @@ def _decode_panel_controllability(
         return out, False
 
     # Only treat a get_reply as a complete controllability snapshot when the
-    # module mask (f1223) AND circuit state blocks are actually present. A
-    # partial get_reply omitting either must never wipe latched exclusions or
-    # mark controllability fresh.
-    is_complete_snapshot = full_state and module_mask is not None and has_circuit_states
+    # module mask (f1223) is present AND every circuit belonging to every
+    # installed module bit is present in the frame. This prevents a partial
+    # get_reply (even at startup with an empty cache) from wiping exclusions or
+    # exposing unverified equipment breakers.
+    is_complete_snapshot = (
+        full_state
+        and module_mask is not None
+        and _expected_module_circuits(module_mask).issubset(circuit_slots_present)
+    )
     if is_complete_snapshot or slots:
         out[PANEL_ACCESS_DEV_SLOTS_KEY] = slots
     if is_complete_snapshot:
@@ -318,9 +347,7 @@ def _decode_panel_controllability(
     return out, True
 
 
-def _decode_circuit_states(
-    payload: bytes, *, clear_omitted_links: bool = False
-) -> dict[str, Any]:
+def _decode_circuit_states(payload: bytes) -> dict[str, Any]:
     """Decode every `LoadChSta` message present in `payload`.
 
     Read with `_iter_fields` rather than through the declared-path tree: the
@@ -370,7 +397,7 @@ def _decode_circuit_states(
         out[f"circuit_{n}_name"] = (name or "").strip()
         if link_mark:
             out[f"circuit_{n}_link"] = link_ch if link_ch is not None else 0
-        elif saw_splitphase or clear_omitted_links:
+        elif saw_splitphase:
             out[f"circuit_{n}_link"] = None
     return out
 
@@ -407,10 +434,7 @@ def _parse_property(pdata: bytes, *, full_state: bool = False) -> dict[str, Any]
                 walked[key] = zero
 
     meta, _valid = _decode_panel_controllability(pdata, full_state=full_state)
-    clear_omitted_links = bool(meta.get(PANEL_FULL_STATE_KEY))
-    walked.update(
-        _decode_circuit_states(pdata, clear_omitted_links=clear_omitted_links)
-    )
+    walked.update(_decode_circuit_states(pdata))
     walked.update(meta)
     return walked
 

@@ -353,9 +353,10 @@ class TestLoadStaAndSplitphase:
         )
         assert linked["circuit_30_link"] == 32
 
-        # Incremental push or partial get_reply omitting splitphase keeps
-        # existing link untouched; only a validated full snapshot (f1223 +
-        # LoadChSta) or explicit link_mark=0 clears stale link via None.
+        # Parser only clears circuit_{n}_link on explicit splitphase with
+        # link_mark=0; omitted splitphase stays absent so partial replies never
+        # wipe cached pair links (state_apply clears omitted links only after
+        # validating a complete full-state snapshot).
         inc_no_split = _parse_property(_load_ch_sta(30, load_sta=1, name="Pool"))
         assert "circuit_30_link" not in inc_no_split
 
@@ -363,12 +364,6 @@ class TestLoadStaAndSplitphase:
             _load_ch_sta(30, load_sta=1, name="Pool"), full_state=True
         )
         assert "circuit_30_link" not in partial_full_no_mask
-
-        full_no_split = _parse_property(
-            encode_field_varint(1223, 31) + _load_ch_sta(30, load_sta=1, name="Pool"),
-            full_state=True,
-        )
-        assert full_no_split["circuit_30_link"] is None
 
         unlinked_mark_zero = _parse_property(
             _load_ch_sta(30, load_sta=1, name="Pool", link_mark=0, link_ch=32)
@@ -389,11 +384,19 @@ class TestLoadStaAndSplitphase:
 
 
 class TestControllabilityMetadata:
+    @staticmethod
+    def _module0_circuits() -> bytes:
+        return b"".join(_load_ch_sta(ch, name=f"Circuit {ch}") for ch in range(1, 9))
+
     def test_module_mask_full_vs_incremental(self) -> None:
-        with_mask = encode_field_varint(1223, 31) + _load_ch_sta(5, name="Light")
-        parsed_inc = parse_hr61_proto_message(_wrap_header(with_mask), full_state=False)
+        with_mask_partial = encode_field_varint(1223, 0b00001) + _load_ch_sta(
+            5, name="Light"
+        )
+        parsed_inc = parse_hr61_proto_message(
+            _wrap_header(with_mask_partial), full_state=False
+        )
         assert parsed_inc is not None
-        assert parsed_inc[PANEL_MODULE_MASK_KEY] == 31
+        assert parsed_inc[PANEL_MODULE_MASK_KEY] == 1
         assert PANEL_FULL_STATE_KEY not in parsed_inc
 
         without_mask = _load_ch_sta(5, name="Light")
@@ -414,28 +417,32 @@ class TestControllabilityMetadata:
         assert PANEL_FULL_STATE_KEY not in parsed_full_no_mask
         assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_full_no_mask
 
-        # A get_reply carrying only f1223=31 without LoadChSta is NOT complete.
-        mask_only = encode_field_varint(1223, 31)
-        parsed_mask_only = parse_hr61_proto_message(
-            _wrap_header(mask_only), full_state=True
+        # A get_reply carrying f1223 without ALL circuits of installed modules
+        # (even with one circuit present) is NOT a complete snapshot.
+        parsed_partial_module = parse_hr61_proto_message(
+            _wrap_header(with_mask_partial), full_state=True
         )
-        assert parsed_mask_only is not None
-        assert parsed_mask_only[PANEL_MODULE_MASK_KEY] == 31
-        assert PANEL_FULL_STATE_KEY not in parsed_mask_only
-        assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_mask_only
+        assert parsed_partial_module is not None
+        assert parsed_partial_module[PANEL_MODULE_MASK_KEY] == 1
+        assert PANEL_FULL_STATE_KEY not in parsed_partial_module
+        assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_partial_module
 
+        # Full module-0 coverage (circuits 1..8) with f1223=0b00001 IS complete.
+        with_mask_complete = (
+            encode_field_varint(1223, 0b00001) + self._module0_circuits()
+        )
         parsed_full_with_mask = parse_hr61_proto_message(
-            _wrap_header(with_mask), full_state=True
+            _wrap_header(with_mask_complete), full_state=True
         )
         assert parsed_full_with_mask is not None
-        assert parsed_full_with_mask[PANEL_MODULE_MASK_KEY] == 31
+        assert parsed_full_with_mask[PANEL_MODULE_MASK_KEY] == 1
         assert parsed_full_with_mask[PANEL_FULL_STATE_KEY] is True
         assert parsed_full_with_mask[PANEL_ACCESS_DEV_SLOTS_KEY] == {}
 
     def test_access_dev_packed_and_unpacked_and_slot_clearing(self) -> None:
         pdata = (
-            encode_field_varint(1223, 31)
-            + _load_ch_sta(5, name="Light")
+            encode_field_varint(1223, 0b00001)
+            + self._module0_circuits()
             + _access_dev(807, dev_type=5, cfg_chanel_num=(37, 39), packed=True)
             + _access_dev(
                 894, dev_type=3, chanel_num=(11,), cfg_chanel_num=(13,), packed=False
@@ -452,8 +459,7 @@ class TestControllabilityMetadata:
         }
 
     def test_corrupt_access_dev_fails_closed(self) -> None:
-        # Field 807 carries a truncated varint inside packed field 4 while f1223=0
-        # removes modules simultaneously; invalid flag must fire AND f1223=0 apply.
+        # 1) Truncated packed varint inside field 4 while f1223=0 removes modules.
         corrupt_access_dev = encode_field_bytes(
             807, encode_field_varint(1, 5) + encode_field_bytes(4, b"\x80")
         )
@@ -469,6 +475,22 @@ class TestControllabilityMetadata:
         assert parsed[PANEL_CONTROLLABILITY_INVALID_KEY] is True
         assert PANEL_FULL_STATE_KEY not in parsed
         assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed
+
+        # 2) Unexpected wire type (fixed32) for AccessDevInfo field 4 must also
+        # fail closed instead of silently decoding as an empty channel set.
+        fixed32_field4 = encode_field_bytes(
+            807, encode_field_varint(1, 5) + _f32(4, 37.0)
+        )
+        pdata_wt = (
+            encode_field_varint(1223, 0b00001)
+            + self._module0_circuits()
+            + fixed32_field4
+        )
+        parsed_wt = parse_hr61_proto_message(_wrap_header(pdata_wt), full_state=True)
+        assert parsed_wt is not None
+        assert parsed_wt[PANEL_CONTROLLABILITY_INVALID_KEY] is True
+        assert PANEL_FULL_STATE_KEY not in parsed_wt
+        assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_wt
 
     def test_safety_only_frame_never_emits_full_state(self) -> None:
         safety_frame = _wrap_header(encode_field_varint(112, 6), cmd_id=25)

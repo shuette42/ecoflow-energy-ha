@@ -1197,6 +1197,12 @@ class StateApplyMixin(_Base):
             self._hr61_full_state_seen = True
             self._hr61_controllability_fresh = True
             self._hr61_full_state_event.set()
+            # Only after full-state validation succeeds, clear omitted
+            # splitphase links so unlinking a breaker in the app takes effect
+            # while rejected partial replies never clear cached pair links.
+            for ch in parsed_circuits:
+                if f"circuit_{ch}_link" not in parsed:
+                    parsed[f"circuit_{ch}_link"] = None
         elif isinstance(slots, dict):
             # On incremental pushes or partial replies, accumulate exclusions
             # monotonically; never clear or shrink a slot until a validated

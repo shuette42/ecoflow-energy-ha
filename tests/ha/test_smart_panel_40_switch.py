@@ -184,22 +184,24 @@ def _feed_ack(
 
 
 def _sample_panel_full_pdata(*, include_ocean_pro: bool = True) -> bytes:
-    """Build a realistic HR61 get_reply payload."""
-    parts = [
-        encode_field_varint(1223, 0b11111),
-        _load_ch_sta(2, load_sta=1, name="SPD"),
-        _load_ch_sta(5, load_sta=1, name="Master Lighting"),
-        _load_ch_sta(6, load_sta=0, name="Office"),
-        _load_ch_sta(30, load_sta=1, name="Pool Pump", link_mark=1, link_ch=32),
-        _load_ch_sta(32, load_sta=1, name="Pool Pump", link_mark=1, link_ch=30),
-        _load_ch_sta(37, load_sta=1, name="OCEAN Pro", link_mark=1, link_ch=39),
-        _load_ch_sta(39, load_sta=1, name="OCEAN Pro", link_mark=1, link_ch=37),
+    """Build a realistic HR61 get_reply payload covering all 40 circuits."""
+    special: dict[int, bytes] = {
+        2: _load_ch_sta(2, load_sta=1, name="SPD"),
+        5: _load_ch_sta(5, load_sta=1, name="Master Lighting"),
+        6: _load_ch_sta(6, load_sta=0, name="Office"),
         # Packed multi-pole (>40): must be excluded.
-        _load_ch_sta(10, load_sta=1, name="Three Pole", link_mark=1, link_ch=771),
+        10: _load_ch_sta(10, load_sta=1, name="Three Pole", link_mark=1, link_ch=771),
         # Asymmetric half-link (12 points to 14, 14 has no link): both excluded.
-        _load_ch_sta(12, load_sta=1, name="Half Link", link_mark=1, link_ch=14),
-        _load_ch_sta(14, load_sta=1, name="Half Link"),
-    ]
+        12: _load_ch_sta(12, load_sta=1, name="Half Link", link_mark=1, link_ch=14),
+        14: _load_ch_sta(14, load_sta=1, name="Half Link"),
+        30: _load_ch_sta(30, load_sta=1, name="Pool Pump", link_mark=1, link_ch=32),
+        32: _load_ch_sta(32, load_sta=1, name="Pool Pump", link_mark=1, link_ch=30),
+        37: _load_ch_sta(37, load_sta=1, name="OCEAN Pro", link_mark=1, link_ch=39),
+        39: _load_ch_sta(39, load_sta=1, name="OCEAN Pro", link_mark=1, link_ch=37),
+    }
+    parts = [encode_field_varint(1223, 0b11111)]
+    for ch in range(1, 41):
+        parts.append(special.get(ch, _load_ch_sta(ch, load_sta=1, name=f"Circuit{ch}")))
     if include_ocean_pro:
         parts.append(_access_dev(807, dev_type=5, channels=(37, 39)))
         parts.append(_access_dev(808, dev_type=6, channels=(2,)))
@@ -257,8 +259,10 @@ async def test_get_reply_discovery_and_incremental_exclusion_latch(
     )
     by_ch = _by_circuit(switches)
 
-    # Only controllable 1-pole (5, 6) and primary 2-pole (30) get switches.
-    assert set(by_ch) == {5, 6, 30}
+    # Controllable 1-pole (5, 6) and primary 2-pole (30) get switches;
+    # excluded circuits never get switches.
+    assert {5, 6, 30}.issubset(by_ch)
+    assert 2 not in by_ch  # SPD equipment
     assert 32 not in by_ch  # secondary leg
     assert 37 not in by_ch and 39 not in by_ch  # OCEAN Pro equipment
     assert 10 not in by_ch  # >2-pole
@@ -281,13 +285,13 @@ async def test_get_reply_discovery_and_incremental_exclusion_latch(
     assert sw30.extra_state_attributes == {"circuits": [30, 32], "poles": 2}
     assert sw30.is_on is True
 
-    # Incremental push omitting f1223 and f807 keeps [37, 39] excluded.
+    # Incremental push omitting f1223 and f807 keeps [2, 37, 39] excluded.
     _feed_property(
         coord,
         _load_ch_sta(37, load_sta=1, name="OCEAN Pro", link_mark=1, link_ch=39),
         full_state=False,
     )
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {2, 32, 37, 39, 10, 12, 14}.isdisjoint(_by_circuit(switches))
 
     # Subsequent get_reply dropping f807/f808 updates exclusions cleanly.
     _feed_property(
@@ -295,7 +299,8 @@ async def test_get_reply_discovery_and_incremental_exclusion_latch(
         _sample_panel_full_pdata(include_ocean_pro=False),
         full_state=True,
     )
-    assert set(_by_circuit(switches)) == {2, 5, 6, 30, 37}
+    assert {2, 5, 6, 30, 37}.issubset(_by_circuit(switches))
+    assert 39 not in _by_circuit(switches)  # secondary leg of 37/39 pair
 
 
 async def test_partial_get_reply_without_module_mask_never_wipes_exclusions(
@@ -311,7 +316,7 @@ async def test_partial_get_reply_without_module_mask_never_wipes_exclusions(
     _feed_property(
         coord, _sample_panel_full_pdata(include_ocean_pro=True), full_state=True
     )
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {2, 37, 39}.isdisjoint(_by_circuit(switches))
 
     # Partial get_reply without f1223 and without f807/f808, followed by an
     # incremental push carrying f1223=31 without equipment slots.
@@ -327,24 +332,37 @@ async def test_partial_get_reply_without_module_mask_never_wipes_exclusions(
         + _load_ch_sta(37, load_sta=1, name="OCEAN Pro", link_mark=1, link_ch=39),
         full_state=False,
     )
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {2, 37, 39}.isdisjoint(_by_circuit(switches))
     assert coord.device_data[PANEL_EXCLUDED_CIRCUITS_KEY] == [2, 37, 39]
 
 
 async def test_partial_access_dev_mask_only_reply_and_corrupt_invalidation(
     hass: HomeAssistant,
 ) -> None:
-    """Cover partial access_dev, mask-only get_reply, and corrupt invalidation."""
+    """Cover startup partial reply, link preservation, and corrupt invalidation."""
     dev = _device(HR61_SN_1)
     entry = _entry([dev])
     entry.add_to_hass(hass)
     coord = EcoFlowDeviceCoordinator(hass, entry, dev)
     switches = await _setup_switches(hass, entry, {HR61_SN_1: coord})
 
+    # 0. At startup with an empty cache, a partial get_reply carrying f1223=31
+    # and only circuit 2 (omitting remaining module circuits & f808) MUST NOT
+    # mark the panel fresh or expose circuit 2.
+    _feed_property(
+        coord,
+        encode_field_varint(1223, 0b11111) + _load_ch_sta(2, load_sta=1, name="SPD"),
+        full_state=True,
+    )
+    assert switches == []
+    assert coord._hr61_controllability_fresh is False
+
+    # Now feed a complete 40-circuit snapshot.
     _feed_property(
         coord, _sample_panel_full_pdata(include_ocean_pro=True), full_state=True
     )
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {5, 6, 30}.issubset(_by_circuit(switches))
+    assert {2, 37, 39}.isdisjoint(_by_circuit(switches))
 
     # 1. Incremental push with f807 carrying only dev_type=5 (no channels) must
     # NOT clear slot 1 exclusions [37, 39].
@@ -353,19 +371,27 @@ async def test_partial_access_dev_mask_only_reply_and_corrupt_invalidation(
         encode_field_bytes(807, encode_field_varint(1, 5)),
         full_state=False,
     )
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {2, 37, 39}.isdisjoint(_by_circuit(switches))
     assert coord.device_data[PANEL_EXCLUDED_CIRCUITS_KEY] == [2, 37, 39]
 
-    # 2. get_reply carrying only f1223=31 (no circuits) or partial circuits must
-    # NOT wipe exclusions.
+    # 2. Partial get_reply carrying f1223=31 with only ch 30/32 (no splitphase)
+    # must NOT wipe exclusions OR clear cached pair links 30<->32.
     _feed_property(coord, encode_field_varint(1223, 0b11111), full_state=True)
     _feed_property(
         coord,
-        encode_field_varint(1223, 0b11111) + _load_ch_sta(5, load_sta=1, name="Light"),
+        encode_field_varint(1223, 0b11111)
+        + _load_ch_sta(30, load_sta=1, name="Pool Pump")
+        + _load_ch_sta(32, load_sta=1, name="Pool Pump"),
         full_state=True,
     )
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {2, 37, 39}.isdisjoint(_by_circuit(switches))
     assert coord.device_data[PANEL_EXCLUDED_CIRCUITS_KEY] == [2, 37, 39]
+    assert coord.device_data["circuit_30_link"] == 32
+    assert coord.device_data["circuit_32_link"] == 30
+    assert _by_circuit(switches)[30].extra_state_attributes == {
+        "circuits": [30, 32],
+        "poles": 2,
+    }
 
     # 3. Partial get_reply without f1223 omitting splitphase must NOT clear a
     # one-way half-link (ch 12 -> 14) to expose ch 12 as single-pole.
@@ -376,8 +402,8 @@ async def test_partial_access_dev_mask_only_reply_and_corrupt_invalidation(
     )
     assert 12 not in _by_circuit(switches)
 
-    # 4. Corrupt AccessDevInfo after a valid snapshot invalidates controllability
-    # immediately AND still applies simultaneous f1223=0 module removal.
+    # 4. Corrupt AccessDevInfo (truncated varint OR fixed32 field 4) after a
+    # valid snapshot invalidates controllability immediately AND applies f1223=0.
     corrupt_807 = encode_field_bytes(
         807, encode_field_varint(1, 5) + encode_field_bytes(4, b"\x80")
     )
@@ -395,7 +421,21 @@ async def test_partial_access_dev_mask_only_reply_and_corrupt_invalidation(
         coord, _sample_panel_full_pdata(include_ocean_pro=True), full_state=True
     )
     assert _by_circuit(switches)[5].available is True
-    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert {2, 37, 39}.isdisjoint(_by_circuit(switches))
+
+    # Fixed32 wire type on field 4 of f807 inside a full 40-circuit get_reply
+    # must invalidate controllability rather than clearing slot 1 to empty.
+    bad_wt_807 = encode_field_bytes(
+        807, encode_field_varint(1, 5) + b"\x25\x00\x00\x14\x42"
+    )
+    _feed_property(
+        coord,
+        _sample_panel_full_pdata(include_ocean_pro=False) + bad_wt_807,
+        full_state=True,
+    )
+    assert _by_circuit(switches)[5].available is False
+    assert 37 not in _by_circuit(switches)
+    assert coord._hr61_controllability_fresh is False
 
 
 async def test_uninstalled_module_excludes_circuits_and_hides_on_loss(
@@ -407,16 +447,24 @@ async def test_uninstalled_module_excludes_circuits_and_hides_on_loss(
     coord = EcoFlowDeviceCoordinator(hass, entry, dev)
     switches = await _setup_switches(hass, entry, {HR61_SN_1: coord})
 
-    # Only module 0 (circuits 1..8) installed.
+    # Only module 0 (circuits 1..8) installed; all 8 module-0 circuits reported.
     pdata = (
         encode_field_varint(1223, 0b00001)
-        + _load_ch_sta(5, load_sta=1, name="Master Lighting")
+        + b"".join(
+            _load_ch_sta(
+                ch,
+                load_sta=1,
+                name="Master Lighting" if ch == 5 else f"Circuit{ch}",
+            )
+            for ch in range(1, 9)
+        )
         + _load_ch_sta(30, load_sta=1, name="Pool Pump", link_mark=1, link_ch=32)
         + _load_ch_sta(32, load_sta=1, name="Pool Pump", link_mark=1, link_ch=30)
     )
     _feed_property(coord, pdata, full_state=True)
     by_ch = _by_circuit(switches)
-    assert set(by_ch) == {5}
+    assert set(by_ch) == set(range(1, 9))
+    assert 30 not in by_ch and 32 not in by_ch
     assert by_ch[5].available is True
 
     # If module 0 drops out, switch becomes unavailable (not deleted) and refuses write.
@@ -447,8 +495,13 @@ async def test_hr62_stays_read_only_with_backup_load_sta_fix(
     await binary_setup(hass, entry, add_entities_collector(binaries))
 
     # load_sta=2 (POWER_ON_BACK) reports True on binary sensor; zero switches created.
-    pdata = encode_field_varint(1223, 0b11111) + _load_ch_sta(
-        5, load_sta=2, name="Backup Load"
+    pdata = encode_field_varint(1223, 0b00001) + b"".join(
+        _load_ch_sta(
+            ch,
+            load_sta=2 if ch == 5 else 1,
+            name="Backup Load" if ch == 5 else f"Circuit{ch}",
+        )
+        for ch in range(1, 9)
     )
     _feed_property(coord, pdata, full_state=True)
     assert switches == []
@@ -481,8 +534,10 @@ async def test_two_hr61_panels_in_one_entry_stay_isolated(hass: HomeAssistant) -
 
     p1 = {s._circuit for s in switches if s.coordinator is coord1}
     p2 = {s._circuit for s in switches if s.coordinator is coord2}
-    assert p1 == {5, 6, 30}
-    assert p2 == {2, 5, 6, 30, 37}
+    assert {5, 6, 30}.issubset(p1)
+    assert {2, 37, 39}.isdisjoint(p1)
+    assert p2 - p1 == {2, 37}
+    assert 39 not in p2
 
 
 async def test_happy_path_single_pole_and_split_two_pole_write_with_backup_readback(
