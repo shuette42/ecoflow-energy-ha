@@ -89,15 +89,25 @@ def test_minimum_ships_paho_with_the_callback_api():
 
 
 @pytest.mark.parametrize(
-    "relative",
-    ["documentation/contributing/testing.md", "CONTRIBUTING.md"],
-    ids=["testing.md", "CONTRIBUTING.md"],
+    ("relative", "expected_count"),
+    [
+        ("documentation/contributing/testing.md", 1),
+        ("CONTRIBUTING.md", 1),
+        (".github/workflows/tests.yml", 1),
+        (".github/workflows/ha-deprecation-check.yml", 2),
+    ],
+    ids=["testing.md", "CONTRIBUTING.md", "tests.yml", "ha-deprecation-check.yml"],
 )
-def test_contributor_setup_installs_a_matching_protobuf(relative):
+def test_contributor_setup_installs_a_matching_protobuf(relative, expected_count):
+    """The setup guides and the workflows name the generated code's floor."""
     text = (ROOT / relative).read_text()
     pins = PROTOBUF_PIN.findall(text)
-    assert len(pins) == 1, f"{relative}: expected one protobuf>= pin, found {pins}"
-    generated = ".".join(map(str, _generated_version()))
-    assert _version(pins[0]) == _version(generated), (
-        f"{relative} installs protobuf>={pins[0]}, the generated code is {generated}"
+    assert len(pins) == expected_count, (
+        f"{relative}: expected {expected_count} protobuf>= pin(s), found {pins}"
     )
+    generated = _generated_version()
+    for pin in pins:
+        assert _version(pin) == generated, (
+            f"{relative} installs protobuf>={pin}, the generated code is "
+            f"{'.'.join(map(str, generated))}"
+        )

@@ -26,6 +26,11 @@ updates:
       # annotations from, so it is raised deliberately, in a commit that fixes
       # whatever the newer release reports, rather than by a dependency bump.
       - dependency-name: "pytest-homeassistant-custom-component"
+      # requirements_test.txt keeps habluetooth below 10: release 10.0.0 removed
+      # habluetooth.util.recover_adapter, which the pinned test framework
+      # (0.13.364) patches in its autouse bluetooth fixture. Raise it, and drop
+      # this entry, together with the test framework pin.
+      - dependency-name: "habluetooth"
 
   # GitHub Actions versions
   - package-ecosystem: "github-actions"
