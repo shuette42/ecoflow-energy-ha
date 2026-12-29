@@ -331,14 +331,17 @@ def _decode_panel_controllability(
         return out, False
 
     # Only treat a get_reply as a complete controllability snapshot when the
-    # module mask (f1223) is present AND every circuit belonging to every
-    # installed module bit is present in the frame. This prevents a partial
-    # get_reply (even at startup with an empty cache) from wiping exclusions or
-    # exposing unverified equipment breakers.
+    # module mask (f1223) has at least one installed module bit AND every
+    # circuit belonging to every installed module bit is present in the frame.
+    # A reply with f1223=0 still propagates PANEL_MODULE_MASK_KEY=0 (disabling
+    # any existing switches) without clearing exclusions or marking state fresh.
+    expected = (
+        _expected_module_circuits(module_mask)
+        if module_mask is not None
+        else frozenset()
+    )
     is_complete_snapshot = (
-        full_state
-        and module_mask is not None
-        and _expected_module_circuits(module_mask).issubset(circuit_slots_present)
+        full_state and bool(expected) and expected.issubset(circuit_slots_present)
     )
     if is_complete_snapshot or slots:
         out[PANEL_ACCESS_DEV_SLOTS_KEY] = slots

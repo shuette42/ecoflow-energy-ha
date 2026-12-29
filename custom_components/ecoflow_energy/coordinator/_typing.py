@@ -75,6 +75,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _ocean2_writes: dict[str, _Ocean2Write]
     _hr61_access_dev_by_slot: dict[int, frozenset[int]]
     _hr61_full_state_seen: bool
+    _hr61_full_state_module_mask: int
     _hr61_controllability_fresh: bool
     _hr61_full_state_event: asyncio.Event
     _hr61_pending_write: _Hr61CircuitWrite | None

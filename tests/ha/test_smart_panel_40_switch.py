@@ -346,7 +346,21 @@ async def test_partial_access_dev_mask_only_reply_and_corrupt_invalidation(
     coord = EcoFlowDeviceCoordinator(hass, entry, dev)
     switches = await _setup_switches(hass, entry, {HR61_SN_1: coord})
 
-    # 0. At startup with an empty cache, a partial get_reply carrying f1223=31
+    # 0a. At startup with an empty cache, a get_reply carrying only f1223=0
+    # MUST NOT mark controllability fresh, and a subsequent incremental push
+    # with f1223=31 + circuit 2 MUST NOT expose the SPD breaker.
+    _feed_property(coord, encode_field_varint(1223, 0), full_state=True)
+    assert switches == []
+    assert coord._hr61_controllability_fresh is False
+    _feed_property(
+        coord,
+        encode_field_varint(1223, 0b11111) + _load_ch_sta(2, load_sta=1, name="SPD"),
+        full_state=False,
+    )
+    assert switches == []
+    assert coord._hr61_controllability_fresh is False
+
+    # 0b. At startup with an empty cache, a partial get_reply carrying f1223=31
     # and only circuit 2 (omitting remaining module circuits & f808) MUST NOT
     # mark the panel fresh or expose circuit 2.
     _feed_property(

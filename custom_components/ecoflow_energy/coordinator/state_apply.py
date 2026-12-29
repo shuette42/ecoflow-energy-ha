@@ -59,6 +59,7 @@ from ..ecoflow.parsers.smart_panel_40_proto import (
     PANEL_CONTROLLABILITY_READY_KEY,
     PANEL_EXCLUDED_CIRCUITS_KEY,
     PANEL_FULL_STATE_KEY,
+    PANEL_MODULE_MASK_KEY,
 )
 from ..ecoflow.parsers.stream_ac5000_proto import (
     SOLAR_CLAMP_POWER_KEY,
@@ -1195,6 +1196,9 @@ class StateApplyMixin(_Base):
                 dict(slots) if isinstance(slots, dict) else {}
             )
             self._hr61_full_state_seen = True
+            self._hr61_full_state_module_mask = (
+                int(parsed.get(PANEL_MODULE_MASK_KEY, 0)) & 0b11111
+            )
             self._hr61_controllability_fresh = True
             self._hr61_full_state_event.set()
             # Only after full-state validation succeeds, clear omitted
@@ -1203,14 +1207,28 @@ class StateApplyMixin(_Base):
             for ch in parsed_circuits:
                 if f"circuit_{ch}_link" not in parsed:
                     parsed[f"circuit_{ch}_link"] = None
-        elif isinstance(slots, dict):
-            # On incremental pushes or partial replies, accumulate exclusions
-            # monotonically; never clear or shrink a slot until a validated
-            # complete snapshot authorizes removal.
-            for slot, channels in slots.items():
-                if channels:
-                    existing = self._hr61_access_dev_by_slot.get(slot, frozenset())
-                    self._hr61_access_dev_by_slot[slot] = existing | channels
+        else:
+            if isinstance(slots, dict):
+                # On incremental pushes or partial replies, accumulate
+                # exclusions monotonically; never clear or shrink a slot until
+                # a validated complete snapshot authorizes removal.
+                for slot, channels in slots.items():
+                    if channels:
+                        existing = self._hr61_access_dev_by_slot.get(slot, frozenset())
+                        self._hr61_access_dev_by_slot[slot] = existing | channels
+            # If a non-full-state frame widens the module mask beyond what the
+            # last validated complete snapshot covered, invalidate readiness
+            # until a full snapshot reports those newly active modules and
+            # their equipment reservations.
+            raw_mask = parsed.get(PANEL_MODULE_MASK_KEY)
+            if (
+                isinstance(raw_mask, int)
+                and (raw_mask & 0b11111) & ~self._hr61_full_state_module_mask
+            ):
+                self._hr61_controllability_fresh = False
+                self._hr61_full_state_event.clear()
+                parsed[PANEL_CONTROLLABILITY_READY_KEY] = False
+                return
         if (
             self._hr61_full_state_seen
             and self._device_data.get(PANEL_CONTROLLABILITY_READY_KEY) is not False

@@ -478,6 +478,7 @@ class EcoFlowDeviceCoordinator(
         # HR61 Smart Panel 40 circuit switch state (#814), isolated per panel.
         self._hr61_access_dev_by_slot: dict[int, frozenset[int]] = {}
         self._hr61_full_state_seen: bool = False
+        self._hr61_full_state_module_mask: int = 0
         self._hr61_controllability_fresh: bool = False
         self._hr61_full_state_event: asyncio.Event = asyncio.Event()
         self._hr61_pending_write: _Hr61CircuitWrite | None = None
