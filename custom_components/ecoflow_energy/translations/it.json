@@ -4213,6 +4213,14 @@
           }
         }
       }
+    },
+    "device_requires_standard_mode": {
+      "title": "{device} richiede la modalità Standard",
+      "description": "{device} non può essere letto tramite l'accesso con account EcoFlow (modalità Enhanced) ed è stato saltato. Per aggiungerlo, passa questa voce alla modalità Standard in Configura se tutti i suoi dispositivi funzionano in quella modalità, oppure, se altri dispositivi restano in questa voce, deselezionalo in Configura e aggiungi una voce EcoFlow Energy separata in modalità Standard con le chiavi Developer API. Se lasci selezionato questo dispositivo solo per registrare dati diagnostici dove supportato, puoi ignorare questo avviso. Questo avviso scompare non appena il dispositivo non viene più saltato da questa voce."
+    },
+    "device_requires_enhanced_mode": {
+      "title": "{device} richiede la modalità Enhanced",
+      "description": "{device} non può essere letto con le chiavi Developer API (modalità Standard) ed è stato saltato. Per aggiungerlo, passa questa voce alla modalità Enhanced in Configura, oppure, se altri dispositivi restano in questa voce, deselezionalo in Configura e aggiungi una voce EcoFlow Energy separata in modalità Enhanced con il tuo account EcoFlow. Questo avviso scompare non appena il dispositivo non viene più saltato da questa voce."
     }
   },
   "exceptions": {

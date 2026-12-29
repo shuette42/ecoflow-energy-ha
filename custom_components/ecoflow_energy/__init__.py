@@ -16,7 +16,6 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 
 from .const import (
@@ -57,6 +56,13 @@ from .device_probe import (
     async_start_probes,
 )
 from .ecoflow.const import device_log_tag
+from .repairs import (
+    ISSUE_REQUIRES_ENHANCED_MODE,
+    ISSUE_REQUIRES_STANDARD_MODE,
+    async_delete_entry_issues,
+    async_sync_wrong_mode_issues,
+    wrong_mode_issue_id,
+)
 
 if TYPE_CHECKING:
     from .coordinator.set_commands import _GroupedChargeWrites
@@ -539,6 +545,7 @@ async def _async_setup_local_entry(
     # A device that does not answer raises ConfigEntryNotReady here, and Home
     # Assistant retries with its own backoff.
     await coordinator.async_config_entry_first_refresh()
+    async_sync_wrong_mode_issues(hass, entry.entry_id, {})
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         coordinator.device_sn: coordinator
     }
@@ -605,6 +612,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
     ) == AUTH_METHOD_APP and await _async_raw_capture_active(hass, entry)
 
     skipped_devices: list[dict[str, str | bool]] = []
+    wrong_mode_issues: dict[str, tuple[str, str]] = {}
     for device_info in devices:
         sn = device_info["sn"]
         # Both device producers may pass product_name through as null, so
@@ -624,15 +632,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
             # whose app channel is unproven keeps the opt-in raw capture,
             # which is how app-channel support would be learned.
             label = DEVICE_TYPE_DISPLAY_NAMES.get(device_type, device_type)
+            tag = device_log_tag(sn)
+            device_display = f"{label} ({tag})" if tag else label
             _LOGGER.warning(
                 "Skipping %s %s: this device requires Standard Mode",
                 label,
-                device_log_tag(sn),
+                tag,
             )
+            wrong_mode_issues[
+                wrong_mode_issue_id(entry.entry_id, ISSUE_REQUIRES_STANDARD_MODE, sn)
+            ] = (ISSUE_REQUIRES_STANDARD_MODE, device_display)
             skipped_devices.append(
                 {
                     "sn_prefix": sn[:4],
-                    "device_tag": device_log_tag(sn),
+                    "device_tag": tag,
                     "sn": sn,
                     "product_name": product_name or label,
                     "reason": f"{label} requires Standard Mode",
@@ -649,15 +662,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
             # so a Standard Mode entry would create entities that can never
             # fill. They report on the app channel and nowhere else.
             label = DEVICE_TYPE_DISPLAY_NAMES.get(device_type, device_type)
+            tag = device_log_tag(sn)
+            device_display = f"{label} ({tag})" if tag else label
             _LOGGER.warning(
                 "Skipping %s %s: this device requires Enhanced Mode",
                 label,
-                device_log_tag(sn),
+                tag,
             )
+            wrong_mode_issues[
+                wrong_mode_issue_id(entry.entry_id, ISSUE_REQUIRES_ENHANCED_MODE, sn)
+            ] = (ISSUE_REQUIRES_ENHANCED_MODE, device_display)
             skipped_devices.append(
                 {
                     "sn_prefix": sn[:4],
-                    "device_tag": device_log_tag(sn),
+                    "device_tag": tag,
                     "sn": sn,
                     "product_name": product_name or label,
                     "reason": f"{label} requires Enhanced Mode",
@@ -735,6 +753,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> b
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinators
     hass.data.setdefault(DATA_SKIPPED_DEVICES, {})[entry.entry_id] = skipped_devices
+    async_sync_wrong_mode_issues(hass, entry.entry_id, wrong_mode_issues)
 
     # Home Assistant does not unload config entries when it stops. It fires
     # this event, waits for the listeners, and then closes the event loop -
@@ -903,15 +922,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: EcoFlowConfigEntry) -> 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove opt-in charging ledgers and an open outage notice with the entry."""
+    """Remove opt-in charging ledgers and entry-owned repair issues with the entry."""
     from .charging_history import async_remove_history_stores
 
     await async_remove_history_stores(hass, entry)
-    # The outage notice outlives an unload on purpose (a reload keeps it), so
-    # removing the entry is the one place left to take it down. Its id is the
-    # entry id plus the device tag; the tag is not known here, hence the prefix.
-    registry = ir.async_get(hass)
-    prefix = f"local_device_not_answering_{entry.entry_id}_"
-    for (domain, issue_id), _issue in list(registry.issues.items()):
-        if domain == DOMAIN and issue_id.startswith(prefix):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
+    # Repair notices outlive an unload on purpose (a reload preserves Ignore),
+    # so removing the entry cleans them up across HA versions.
+    async_delete_entry_issues(hass, entry.entry_id)

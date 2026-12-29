@@ -40,6 +40,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import update_coordinator as uc
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -71,6 +72,7 @@ from ..ecoflow.modbus_local import (
     ModbusExceptionResponse,
     ModbusLocalError,
     ModbusProtocolError,
+    ModbusTimeoutError,
     ModbusTransport,
     decode_i32_ws,
 )
@@ -83,9 +85,16 @@ from ..ecoflow.parsers.powerocean_modbus import (
     parse_registers,
 )
 from ..fault_codes import FAULT_CODES_KEY
+from ..repairs import async_create_entry_issue
 from .modbus_link import create_link
 
 _LOGGER = logging.getLogger(__name__)
+
+# Home Assistant 2026.12 added UpdateFailedUnreachable (subclass of UpdateFailed)
+# so unreachable devices retry quietly without ERROR log noise.
+_UpdateFailedUnreachable: type[UpdateFailed] = getattr(
+    uc, "UpdateFailedUnreachable", UpdateFailed
+)
 
 # Modbus exception codes that mean "this device does not offer that read":
 # illegal function, illegal data address, illegal data value. Any other code
@@ -1060,7 +1069,12 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self._device_data:
             # Never delivered anything: HA turns this into ConfigEntryNotReady
             # on the first refresh and retries with its own backoff.
-            raise UpdateFailed(
+            exc_cls = (
+                _UpdateFailedUnreachable
+                if isinstance(err, (ModbusConnectError, ModbusTimeoutError))
+                else UpdateFailed
+            )
+            raise exc_cls(
                 f"Local Modbus device {self.device_tag} not reachable: {err}"
             ) from err
 
@@ -1197,9 +1211,9 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return
         self._outage_notice_raised = True
-        ir.async_create_issue(
+        async_create_entry_issue(
             self.hass,
-            DOMAIN,
+            self.config_entry.entry_id,
             self._outage_notice_id(),
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
@@ -1236,9 +1250,9 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._notice_placeholders.get(key) == placeholders:
                 continue
             self._notice_placeholders[key] = placeholders
-            ir.async_create_issue(
+            async_create_entry_issue(
                 self.hass,
-                DOMAIN,
+                self.config_entry.entry_id,
                 self._notice_id(key),
                 is_fixable=True,
                 severity=ir.IssueSeverity.WARNING,

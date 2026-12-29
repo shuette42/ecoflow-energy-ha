@@ -4213,6 +4213,14 @@
           }
         }
       }
+    },
+    "device_requires_standard_mode": {
+      "title": "{device} wymaga trybu Standard",
+      "description": "Nie można odczytać urządzenia {device} przez logowanie kontem EcoFlow (tryb Enhanced), dlatego zostało ono pominięte. Aby je dodać, przełącz ten wpis w Konfiguruj na tryb Standard, jeśli wszystkie jego urządzenia działają w tym trybie, albo, gdy w tym wpisie pozostają inne urządzenia, odznacz je w Konfiguruj i dodaj osobny wpis EcoFlow Energy w trybie Standard z kluczami Developer API. Jeśli pozostawiasz to urządzenie zaznaczone tylko do nagrywania danych diagnostycznych tam, gdzie jest to obsługiwane, możesz zignorować to powiadomienie. To powiadomienie zniknie, gdy urządzenie nie będzie już pomijane przez ten wpis."
+    },
+    "device_requires_enhanced_mode": {
+      "title": "{device} wymaga trybu Enhanced",
+      "description": "Nie można odczytać urządzenia {device} za pomocą kluczy Developer API (tryb Standard), dlatego zostało ono pominięte. Aby je dodać, przełącz ten wpis w Konfiguruj na tryb Enhanced, albo, gdy w tym wpisie pozostają inne urządzenia, odznacz je w Konfiguruj i dodaj osobny wpis EcoFlow Energy w trybie Enhanced z Twoim kontem EcoFlow. To powiadomienie zniknie, gdy urządzenie nie będzie już pomijane przez ten wpis."
     }
   },
   "exceptions": {

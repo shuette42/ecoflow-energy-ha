@@ -4213,6 +4213,14 @@
           }
         }
       }
+    },
+    "device_requires_standard_mode": {
+      "title": "{device} benötigt den Standard-Modus",
+      "description": "{device} lässt sich nicht über die Anmeldung mit dem EcoFlow-Konto (Enhanced-Modus) auslesen und wurde übersprungen. Um es einzubinden, wechseln Sie diesen Eintrag unter Konfigurieren in den Standard-Modus, falls alle enthaltenen Geräte dort funktionieren, oder wählen Sie es unter Konfigurieren ab (sofern weitere Geräte in diesem Eintrag bleiben) und legen Sie einen eigenen EcoFlow-Energy-Eintrag im Standard-Modus mit Developer-API-Schlüsseln an. Wenn Sie das Gerät nur für eine unterstützte Diagnose-Aufzeichnung ausgewählt lassen, können Sie diesen Hinweis ignorieren. Dieser Hinweis verschwindet, sobald das Gerät in diesem Eintrag nicht mehr übersprungen wird."
+    },
+    "device_requires_enhanced_mode": {
+      "title": "{device} benötigt den Enhanced-Modus",
+      "description": "{device} lässt sich nicht mit Developer-API-Schlüsseln (Standard-Modus) auslesen und wurde übersprungen. Um es einzubinden, wechseln Sie diesen Eintrag unter Konfigurieren in den Enhanced-Modus, oder wählen Sie es unter Konfigurieren ab (sofern weitere Geräte in diesem Eintrag bleiben) und legen Sie einen eigenen EcoFlow-Energy-Eintrag im Enhanced-Modus mit Ihrem EcoFlow-Konto an. Dieser Hinweis verschwindet, sobald das Gerät in diesem Eintrag nicht mehr übersprungen wird."
     }
   },
   "exceptions": {
