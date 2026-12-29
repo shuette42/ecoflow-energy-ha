@@ -14,7 +14,6 @@ reported the new value, and that report is what moves the displayed state
 from __future__ import annotations
 
 import logging
-import re
 import time
 from typing import Any
 
@@ -22,7 +21,6 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -94,15 +92,15 @@ from .entity import (
     raise_set_unsupported,
     reading_reported,
     stream_is_main,
+    stream_task,
+    stream_task_unique_id,
     wallbox_control_withheld,
+    watch_stream_tasks,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 OPTIMISTIC_LOCK_S = 5.0
-
-# The two kinds a STREAM AC 5000 task list entry carries (#681).
-STREAM_TASK_KINDS = ("charge", "discharge")
 
 
 async def async_setup_entry(
@@ -175,7 +173,14 @@ async def async_setup_entry(
             and coordinator.enhanced_mode
         ):
             entities.extend(
-                _watch_for_stream_tasks(entry, coordinator, async_add_entities)
+                watch_stream_tasks(
+                    entry,
+                    coordinator,
+                    async_add_entities,
+                    domain="switch",
+                    suffix="enabled",
+                    factory=EcoFlowStreamTaskSwitch,
+                )
             )
         elif (
             coordinator.device_type == DEVICE_TYPE_STREAM
@@ -185,131 +190,18 @@ async def async_setup_entry(
             # A system setting of a linked Stream system: created on the
             # unit that reports `main`, then kept (#738).
             entities.extend(
-                _watch_for_stream_tasks(
-                    entry, coordinator, async_add_entities, main_only=True
+                watch_stream_tasks(
+                    entry,
+                    coordinator,
+                    async_add_entities,
+                    domain="switch",
+                    suffix="enabled",
+                    factory=EcoFlowStreamTaskSwitch,
+                    main_only=True,
                 )
             )
 
     async_add_entities(entities)
-
-
-def _stream_task_list_known(coordinator: EcoFlowDeviceCoordinator) -> bool:
-    """Whether the coordinator holds a decoded STREAM AC 5000 task list.
-
-    An empty list counts: the unit sent it and has no task. A list the parser
-    withdrew (None) or that never arrived does not, because then nothing is
-    known about which tasks stand.
-    """
-    return isinstance((coordinator.data or {}).get("scheduled_tasks"), list)
-
-
-def _stream_task_ids(coordinator: EcoFlowDeviceCoordinator) -> list[tuple[int, str]]:
-    """Return (number, kind) of every task in the decoded STREAM AC 5000 list."""
-    tasks = (coordinator.data or {}).get("scheduled_tasks")
-    if not isinstance(tasks, list):
-        return []
-    found: list[tuple[int, str]] = []
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        slot = task.get("slot")
-        kind = task.get("kind")
-        if type(slot) is not int or kind not in STREAM_TASK_KINDS:
-            continue
-        if (slot, kind) not in found:
-            found.append((slot, kind))
-    return found
-
-
-# What follows the serial in a task switch's unique id (#681).
-_TASK_SWITCH_ID = re.compile(r"scheduled_task_(\d+)_(charge|discharge)_enabled")
-
-
-@callback
-def _watch_for_stream_tasks(
-    config_entry: ConfigEntry,
-    coordinator: EcoFlowDeviceCoordinator,
-    async_add_entities: AddEntitiesCallback,
-    main_only: bool = False,
-) -> list[SwitchEntity]:
-    """Keep the Stream task switches equal to the decoded task list.
-
-    Returns the switches for the tasks listed now and keeps watching the list.
-    A (number, kind) it has not seen gets a switch, also one added in the app
-    later, the same way `_watch_for_accessory` waits for a reading. A task
-    that leaves a decoded list loses its switch together with the registry
-    entry: the unit takes a new number whenever the charge and the discharge
-    power swap, so a kept switch per number would pile up without limit (#804).
-    A list that is unknown (never arrived, or withdrawn because it did not
-    decode) changes nothing.
-
-    With `main_only` (Stream Ultra, #738) a task gets its switch only while
-    the unit reports `main`, or when its switch is already registered from an
-    earlier load. The role never removes a switch: on another role it reads
-    unavailable, and only a task that leaves the list takes it away.
-    """
-    created: set[tuple[int, str]] = set()
-    listed_before: set[tuple[int, str]] | None = None
-
-    @callback
-    def _remove_gone_switches(listed: set[tuple[int, str]]) -> None:
-        """Remove this serial's task switches whose task the list no longer has.
-
-        The scan reads the registry, not `created`, so the switches an earlier
-        version left behind go too, on the first list after a load.
-        """
-        registry = er.async_get(coordinator.hass)
-        prefix = f"{coordinator.device_sn}_"
-        for existing in er.async_entries_for_config_entry(
-            registry, config_entry.entry_id
-        ):
-            if existing.platform != DOMAIN or existing.domain != "switch":
-                continue
-            if not existing.unique_id.startswith(prefix):
-                continue
-            match = _TASK_SWITCH_ID.fullmatch(existing.unique_id[len(prefix) :])
-            if match is None or (int(match[1]), match[2]) in listed:
-                continue
-            _LOGGER.debug(
-                "Removing the switch of a task that is gone: %s", existing.entity_id
-            )
-            registry.async_remove(existing.entity_id)
-        created.intersection_update(listed)
-
-    def _sync() -> list[SwitchEntity]:
-        """Remove what left the list, then return the switches still to add."""
-        nonlocal listed_before
-        if _stream_task_list_known(coordinator):
-            listed = set(_stream_task_ids(coordinator))
-            if listed != listed_before:
-                listed_before = listed
-                _remove_gone_switches(listed)
-        fresh = [key for key in _stream_task_ids(coordinator) if key not in created]
-        if main_only and not stream_is_main(coordinator):
-            registry = er.async_get(coordinator.hass)
-            fresh = [
-                (slot, kind)
-                for slot, kind in fresh
-                if registry.async_get_entity_id(
-                    "switch",
-                    DOMAIN,
-                    f"{coordinator.device_sn}_scheduled_task_{slot}_{kind}_enabled",
-                )
-                is not None
-            ]
-        created.update(fresh)
-        return [
-            EcoFlowStreamTaskSwitch(coordinator, slot, kind) for slot, kind in fresh
-        ]
-
-    @callback
-    def _check_for_tasks() -> None:
-        new = _sync()
-        if new:
-            async_add_entities(new)
-
-    config_entry.async_on_unload(coordinator.async_add_listener(_check_for_tasks))
-    return _sync()
 
 
 @callback
@@ -791,7 +683,7 @@ class EcoFlowStreamTaskSwitch(
     write against the stale report that follows it; for every other task it
     is the list entry. Unavailable while the list is unknown. A decoded list
     without this number and kind removes the switch
-    (`_watch_for_stream_tasks`); the unavailable state only covers the moment
+    (`watch_stream_tasks`); the unavailable state only covers the moment
     until that removal lands.
 
     On a Stream Ultra (#738) the task list is a system setting: the switch is
@@ -809,8 +701,8 @@ class EcoFlowStreamTaskSwitch(
         super().__init__(coordinator)
         self._slot = slot
         self._kind = kind
-        self._attr_unique_id = (
-            f"{coordinator.device_sn}_scheduled_task_{slot}_{kind}_enabled"
+        self._attr_unique_id = stream_task_unique_id(
+            coordinator.device_sn, slot, kind, "enabled"
         )
         self._attr_translation_key = (
             "scheduled_charge_task" if kind == "charge" else "scheduled_discharge_task"
@@ -821,19 +713,7 @@ class EcoFlowStreamTaskSwitch(
 
     def _task(self) -> dict[str, Any] | None:
         """Return this task's entry from the decoded list, None when absent."""
-        tasks = (self.coordinator.data or {}).get("scheduled_tasks")
-        if not isinstance(tasks, list):
-            return None
-        return next(
-            (
-                task
-                for task in tasks
-                if isinstance(task, dict)
-                and task.get("slot") == self._slot
-                and task.get("kind") == self._kind
-            ),
-            None,
-        )
+        return stream_task(self.coordinator, self._slot, self._kind)
 
     @property
     def available(self) -> bool:

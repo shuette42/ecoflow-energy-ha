@@ -166,6 +166,11 @@ _STREAM_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         461: ("backup_reserve_pct", _TYPE_INT),
         # Configured feed-in cap in watts (user-changeable in the app).
         521: ("feed_grid_power_limit_w", _TYPE_INT),
+        # The two ceilings behind field 521: the unit's own and the one its
+        # safety setting allows. No entity; the discharge task power number
+        # takes its upper end from them (`stream_task_power_upper_w`, #864).
+        727: ("feed_grid_power_max_w", _TYPE_INT),
+        1543: ("feed_grid_safety_power_max_w", _TYPE_INT),
         # Summed AC intake from grid. Charge-dump correlation:
         # grid_w ~= (group AC-side battery power, field 518) + home_from_grid_w.
         515: ("grid_w", _TYPE_FLOAT),
@@ -561,7 +566,7 @@ def _decode_task(raw: bytes, device_sn: str | None) -> dict[str, Any] | None:
         entry["power_w"] = (own.get(3) or None) if grid else None
         entry["soc_target"] = own.get(2)
     else:
-        entry["power_w"] = flags.get(12) or None
+        entry["power_w"] = flags[12]
     return entry
 
 

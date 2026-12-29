@@ -3684,6 +3684,9 @@
       }
     },
     "number": {
+      "scheduled_discharge_task_power": {
+        "name": "Attività di scarica programmata {slot} potenza"
+      },
       "ac_charge_speed": {
         "name": "Velocità di carica AC"
       },

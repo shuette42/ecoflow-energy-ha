@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
+import re
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
     CONF_DEVICES,
@@ -21,6 +27,8 @@ from .const import (
 
 if TYPE_CHECKING:
     from .coordinator import EcoFlowDeviceCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def wallbox_control_withheld(coordinator: Any, key: str) -> bool:
@@ -378,6 +386,159 @@ def as_known_int(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value) if float(value).is_integer() else None
+
+
+# The two kinds a Stream task list entry carries (#681).
+STREAM_TASK_KINDS: frozenset[str] = frozenset({"charge", "discharge"})
+
+
+def stream_task(
+    coordinator: EcoFlowDeviceCoordinator, slot: int, kind: str
+) -> dict[str, Any] | None:
+    """Return the task's entry from the decoded list, None when absent."""
+    tasks = (coordinator.data or {}).get("scheduled_tasks")
+    if not isinstance(tasks, list):
+        return None
+    return next(
+        (
+            task
+            for task in tasks
+            if isinstance(task, dict)
+            and task.get("slot") == slot
+            and task.get("kind") == kind
+        ),
+        None,
+    )
+
+
+def stream_task_unique_id(device_sn: str, slot: int, kind: str, suffix: str) -> str:
+    """Return the unique id of a task's entity."""
+    return f"{device_sn}_scheduled_task_{slot}_{kind}_{suffix}"
+
+
+def stream_task_list_known(coordinator: EcoFlowDeviceCoordinator) -> bool:
+    """Whether the coordinator holds a decoded task list.
+
+    An empty list counts: the unit sent it and has no task. A list the parser
+    withdrew (None) or that never arrived does not, because then nothing is
+    known about which tasks stand.
+    """
+    return isinstance((coordinator.data or {}).get("scheduled_tasks"), list)
+
+
+def stream_task_ids(
+    coordinator: EcoFlowDeviceCoordinator, kinds: frozenset[str]
+) -> list[tuple[int, str]]:
+    """Return (number, kind) of every task of `kinds` in the decoded list."""
+    tasks = (coordinator.data or {}).get("scheduled_tasks")
+    if not isinstance(tasks, list):
+        return []
+    found: list[tuple[int, str]] = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        slot = task.get("slot")
+        kind = task.get("kind")
+        if type(slot) is not int or kind not in kinds:
+            continue
+        if (slot, kind) not in found:
+            found.append((slot, kind))
+    return found
+
+
+@callback
+def watch_stream_tasks[EntityT: Entity](
+    config_entry: ConfigEntry,
+    coordinator: EcoFlowDeviceCoordinator,
+    async_add_entities: AddEntitiesCallback,
+    *,
+    domain: str,
+    suffix: str,
+    factory: Callable[[EcoFlowDeviceCoordinator, int, str], EntityT],
+    kinds: frozenset[str] = STREAM_TASK_KINDS,
+    main_only: bool = False,
+) -> list[EntityT]:
+    """Keep one platform's task entities equal to the decoded task list.
+
+    Returns the entities for the tasks listed now and keeps watching the list.
+    A (number, kind) it has not seen gets an entity, also one added in the app
+    later, the same way `_watch_for_accessory` waits for a reading. A task
+    that leaves a decoded list loses its entity together with the registry
+    entry: the unit takes a new number whenever the charge and the discharge
+    power swap, so a kept entity per number would pile up without limit (#804).
+    A list that is unknown (never arrived, or withdrawn because it did not
+    decode) changes nothing.
+
+    With `main_only` (Stream Ultra, #738) a task gets its entity only while
+    the unit reports `main`, or when its entity is already registered from an
+    earlier load. The role never removes an entity: on another role it reads
+    unavailable, and only a task that leaves the list takes it away.
+    """
+    created: set[tuple[int, str]] = set()
+    listed_before: set[tuple[int, str]] | None = None
+    # What follows the serial in the unique id of these entities.
+    task_id = re.compile(rf"scheduled_task_(\d+)_({'|'.join(sorted(kinds))})_{suffix}")
+
+    @callback
+    def _remove_gone(listed: set[tuple[int, str]]) -> None:
+        """Remove this serial's entities whose task the list no longer has.
+
+        The scan reads the registry, not `created`, so the entities an earlier
+        version left behind go too, on the first list after a load.
+        """
+        registry = er.async_get(coordinator.hass)
+        prefix = f"{coordinator.device_sn}_"
+        for existing in er.async_entries_for_config_entry(
+            registry, config_entry.entry_id
+        ):
+            if existing.platform != DOMAIN or existing.domain != domain:
+                continue
+            if not existing.unique_id.startswith(prefix):
+                continue
+            match = task_id.fullmatch(existing.unique_id[len(prefix) :])
+            if match is None or (int(match[1]), match[2]) in listed:
+                continue
+            _LOGGER.debug(
+                "Removing the %s of a task that is gone: %s",
+                domain,
+                existing.entity_id,
+            )
+            registry.async_remove(existing.entity_id)
+        created.intersection_update(listed)
+
+    def _sync() -> list[EntityT]:
+        """Remove what left the list, then return the entities still to add."""
+        nonlocal listed_before
+        ids = stream_task_ids(coordinator, kinds)
+        if stream_task_list_known(coordinator):
+            listed = set(ids)
+            if listed != listed_before:
+                listed_before = listed
+                _remove_gone(listed)
+        fresh = [key for key in ids if key not in created]
+        if main_only and not stream_is_main(coordinator):
+            registry = er.async_get(coordinator.hass)
+            fresh = [
+                (slot, kind)
+                for slot, kind in fresh
+                if registry.async_get_entity_id(
+                    domain,
+                    DOMAIN,
+                    stream_task_unique_id(coordinator.device_sn, slot, kind, suffix),
+                )
+                is not None
+            ]
+        created.update(fresh)
+        return [factory(coordinator, slot, kind) for slot, kind in fresh]
+
+    @callback
+    def _check_for_tasks() -> None:
+        new = _sync()
+        if new:
+            async_add_entities(new)
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_check_for_tasks))
+    return _sync()
 
 
 class EcoFlowWriteGateMixin:

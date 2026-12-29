@@ -458,6 +458,10 @@ class EcoFlowDeviceCoordinator(
         # fields lose one of the two changes by restoring a stale companion
         # over it.
         self._device_config_lock = asyncio.Lock()
+        # Per slot, the last Stream Ultra task write: the reported entry it was
+        # built on, the entry sent and the monotonic time it expires. The next
+        # write to the slot starts from it until a newer report arrives (#864).
+        self._stream_task_carry: dict[int, tuple[str, bytes, float]] = {}
         self._stream_task_lock = stream_task_lock or asyncio.Lock()
         self._stream_charge_writes = (
             stream_charge_writes if stream_charge_writes is not None else {}

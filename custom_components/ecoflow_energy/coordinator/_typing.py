@@ -55,6 +55,7 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _config_writes_sent: dict[int, float]
     _device_config_lock: asyncio.Lock
     _stream_task_lock: asyncio.Lock
+    _stream_task_carry: dict[int, tuple[str, bytes, float]]
     _stream_charge_writes: _GroupedChargeWrites
     _stream_charge_report_at: float
     _pending_write_lock: asyncio.Lock
