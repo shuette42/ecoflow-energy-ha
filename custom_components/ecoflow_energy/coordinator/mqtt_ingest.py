@@ -90,6 +90,7 @@ from ..ecoflow.parsers.smart_home_panel_2_proto import (
 from ..ecoflow.parsers.smart_meter_proto import parse_smart_meter_message
 from ..ecoflow.parsers.smart_panel_40_proto import (
     PANEL_ACCESS_DEV_SLOTS_KEY,
+    PANEL_CONTROLLABILITY_INVALID_KEY,
     PANEL_FULL_STATE_KEY,
     parse_hr61_proto_message,
 )
@@ -171,6 +172,7 @@ _APPLY_NOTES: frozenset[str] = frozenset(
         HEATPUMP_REPORT_KEY,
         DELTA3_BARE_TIMES_KEY,
         PANEL_ACCESS_DEV_SLOTS_KEY,
+        PANEL_CONTROLLABILITY_INVALID_KEY,
         PANEL_FULL_STATE_KEY,
     }
 )

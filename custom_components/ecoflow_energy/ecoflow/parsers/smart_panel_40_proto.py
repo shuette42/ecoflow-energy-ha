@@ -95,6 +95,7 @@ PANEL_EXCLUDED_CIRCUITS_KEY = "_panel_excluded_circuits"
 #: Transient hand-off keys popped by coordinator._apply_data and never stored.
 PANEL_ACCESS_DEV_SLOTS_KEY = "_panel_access_dev_slots"
 PANEL_FULL_STATE_KEY = "_panel_full_state"
+PANEL_CONTROLLABILITY_INVALID_KEY = "_panel_controllability_invalid"
 
 #: DisplayPropertyUpload field for the 5-bit installed relay module mask.
 _MODULE_ACCESS_MASK_FIELD = 1223
@@ -267,24 +268,33 @@ def _decode_panel_controllability(
 ) -> tuple[dict[str, Any], bool]:
     """Decode ``f1223`` module mask and ``access_dev_1..10_info`` slots.
 
-    Returns ``(metadata, valid)``. If any ``AccessDevInfo`` submessage is
-    malformed, returns ``({}, False)`` so the caller fails closed and never
-    treats a corrupt equipment list as empty.
+    Returns ``(metadata, valid)``. Always extracts ``f1223`` independently so a
+    simultaneous module removal is never dropped even if an ``AccessDevInfo``
+    submessage is corrupt. If any ``AccessDevInfo`` submessage is malformed,
+    marks ``PANEL_CONTROLLABILITY_INVALID_KEY = True`` and withholds
+    ``PANEL_FULL_STATE_KEY`` and ``PANEL_ACCESS_DEV_SLOTS_KEY`` so the
+    coordinator fails closed until a clean snapshot arrives.
     """
     module_mask: int | None = None
     slots: dict[int, frozenset[int]] = {}
+    has_circuit_states = False
+    valid = True
     for field_num, wire_type, raw in _iter_fields(pdata):
         if field_num == _MODULE_ACCESS_MASK_FIELD and wire_type == 0:
             decoded = _decode_scalar(0, raw, _TYPE_INT)
             if isinstance(decoded, int):
                 module_mask = decoded
+        elif wire_type == 2 and _load_ch_sta_circuit(field_num) is not None:
+            has_circuit_states = True
         elif field_num in _ACCESS_DEV_FIELD_TO_SLOT:
             if wire_type != 2:
-                return {}, False
+                valid = False
+                continue
             try:
                 dev_type, channels = _decode_access_dev_info(raw)
             except (IndexError, ValueError):
-                return {}, False
+                valid = False
+                continue
             slot = _ACCESS_DEV_FIELD_TO_SLOT[field_num]
             slots[slot] = channels if dev_type != 0 else frozenset()
 
@@ -292,10 +302,15 @@ def _decode_panel_controllability(
     if module_mask is not None:
         out[PANEL_MODULE_MASK_KEY] = module_mask
 
+    if not valid:
+        out[PANEL_CONTROLLABILITY_INVALID_KEY] = True
+        return out, False
+
     # Only treat a get_reply as a complete controllability snapshot when the
-    # module mask (f1223) is actually present. A partial get_reply omitting
-    # f1223 must never wipe latched equipment exclusions or mark state fresh.
-    is_complete_snapshot = full_state and module_mask is not None
+    # module mask (f1223) AND circuit state blocks are actually present. A
+    # partial get_reply omitting either must never wipe latched exclusions or
+    # mark controllability fresh.
+    is_complete_snapshot = full_state and module_mask is not None and has_circuit_states
     if is_complete_snapshot or slots:
         out[PANEL_ACCESS_DEV_SLOTS_KEY] = slots
     if is_complete_snapshot:
@@ -304,7 +319,7 @@ def _decode_panel_controllability(
 
 
 def _decode_circuit_states(
-    payload: bytes, *, full_state: bool = False
+    payload: bytes, *, clear_omitted_links: bool = False
 ) -> dict[str, Any]:
     """Decode every `LoadChSta` message present in `payload`.
 
@@ -355,7 +370,7 @@ def _decode_circuit_states(
         out[f"circuit_{n}_name"] = (name or "").strip()
         if link_mark:
             out[f"circuit_{n}_link"] = link_ch if link_ch is not None else 0
-        elif saw_splitphase or full_state:
+        elif saw_splitphase or clear_omitted_links:
             out[f"circuit_{n}_link"] = None
     return out
 
@@ -391,8 +406,11 @@ def _parse_property(pdata: bytes, *, full_state: bool = False) -> dict[str, Any]
             if key not in walked and key not in not_finite:
                 walked[key] = zero
 
-    walked.update(_decode_circuit_states(pdata, full_state=full_state))
     meta, _valid = _decode_panel_controllability(pdata, full_state=full_state)
+    clear_omitted_links = bool(meta.get(PANEL_FULL_STATE_KEY))
+    walked.update(
+        _decode_circuit_states(pdata, clear_omitted_links=clear_omitted_links)
+    )
     walked.update(meta)
     return walked
 

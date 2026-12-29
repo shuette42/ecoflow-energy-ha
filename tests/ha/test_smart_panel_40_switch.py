@@ -331,6 +331,73 @@ async def test_partial_get_reply_without_module_mask_never_wipes_exclusions(
     assert coord.device_data[PANEL_EXCLUDED_CIRCUITS_KEY] == [2, 37, 39]
 
 
+async def test_partial_access_dev_mask_only_reply_and_corrupt_invalidation(
+    hass: HomeAssistant,
+) -> None:
+    """Cover partial access_dev, mask-only get_reply, and corrupt invalidation."""
+    dev = _device(HR61_SN_1)
+    entry = _entry([dev])
+    entry.add_to_hass(hass)
+    coord = EcoFlowDeviceCoordinator(hass, entry, dev)
+    switches = await _setup_switches(hass, entry, {HR61_SN_1: coord})
+
+    _feed_property(
+        coord, _sample_panel_full_pdata(include_ocean_pro=True), full_state=True
+    )
+    assert set(_by_circuit(switches)) == {5, 6, 30}
+
+    # 1. Incremental push with f807 carrying only dev_type=5 (no channels) must
+    # NOT clear slot 1 exclusions [37, 39].
+    _feed_property(
+        coord,
+        encode_field_bytes(807, encode_field_varint(1, 5)),
+        full_state=False,
+    )
+    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert coord.device_data[PANEL_EXCLUDED_CIRCUITS_KEY] == [2, 37, 39]
+
+    # 2. get_reply carrying only f1223=31 (no circuits) or partial circuits must
+    # NOT wipe exclusions.
+    _feed_property(coord, encode_field_varint(1223, 0b11111), full_state=True)
+    _feed_property(
+        coord,
+        encode_field_varint(1223, 0b11111) + _load_ch_sta(5, load_sta=1, name="Light"),
+        full_state=True,
+    )
+    assert set(_by_circuit(switches)) == {5, 6, 30}
+    assert coord.device_data[PANEL_EXCLUDED_CIRCUITS_KEY] == [2, 37, 39]
+
+    # 3. Partial get_reply without f1223 omitting splitphase must NOT clear a
+    # one-way half-link (ch 12 -> 14) to expose ch 12 as single-pole.
+    _feed_property(
+        coord,
+        _load_ch_sta(12, load_sta=1, name="Half Link"),
+        full_state=True,
+    )
+    assert 12 not in _by_circuit(switches)
+
+    # 4. Corrupt AccessDevInfo after a valid snapshot invalidates controllability
+    # immediately AND still applies simultaneous f1223=0 module removal.
+    corrupt_807 = encode_field_bytes(
+        807, encode_field_varint(1, 5) + encode_field_bytes(4, b"\x80")
+    )
+    _feed_property(
+        coord,
+        encode_field_varint(1223, 0) + corrupt_807,
+        full_state=False,
+    )
+    assert _by_circuit(switches)[5].available is False
+    assert coord.device_data["_panel_module_mask"] == 0
+    assert coord._hr61_controllability_fresh is False
+
+    # A subsequent clean full snapshot restores availability cleanly.
+    _feed_property(
+        coord, _sample_panel_full_pdata(include_ocean_pro=True), full_state=True
+    )
+    assert _by_circuit(switches)[5].available is True
+    assert set(_by_circuit(switches)) == {5, 6, 30}
+
+
 async def test_uninstalled_module_excludes_circuits_and_hides_on_loss(
     hass: HomeAssistant,
 ) -> None:
@@ -558,6 +625,56 @@ async def test_write_failure_paths_offline_not_delivered_rejected_and_timeout(
         await rej_task
     assert exc_rej.value.translation_key == "smart_panel_40_write_rejected"
     assert sw5.is_on is True
+
+    # Unrelated-field negative ack and missing-action_id positive ack are both
+    # ignored; only an ack whose action_id is in written_fields settles the write.
+    sent_ack: list[bytes] = []
+
+    def _record_ack_send(payload: bytes, wait: bool = True) -> bool:
+        sent_ack.append(payload)
+        return True
+
+    mqtt = _mock_mqtt(connected=True, send_ok=True)
+    mqtt.send_proto_set.side_effect = _record_ack_send
+    coord._mqtt_client = mqtt
+    ack_task = hass.async_create_task(sw5.async_turn_off())
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    seq_ack = decode_header_message(sent_ack[-1])[0][0]["seq"]
+    # Negative ack for unrelated field 416 must NOT reject circuit 5 (391).
+    _feed_ack(coord, seq_ack, 416, config_ok=0)
+    await asyncio.sleep(0)
+    assert not ack_task.done()
+    # Positive ack with no action_id (pdata only f2=1) must NOT confirm write.
+    no_action_pdata = encode_field_varint(2, 1)
+    no_action_hdr = (
+        encode_field_bytes(1, no_action_pdata)
+        + encode_field_varint(2, DEST_PANEL)
+        + encode_field_varint(3, SRC_APP)
+        + encode_field_varint(8, CMD_FUNC_PROPERTY)
+        + encode_field_varint(9, CMD_ID_CONFIG_WRITE_ACK)
+        + encode_field_varint(10, len(no_action_pdata))
+        + encode_field_varint(11, 1)
+        + encode_field_varint(12, 1)
+        + encode_field_varint(14, seq_ack)
+    )
+    coord._on_mqtt_message(
+        f"/app/user123/{coord.device_sn}/thing/property/set_reply",
+        encode_field_bytes(1, no_action_hdr),
+    )
+    _feed_property(
+        coord, _load_ch_sta(5, load_sta=0, name="Master Lighting"), full_state=False
+    )
+    await asyncio.sleep(0)
+    assert not ack_task.done()
+    # Matching field 391 positive ack now confirms cleanly.
+    _feed_ack(coord, seq_ack, 391, config_ok=1)
+    await ack_task
+    assert sw5.is_on is False
+    # Restore ch 5 ON for timeout check below.
+    _feed_property(
+        coord, _load_ch_sta(5, load_sta=1, name="Master Lighting"), full_state=False
+    )
 
     # Timeout keeps panel state and raises smart_panel_40_write_not_confirmed.
     with (

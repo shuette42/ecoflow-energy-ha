@@ -51,7 +51,11 @@ from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_SETTINGS_KEY,
 )
 from ..ecoflow.parsers.smart_panel_40_proto import (
+    CIRCUIT_COUNT as SMARTPANEL40_CIRCUIT_COUNT,
+)
+from ..ecoflow.parsers.smart_panel_40_proto import (
     PANEL_ACCESS_DEV_SLOTS_KEY,
+    PANEL_CONTROLLABILITY_INVALID_KEY,
     PANEL_CONTROLLABILITY_READY_KEY,
     PANEL_EXCLUDED_CIRCUITS_KEY,
     PANEL_FULL_STATE_KEY,
@@ -1160,9 +1164,32 @@ class StateApplyMixin(_Base):
     ) -> None:
         """Maintain per-slot HR61 equipment exclusions across full and delta frames."""
         full_state = bool(parsed.pop(PANEL_FULL_STATE_KEY, False))
+        invalid = bool(parsed.pop(PANEL_CONTROLLABILITY_INVALID_KEY, False))
         slots = parsed.pop(PANEL_ACCESS_DEV_SLOTS_KEY, None)
         if self.device_type != DEVICE_TYPE_SMART_PANEL_40 or not own_connection:
             return
+        if invalid:
+            self._hr61_controllability_fresh = False
+            self._hr61_full_state_event.clear()
+            parsed[PANEL_CONTROLLABILITY_READY_KEY] = False
+            return
+        # A full-state snapshot may replace equipment exclusions only when it
+        # also carries every circuit already cached in `_device_data` (prevents
+        # a partial get_reply carrying only f1223 or a subset of circuits from
+        # clearing exclusions for previously known breakers).
+        if full_state:
+            cached_circuits = {
+                ch
+                for ch in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1)
+                if f"circuit_{ch}_on" in self._device_data
+            }
+            parsed_circuits = {
+                ch
+                for ch in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1)
+                if f"circuit_{ch}_on" in parsed
+            }
+            if not cached_circuits.issubset(parsed_circuits):
+                full_state = False
         if full_state:
             self._hr61_access_dev_by_slot = (
                 dict(slots) if isinstance(slots, dict) else {}
@@ -1171,8 +1198,18 @@ class StateApplyMixin(_Base):
             self._hr61_controllability_fresh = True
             self._hr61_full_state_event.set()
         elif isinstance(slots, dict):
-            self._hr61_access_dev_by_slot.update(slots)
-        if self._hr61_full_state_seen:
+            # On incremental pushes or partial replies, accumulate exclusions
+            # monotonically; never clear or shrink a slot until a validated
+            # complete snapshot authorizes removal.
+            for slot, channels in slots.items():
+                if channels:
+                    existing = self._hr61_access_dev_by_slot.get(slot, frozenset())
+                    self._hr61_access_dev_by_slot[slot] = existing | channels
+        if (
+            self._hr61_full_state_seen
+            and self._device_data.get(PANEL_CONTROLLABILITY_READY_KEY) is not False
+            or full_state
+        ):
             parsed[PANEL_CONTROLLABILITY_READY_KEY] = True
             parsed[PANEL_EXCLUDED_CIRCUITS_KEY] = sorted(
                 frozenset[int]().union(*self._hr61_access_dev_by_slot.values())

@@ -4666,6 +4666,14 @@ class SetCommandsMixin(_Base):
         """Handle a matched HR61 ConfigWriteAck (254/18) on the event loop."""
         if self._hr61_pending_write is not pending or pending.done_future.done():
             return
+        if ack.action_id not in pending.written_fields:
+            _LOGGER.debug(
+                "Ignoring HR61 ack field mismatch on %s (got %s, expected %s)",
+                self.device_tag,
+                ack.action_id,
+                sorted(pending.written_fields),
+            )
+            return
         if not ack.config_ok:
             _LOGGER.warning(
                 "Device %s rejected circuit write (field %s)",
@@ -4674,14 +4682,6 @@ class SetCommandsMixin(_Base):
             )
             self._log_event("hr61_circuit_rejected", f"field={ack.action_id}")
             pending.done_future.set_result("rejected")
-            return
-        if ack.action_id is not None and ack.action_id not in pending.written_fields:
-            _LOGGER.debug(
-                "Ignoring HR61 ack field mismatch on %s (got %s, expected %s)",
-                self.device_tag,
-                ack.action_id,
-                sorted(pending.written_fields),
-            )
             return
         pending.ack_ok = True
         if pending.confirmed_channels == pending.channels_set:
@@ -4766,6 +4766,10 @@ class SetCommandsMixin(_Base):
             )
             self._hr61_pending_write = pending
             try:
+                loop = self.hass.loop
+                dispatched_at = loop.time()
+                fallback_deadline = dispatched_at + HR61_READBACK_FALLBACK_S
+                total_deadline = dispatched_at + HR61_CIRCUIT_WRITE_WINDOW_S
                 label = f"hr61_ch_{'_'.join(map(str, target.channels))}"
                 delivered = await self.async_send_proto_set_command(payload, label)
                 if not delivered and not _report_confirmed(pending.done_future):
@@ -4773,10 +4777,11 @@ class SetCommandsMixin(_Base):
                         translation_domain=DOMAIN,
                         translation_key="smart_panel_40_write_not_delivered",
                     )
+                fallback_wait = max(0.0, fallback_deadline - loop.time())
                 try:
                     outcome = await asyncio.wait_for(
                         asyncio.shield(pending.done_future),
-                        HR61_READBACK_FALLBACK_S,
+                        fallback_wait,
                     )
                 except TimeoutError:
                     if (
@@ -4788,10 +4793,7 @@ class SetCommandsMixin(_Base):
                         await self.hass.async_add_executor_job(
                             self._mqtt_client.send_get_all
                         )
-                    remaining = max(
-                        0.0,
-                        HR61_CIRCUIT_WRITE_WINDOW_S - HR61_READBACK_FALLBACK_S,
-                    )
+                    remaining = max(0.0, total_deadline - loop.time())
                     outcome = await asyncio.wait_for(
                         asyncio.shield(pending.done_future),
                         remaining,

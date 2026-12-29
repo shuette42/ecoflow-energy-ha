@@ -17,6 +17,7 @@ import pytest
 from ecoflow_energy.ecoflow.parsers.smart_panel_40_proto import (
     CIRCUIT_COUNT,
     PANEL_ACCESS_DEV_SLOTS_KEY,
+    PANEL_CONTROLLABILITY_INVALID_KEY,
     PANEL_CONTROLLABILITY_READY_KEY,
     PANEL_EXCLUDED_CIRCUITS_KEY,
     PANEL_FULL_STATE_KEY,
@@ -352,13 +353,20 @@ class TestLoadStaAndSplitphase:
         )
         assert linked["circuit_30_link"] == 32
 
-        # Incremental push omitting splitphase keeps existing link untouched;
-        # full_state snapshot or explicit link_mark=0 clears stale link via None.
+        # Incremental push or partial get_reply omitting splitphase keeps
+        # existing link untouched; only a validated full snapshot (f1223 +
+        # LoadChSta) or explicit link_mark=0 clears stale link via None.
         inc_no_split = _parse_property(_load_ch_sta(30, load_sta=1, name="Pool"))
         assert "circuit_30_link" not in inc_no_split
 
-        full_no_split = _parse_property(
+        partial_full_no_mask = _parse_property(
             _load_ch_sta(30, load_sta=1, name="Pool"), full_state=True
+        )
+        assert "circuit_30_link" not in partial_full_no_mask
+
+        full_no_split = _parse_property(
+            encode_field_varint(1223, 31) + _load_ch_sta(30, load_sta=1, name="Pool"),
+            full_state=True,
         )
         assert full_no_split["circuit_30_link"] is None
 
@@ -406,6 +414,16 @@ class TestControllabilityMetadata:
         assert PANEL_FULL_STATE_KEY not in parsed_full_no_mask
         assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_full_no_mask
 
+        # A get_reply carrying only f1223=31 without LoadChSta is NOT complete.
+        mask_only = encode_field_varint(1223, 31)
+        parsed_mask_only = parse_hr61_proto_message(
+            _wrap_header(mask_only), full_state=True
+        )
+        assert parsed_mask_only is not None
+        assert parsed_mask_only[PANEL_MODULE_MASK_KEY] == 31
+        assert PANEL_FULL_STATE_KEY not in parsed_mask_only
+        assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_mask_only
+
         parsed_full_with_mask = parse_hr61_proto_message(
             _wrap_header(with_mask), full_state=True
         )
@@ -417,6 +435,7 @@ class TestControllabilityMetadata:
     def test_access_dev_packed_and_unpacked_and_slot_clearing(self) -> None:
         pdata = (
             encode_field_varint(1223, 31)
+            + _load_ch_sta(5, name="Light")
             + _access_dev(807, dev_type=5, cfg_chanel_num=(37, 39), packed=True)
             + _access_dev(
                 894, dev_type=3, chanel_num=(11,), cfg_chanel_num=(13,), packed=False
@@ -433,18 +452,21 @@ class TestControllabilityMetadata:
         }
 
     def test_corrupt_access_dev_fails_closed(self) -> None:
-        # Field 807 carries a truncated varint inside packed field 4.
+        # Field 807 carries a truncated varint inside packed field 4 while f1223=0
+        # removes modules simultaneously; invalid flag must fire AND f1223=0 apply.
         corrupt_access_dev = encode_field_bytes(
             807, encode_field_varint(1, 5) + encode_field_bytes(4, b"\x80")
         )
         pdata = (
-            encode_field_varint(1223, 31)
+            encode_field_varint(1223, 0)
             + corrupt_access_dev
             + _load_ch_sta(5, name="Light")
         )
         parsed = parse_hr61_proto_message(_wrap_header(pdata), full_state=True)
         assert parsed is not None
         assert parsed["circuit_5_on"] is True
+        assert parsed[PANEL_MODULE_MASK_KEY] == 0
+        assert parsed[PANEL_CONTROLLABILITY_INVALID_KEY] is True
         assert PANEL_FULL_STATE_KEY not in parsed
         assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed
 
