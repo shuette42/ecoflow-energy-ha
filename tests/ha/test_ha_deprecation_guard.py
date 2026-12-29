@@ -38,13 +38,14 @@ def _run_scenarios(
     at_import_domain: str | None = None,
 ) -> tuple[int, set[str], str]:
     """Return the exit code, the scenarios that did not pass, and the output."""
-    # Options of the outer run must not change what the child does.
+    # Options of the outer run and CI annotations must not alter child output.
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("PYTEST_")
+        if not key.startswith(("PYTEST_", "GITHUB_"))
         and key
         not in {
+            "CI",
             STRICT_DEPRECATIONS_ENV,
             "DEPRECATION_SCENARIO_AT_IMPORT",
             "DEPRECATION_SCENARIO_AT_IMPORT_DOMAIN",
@@ -57,8 +58,14 @@ def _run_scenarios(
     if at_import_domain is not None:
         env["DEPRECATION_SCENARIO_AT_IMPORT_DOMAIN"] = at_import_domain
     command = [sys.executable, "-m", "pytest", SCENARIOS, "-q", "-rfE", "--color=no"]
-    # Parallel workers of the outer run must not share one cache directory.
-    command += ["-p", "no:cacheprovider"]
+    # Parallel workers of the outer run must not share one cache directory, and
+    # intentional scenario failures must not emit GitHub Actions annotations.
+    command += [
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:pytest_github_actions_annotate_failures",
+    ]
     result = subprocess.run(
         command,
         cwd=REPO_ROOT,
@@ -86,9 +93,10 @@ def test_active_guard_fails_exactly_on_this_integration() -> None:
 def test_active_guard_sees_reports_from_collection(at_import: str) -> None:
     """A report from importing a module fails the first test that runs."""
     code, _, output = _run_scenarios("1", at_import=at_import)
+    detail = output.split("short test summary info", 1)[0]
 
     assert code == pytest.ExitCode.TESTS_FAILED, output
-    assert output.count("Reported before this test, during collection:") == 1, output
+    assert detail.count("Reported before this test, during collection:") == 1, output
 
 
 @pytest.mark.parametrize("domain", ["ecoflow_energy_helper", "other_integration"])
