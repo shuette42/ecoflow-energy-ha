@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Mapping
-from hashlib import sha256
 from typing import Any, cast
 
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
@@ -21,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+from .ecoflow.const import device_log_tag
 
 ISSUE_REQUIRES_STANDARD_MODE = "device_requires_standard_mode"
 ISSUE_REQUIRES_ENHANCED_MODE = "device_requires_enhanced_mode"
@@ -75,9 +75,9 @@ def async_create_entry_issue(
 
 
 def wrong_mode_issue_id(entry_id: str, translation_key: str, sn: str) -> str:
-    """Return a deterministic, collision-safe, non-PII issue id for a skipped device."""
-    digest = sha256(sn.encode("utf-8")).hexdigest()[:12]
-    return f"{translation_key}_{entry_id}_{digest}"
+    """Return a deterministic, ADR-019 non-PII issue id for a skipped device."""
+    tag = device_log_tag(sn) or "unknown"
+    return f"{translation_key}_{entry_id}_{tag}"
 
 
 def async_sync_wrong_mode_issues(
@@ -85,7 +85,12 @@ def async_sync_wrong_mode_issues(
     entry_id: str,
     active: Mapping[str, tuple[str, str]],
 ) -> None:
-    """Reconcile wrong-mode skipped-device repair issues for a config entry."""
+    """Reconcile wrong-mode skipped-device repair issues for a config entry.
+
+    Issues are intentionally kept across ``async_unload_entry`` so user Ignore
+    survives reloads; on Home Assistant 2026.11+ entry-linked issues are hidden
+    automatically while an entry is disabled and deleted on entry removal.
+    """
     for issue_id, (translation_key, device_display) in active.items():
         async_create_entry_issue(
             hass,

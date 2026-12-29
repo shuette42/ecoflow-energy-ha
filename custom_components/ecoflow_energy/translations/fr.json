@@ -4216,11 +4216,11 @@
     },
     "device_requires_standard_mode": {
       "title": "{device} nécessite le mode Standard",
-      "description": "{device} ne peut pas être lu avec la connexion par compte EcoFlow (mode Enhanced) et a été ignoré. Pour l'ajouter, désélectionnez-le dans Configurer et créez une autre entrée EcoFlow Energy en mode Standard avec des clés Developer API, ou basculez cette entrée en mode Standard dans Configurer si tous ses appareils y fonctionnent. Si vous avez laissé cet appareil sélectionné uniquement pour enregistrer des données de diagnostic, vous pouvez ignorer cet avis. Cet avis disparaît dès que l'appareil n'est plus ignoré par cette entrée."
+      "description": "{device} ne peut pas être lu avec la connexion par compte EcoFlow (mode Enhanced) et a été ignoré. Pour l'ajouter, basculez cette entrée en mode Standard dans Configurer si tous ses appareils y fonctionnent, ou, si d'autres appareils restent dans cette entrée, désélectionnez-le dans Configurer et créez une autre entrée EcoFlow Energy en mode Standard avec des clés Developer API. Si vous laissez cet appareil sélectionné uniquement pour enregistrer des données de diagnostic lorsqu'elles sont prises en charge, vous pouvez ignorer cet avis. Cet avis disparaît dès que l'appareil n'est plus ignoré par cette entrée."
     },
     "device_requires_enhanced_mode": {
       "title": "{device} nécessite le mode Enhanced",
-      "description": "{device} ne peut pas être lu avec des clés Developer API (mode Standard) et a été ignoré. Pour l'ajouter, désélectionnez-le dans Configurer et créez une autre entrée EcoFlow Energy en mode Enhanced avec votre compte EcoFlow, ou basculez cette entrée en mode Enhanced dans Configurer. Cet avis disparaît dès que l'appareil n'est plus ignoré par cette entrée."
+      "description": "{device} ne peut pas être lu avec des clés Developer API (mode Standard) et a été ignoré. Pour l'ajouter, basculez cette entrée en mode Enhanced dans Configurer, ou, si d'autres appareils restent dans cette entrée, désélectionnez-le dans Configurer et créez une autre entrée EcoFlow Energy en mode Enhanced avec votre compte EcoFlow. Cet avis disparaît dès que l'appareil n'est plus ignoré par cette entrée."
     }
   },
   "exceptions": {

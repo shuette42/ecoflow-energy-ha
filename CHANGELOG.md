@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Local mode (three-phase PowerOcean): existing outage and held-counter Repair notices (`local_device_not_answering` and `local_counter_held`) are now linked to their config entry on Home Assistant 2026.11+ (with matching removal of ignored held-counter notices on entry deletion for earlier versions), and initial connection or timeout failures now retry quietly via `UpdateFailedUnreachable` on Home Assistant 2026.12+ (falling back to `UpdateFailed` on Home Assistant 2025.6 through 2026.11, while serial mismatch, Modbus exception, and protocol errors stay visible as `UpdateFailed`). Existing entities, readings, and controls are unchanged.
+- Local mode (three-phase PowerOcean): existing outage and held-counter Repair notices (`local_device_not_answering` and `local_counter_held`) are now linked to their config entry on Home Assistant 2026.11+ (with matching removal of ignored held-counter notices on entry deletion for earlier versions), and initial connection or timeout failures now raise `UpdateFailedUnreachable` on Home Assistant 2026.12+ so Home Assistant logs them at `INFO` level instead of `ERROR` (falling back to `UpdateFailed` on Home Assistant 2025.6 through 2026.11, while serial mismatch, Modbus exception, and protocol errors stay visible as `UpdateFailed`). Existing entities, readings, and controls are unchanged.
 
 ### Fixed
 

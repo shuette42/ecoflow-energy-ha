@@ -524,20 +524,11 @@ async def test_initial_unreachable_falls_back_to_update_failed_on_ha_pre_2026_12
     await hass.config_entries.async_unload(entry_setup.entry_id)
 
 
-def test_update_failed_unreachable_getattr_resolution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify getattr(uc, 'UpdateFailedUnreachable', UpdateFailed) in both cases."""
-    monkeypatch.delattr(uc, "UpdateFailedUnreachable", raising=False)
-    assert getattr(uc, "UpdateFailedUnreachable", UpdateFailed) is UpdateFailed
-
-    monkeypatch.setattr(
-        uc, "UpdateFailedUnreachable", _FakeUpdateFailedUnreachable, raising=False
-    )
-    assert (
-        getattr(uc, "UpdateFailedUnreachable", UpdateFailed)
-        is _FakeUpdateFailedUnreachable
-    )
+def test_update_failed_unreachable_getattr_resolution() -> None:
+    """Verify module constant matches UpdateFailedUnreachable on installed HA."""
+    expected = getattr(uc, "UpdateFailedUnreachable", UpdateFailed)
+    assert local_modbus._UpdateFailedUnreachable is expected
+    assert issubclass(local_modbus._UpdateFailedUnreachable, UpdateFailed)
 
 
 # ---------------------------------------------------------------------------

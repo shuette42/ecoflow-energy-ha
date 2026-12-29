@@ -4216,11 +4216,11 @@
     },
     "device_requires_standard_mode": {
       "title": "{device} vereist de Standard-modus",
-      "description": "{device} kan niet worden uitgelezen via aanmelden met een EcoFlow-account (Enhanced-modus) en is overgeslagen. Om het toe te voegen, deselecteer je het onder Configureren en voeg je een apart EcoFlow Energy-item in de Standard-modus met Developer API-sleutels toe, of schakel je dit item onder Configureren over naar de Standard-modus als alle apparaten daarin werken. Als je dit apparaat alleen geselecteerd laat om diagnostische gegevens op te nemen, kun je deze melding negeren. Deze melding verdwijnt zodra het apparaat niet meer door dit item wordt overgeslagen."
+      "description": "{device} kan niet worden uitgelezen via aanmelden met een EcoFlow-account (Enhanced-modus) en is overgeslagen. Om het toe te voegen, schakel je dit item onder Configureren over naar de Standard-modus als alle apparaten daarin werken, of, als er andere apparaten in dit item blijven, deselecteer je het onder Configureren en voeg je een apart EcoFlow Energy-item in de Standard-modus met Developer API-sleutels toe. Als je dit apparaat alleen geselecteerd laat om diagnostische gegevens op te nemen waar dit wordt ondersteund, kun je deze melding negeren. Deze melding verdwijnt zodra het apparaat niet meer door dit item wordt overgeslagen."
     },
     "device_requires_enhanced_mode": {
       "title": "{device} vereist de Enhanced-modus",
-      "description": "{device} kan niet worden uitgelezen met Developer API-sleutels (Standard-modus) en is overgeslagen. Om het toe te voegen, deselecteer je het onder Configureren en voeg je een apart EcoFlow Energy-item in de Enhanced-modus met je EcoFlow-account toe, of schakel je dit item onder Configureren over naar de Enhanced-modus. Deze melding verdwijnt zodra het apparaat niet meer door dit item wordt overgeslagen."
+      "description": "{device} kan niet worden uitgelezen met Developer API-sleutels (Standard-modus) en is overgeslagen. Om het toe te voegen, schakel je dit item onder Configureren over naar de Enhanced-modus, of, als er andere apparaten in dit item blijven, deselecteer je het onder Configureren en voeg je een apart EcoFlow Energy-item in de Enhanced-modus met je EcoFlow-account toe. Deze melding verdwijnt zodra het apparaat niet meer door dit item wordt overgeslagen."
     }
   },
   "exceptions": {
