@@ -2,13 +2,13 @@
 
 Full list of all entities created for the EcoFlow OCEAN Smart Electrical Panel 40.
 
-**Totals:** 19 panel sensors, plus 3 sensors and 1 binary sensor per circuit (up to 40)
+**Totals:** 19 panel sensors, plus 3 sensors and 1 binary sensor per circuit (up to 40), plus 1 switch per controllable circuit on `HR61`
 
 The panel reports through the account connection, so it needs **Enhanced Mode**. The only data on record came over that connection. What the Developer API returns for this device has not been observed, so Standard Mode does not offer it.
 
-Serial prefix `HR61`; the OCEAN Smart Panel paired with a US OCEAN Pro (`HR62`) uses the same layout and the same entities. The panel is a US split-phase unit (120/240 V): the grid side is read per leg, L1 and L2.
+Serial prefix `HR61` supports circuit switching in Enhanced Mode. The OCEAN Smart Panel paired with a US OCEAN Pro (`HR62`) uses the same sensor layout and remains read-only. The panel is a US split-phase unit (120/240 V): the grid side is read per leg, L1 and L2.
 
-Read-only. No command to the panel with a known effect has been recorded, so there are no controls.
+Circuit switches are created dynamically on `HR61` once the panel sends a full status report with its installed relay module mask and connected equipment list. Circuits reserved for connected equipment (such as an OCEAN Pro battery/inverter, PV inverter, generator, or EV charger), slots without an installed relay module, secondary legs of two-pole pairs, and unsupported multi-pole or asymmetric pairings do not get switches. Every command waits for both the panel acknowledgement and state read-back before reporting success.
 
 There are no energy counters. None appear in what the panel sends, and the integration does not derive energy from power for it.
 
@@ -65,4 +65,12 @@ Current is reported in whole amps only and reads 0 below 1 A.
 
 | Entity | Category | Default | Description |
 |:---|:---:|:---:|:---|
-| Circuit N On | - | enabled | Whether the circuit's breaker is closed, as the panel reports it. State only, no switching |
+| Circuit N On | - | enabled | Whether the circuit's breaker is closed, as the panel reports it (true on both grid power and backup power during an outage). State only |
+
+## Switches - Circuits (`HR61` only, Enhanced Mode)
+
+Created dynamically after the panel reports its full status, enabled by default. A two-pole breaker creates a single switch on the lower-numbered slot (for example Circuit 30 for a 30/32 pair) that switches both legs together; if the two legs disagree, the switch reads unknown.
+
+| Entity | Category | Default | Attributes | Description |
+|:---|:---:|:---:|:---|:---|
+| Circuit N | - | enabled | `circuits`, `poles` | Switch a controllable 1-pole or 2-pole circuit on or off, confirmed by panel acknowledgement and read-back. Excluded for connected equipment circuits, uninstalled relay modules, and `HR62` panels |

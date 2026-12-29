@@ -138,7 +138,8 @@ async def test_an_hr61_serial_still_routes_to_the_panel_parser(
 
     panel_frame = _HR61_FRAMES[16]
     assert _route(coordinator, panel_frame) == parse_hr61_proto_message(
-        bytes.fromhex(panel_frame["hex"])
+        bytes.fromhex(panel_frame["hex"]),
+        full_state=panel_frame["topic"] == "get_reply",
     )
 
     # An HR51 frame fed to a panel coordinator is read by the panel parser:

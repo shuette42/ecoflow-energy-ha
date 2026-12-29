@@ -113,6 +113,12 @@
         "state": {
           "off": "mdi:power-plug-off"
         }
+      },
+      "circuit_switch": {
+        "default": "mdi:electric-switch",
+        "state": {
+          "on": "mdi:electric-switch-closed"
+        }
       }
     }
   }

@@ -3391,6 +3391,9 @@
       "scheduled_discharge_task": {
         "name": "Geplande ontlaadtaak {slot}"
       },
+      "circuit_switch": {
+        "name": "Stroomkring {label}"
+      },
       "ac_switch": {
         "name": "AC-uitgang"
       },
@@ -4398,6 +4401,27 @@
     },
     "wallbox_offline": {
       "message": "De verbinding van de PowerOcean is niet actief, dus de opdracht voor de laadpaal kan niet worden verzonden."
+    },
+    "smart_panel_40_not_supported": {
+      "message": "Het schakelen van stroomkringen wordt alleen ondersteund op een OCEAN Smart Electrical Panel 40 (HR61) in de uitgebreide modus."
+    },
+    "smart_panel_40_offline": {
+      "message": "De verbinding met het paneel is niet actief, dus de opdracht voor de stroomkring kan niet worden verzonden."
+    },
+    "smart_panel_40_not_ready": {
+      "message": "Het paneel heeft zijn huidige stroomkringconfiguratie nog niet gemeld. Wacht even en probeer het opnieuw."
+    },
+    "smart_panel_40_circuit_not_controllable": {
+      "message": "Stroomkring {circuit} kan nu niet worden geschakeld omdat deze gereserveerd is voor aangesloten apparatuur, geen relaismodule heeft of een niet-ondersteunde koppeling gebruikt."
+    },
+    "smart_panel_40_write_not_delivered": {
+      "message": "De opdracht voor de stroomkring kon niet naar het paneel worden verzonden."
+    },
+    "smart_panel_40_write_rejected": {
+      "message": "Het paneel heeft de opdracht voor de stroomkring geweigerd. De status is niet gewijzigd."
+    },
+    "smart_panel_40_write_not_confirmed": {
+      "message": "Het paneel heeft de nieuwe stroomkringstatus niet op tijd bevestigd. De schakelaar toont de door het paneel gemelde status."
     }
   }
 }

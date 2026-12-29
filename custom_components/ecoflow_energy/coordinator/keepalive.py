@@ -11,14 +11,17 @@ from ..const import (
     DELTA3_FULL_READ_REFRESH_S,
     DEVICE_TYPE_DELTA3,
     DEVICE_TYPE_SMART_HOME_PANEL_2,
+    DEVICE_TYPE_SMART_PANEL_40,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_STREAM_AC5000,
     ENERGY_STREAM_KEEPALIVE_S,
+    HR61_FULL_STATE_RETRY_S,
     PING_KEEPALIVE_S,
     QUOTAS_KEEPALIVE_S,
     SHP2_BATTERY_REFRESH_S,
     SMARTPLUG_GET_ALL_KEEPALIVE_S,
     STREAM_AC5000_UNSIGNED_GET_ALL_S,
+    supports_smart_panel_40_controls,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,6 +156,22 @@ class KeepaliveMixin(_Base):
                 ) >= DELTA3_FULL_READ_REFRESH_S:
                     self._last_delta3_full_read_ts = now
                     _LOGGER.debug("Requesting a full state for %s", self.device_tag)
+                    self.hass.async_add_executor_job(
+                        self._mqtt_client.send_get_all,
+                    )
+            # HR61 Smart Panel 40 (#814): retry send_get_all if the initial or
+            # post-reconnect get_reply was lost while QoS-0 pushes keep running.
+            elif (
+                self.device_type == DEVICE_TYPE_SMART_PANEL_40
+                and supports_smart_panel_40_controls(self.device_sn)
+                and not self._hr61_controllability_fresh
+            ):
+                now = time.monotonic()
+                if (now - self._mqtt_client.last_get_all_at) >= HR61_FULL_STATE_RETRY_S:
+                    _LOGGER.debug(
+                        "Requesting full state for HR61 controllability on %s",
+                        self.device_tag,
+                    )
                     self.hass.async_add_executor_job(
                         self._mqtt_client.send_get_all,
                     )

@@ -24,8 +24,9 @@ if TYPE_CHECKING:
     from ..ecoflow.energy_integrator import EnergyIntegrator
     from ..ecoflow.frame_capture import TypedFrameBuffer
     from ..ecoflow.iot_api import IoTApiClient
+    from ..ecoflow.smart_panel_40_commands import SmartPanel40WriteAck
     from .core import DeviceSnapshot, EcoFlowDeviceCoordinator, PendingDeviceWrite
-    from .set_commands import _GroupedChargeWrites, _Ocean2Write
+    from .set_commands import _GroupedChargeWrites, _Hr61CircuitWrite, _Ocean2Write
     from .state_apply import SurplusSyncRecord
 
 
@@ -72,6 +73,13 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     _powerocean_soc_flush_tasks: set[asyncio.Task[None]]
     _ocean2_snapshot_event: asyncio.Event
     _ocean2_writes: dict[str, _Ocean2Write]
+    _hr61_access_dev_by_slot: dict[int, frozenset[int]]
+    _hr61_full_state_seen: bool
+    _hr61_full_state_module_mask: int
+    _hr61_controllability_fresh: bool
+    _hr61_full_state_event: asyncio.Event
+    _hr61_pending_write: _Hr61CircuitWrite | None
+    _hr61_write_seq: int
     _powerocean_soc_write_tasks: set[asyncio.Future[Any]]
     _powerocean_soc_before: dict[str, Any]
     _powerocean_soc_generation: int
@@ -178,6 +186,14 @@ class CoordinatorState(DataUpdateCoordinator[dict[str, Any]]):
     def _ocean2_restore_write(self, write: _Ocean2Write) -> None: ...
 
     def _ocean2_reject_write(self, write: _Ocean2Write) -> None: ...
+
+    def _apply_hr61_write_ack(
+        self, pending: _Hr61CircuitWrite, ack: SmartPanel40WriteAck
+    ) -> None: ...
+
+    async def async_send_proto_set_command(
+        self, payload: bytes, label: str
+    ) -> bool: ...
 
     def latch_schedule_armed(
         self,

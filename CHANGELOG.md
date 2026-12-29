@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.34.0] - 2026-12-29
+
+### Added
+
+- OCEAN Smart Electrical Panel 40 (`HR61`), Enhanced Mode: controllable single-pole circuits and symmetric two-pole circuit pairs now get enabled-by-default switch entities (`Circuit {label}`) alongside the existing read-only `Circuit {label} On` binary sensors. Each two-pole pair gets one switch on its lower-numbered primary circuit that writes both legs together and reports `unknown` if the two legs disagree. Switches appear only after the panel sends a full-state snapshot confirming installed relay modules and connected equipment, keeping equipment circuits (such as OCEAN Pro inverter breakers), uninstalled relay modules, secondary two-pole legs, and multi-pole or asymmetric links excluded. Every write waits for both panel acknowledgment and state read-back without optimistic state changes. The OCEAN Smart Panel (`HR62`), Smart Home Panel 2 (`HD31`), Standard Mode, and Local mode remain unchanged. Thanks to @scotticl for the full diagnostics capture and timed tests. (Ref #814, Ref #618)
+
+### Fixed
+
+- OCEAN Smart Electrical Panel 40 (`HR61`) and OCEAN Smart Panel (`HR62`), Enhanced Mode: circuit on/off status (`Circuit {label} On` binary sensors and `HR61` circuit switches) now reports energized backup-powered circuits during a grid outage as `On` instead of `Off`, while grid-powered and off readings remain unchanged. (Ref #814)
+
 ## [1.33.0] - 2026-12-27
 
 ### Added

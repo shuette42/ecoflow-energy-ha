@@ -15,6 +15,7 @@ from ..const import (
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
+    DEVICE_TYPE_SMART_PANEL_40,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_STREAM_AC5000,
     DEVICE_TYPE_WAVE3,
@@ -48,6 +49,17 @@ from ..ecoflow.parsers.powerocean_proto import (
 from ..ecoflow.parsers.powerpulse_proto import (
     RELAYED_WALLBOX_POWER_KEY,
     RELAYED_WALLBOX_SETTINGS_KEY,
+)
+from ..ecoflow.parsers.smart_panel_40_proto import (
+    CIRCUIT_COUNT as SMARTPANEL40_CIRCUIT_COUNT,
+)
+from ..ecoflow.parsers.smart_panel_40_proto import (
+    PANEL_ACCESS_DEV_SLOTS_KEY,
+    PANEL_CONTROLLABILITY_INVALID_KEY,
+    PANEL_CONTROLLABILITY_READY_KEY,
+    PANEL_EXCLUDED_CIRCUITS_KEY,
+    PANEL_FULL_STATE_KEY,
+    PANEL_MODULE_MASK_KEY,
 )
 from ..ecoflow.parsers.stream_ac5000_proto import (
     SOLAR_CLAMP_POWER_KEY,
@@ -1004,6 +1016,8 @@ class StateApplyMixin(_Base):
         self._resolve_schedule_armed(parsed)
         self._resolve_wallbox_charge_mode(parsed, now)
         self._resolve_pending_write(parsed)
+        self._resolve_hr61_panel_state(parsed, own_connection=own_connection)
+        self._resolve_hr61_pending_write(parsed, own_connection=own_connection)
         if own_connection and "ev_settings_switch_bits" in parsed:
             # The wallbox's own channel carries its settings: from now on
             # that is their one source, and a relayed copy is dropped (#553).
@@ -1145,6 +1159,104 @@ class StateApplyMixin(_Base):
         # sys_bat_backup_ratio catches up to what the app set.
         if self._enhanced_mode and self.device_type == DEVICE_TYPE_POWEROCEAN:
             self._maybe_schedule_surplus_sync()
+
+    def _resolve_hr61_panel_state(
+        self, parsed: dict[str, Any], *, own_connection: bool
+    ) -> None:
+        """Maintain per-slot HR61 equipment exclusions across full and delta frames."""
+        full_state = bool(parsed.pop(PANEL_FULL_STATE_KEY, False))
+        invalid = bool(parsed.pop(PANEL_CONTROLLABILITY_INVALID_KEY, False))
+        slots = parsed.pop(PANEL_ACCESS_DEV_SLOTS_KEY, None)
+        if self.device_type != DEVICE_TYPE_SMART_PANEL_40 or not own_connection:
+            return
+        if invalid:
+            self._hr61_controllability_fresh = False
+            self._hr61_full_state_event.clear()
+            parsed[PANEL_CONTROLLABILITY_READY_KEY] = False
+            return
+        # A full-state snapshot may replace equipment exclusions only when it
+        # also carries every circuit already cached in `_device_data` (prevents
+        # a partial get_reply carrying only f1223 or a subset of circuits from
+        # clearing exclusions for previously known breakers).
+        if full_state:
+            cached_circuits = {
+                ch
+                for ch in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1)
+                if f"circuit_{ch}_on" in self._device_data
+            }
+            parsed_circuits = {
+                ch
+                for ch in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1)
+                if f"circuit_{ch}_on" in parsed
+            }
+            if not cached_circuits.issubset(parsed_circuits):
+                full_state = False
+        if full_state:
+            self._hr61_access_dev_by_slot = (
+                dict(slots) if isinstance(slots, dict) else {}
+            )
+            self._hr61_full_state_seen = True
+            self._hr61_full_state_module_mask = (
+                int(parsed.get(PANEL_MODULE_MASK_KEY, 0)) & 0b11111
+            )
+            self._hr61_controllability_fresh = True
+            self._hr61_full_state_event.set()
+            # Only after full-state validation succeeds, clear omitted
+            # splitphase links so unlinking a breaker in the app takes effect
+            # while rejected partial replies never clear cached pair links.
+            for ch in parsed_circuits:
+                if f"circuit_{ch}_link" not in parsed:
+                    parsed[f"circuit_{ch}_link"] = None
+        else:
+            if isinstance(slots, dict):
+                # On incremental pushes or partial replies, accumulate
+                # exclusions monotonically; never clear or shrink a slot until
+                # a validated complete snapshot authorizes removal.
+                for slot, channels in slots.items():
+                    if channels:
+                        existing = self._hr61_access_dev_by_slot.get(slot, frozenset())
+                        self._hr61_access_dev_by_slot[slot] = existing | channels
+            # If a non-full-state frame widens the module mask beyond what the
+            # last validated complete snapshot covered, invalidate readiness
+            # until a full snapshot reports those newly active modules and
+            # their equipment reservations.
+            raw_mask = parsed.get(PANEL_MODULE_MASK_KEY)
+            if (
+                isinstance(raw_mask, int)
+                and (raw_mask & 0b11111) & ~self._hr61_full_state_module_mask
+            ):
+                self._hr61_controllability_fresh = False
+                self._hr61_full_state_event.clear()
+                parsed[PANEL_CONTROLLABILITY_READY_KEY] = False
+                return
+        if (
+            self._hr61_full_state_seen
+            and self._device_data.get(PANEL_CONTROLLABILITY_READY_KEY) is not False
+            or full_state
+        ):
+            parsed[PANEL_CONTROLLABILITY_READY_KEY] = True
+            parsed[PANEL_EXCLUDED_CIRCUITS_KEY] = sorted(
+                frozenset[int]().union(*self._hr61_access_dev_by_slot.values())
+            )
+
+    def _resolve_hr61_pending_write(
+        self, parsed: dict[str, Any], *, own_connection: bool
+    ) -> None:
+        """Confirm an in-flight HR61 circuit write from newly parsed keys only."""
+        if not own_connection:
+            return
+        pending = self._hr61_pending_write
+        if pending is None or pending.done_future.done():
+            return
+        for ch in pending.channels:
+            key = f"circuit_{ch}_on"
+            if key in parsed:
+                if parsed[key] is pending.target_on:
+                    pending.confirmed_channels.add(ch)
+                else:
+                    pending.confirmed_channels.discard(ch)
+        if pending.ack_ok and pending.confirmed_channels == pending.channels_set:
+            pending.done_future.set_result("confirmed")
 
     def _resolve_surplus_source(
         self, parsed: dict[str, Any], *, own_connection: bool

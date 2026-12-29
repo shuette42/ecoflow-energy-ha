@@ -3391,6 +3391,9 @@
       "scheduled_discharge_task": {
         "name": "Tâche de décharge planifiée {slot}"
       },
+      "circuit_switch": {
+        "name": "Circuit {label}"
+      },
       "ac_switch": {
         "name": "Sortie AC"
       },
@@ -4398,6 +4401,27 @@
     },
     "wallbox_offline": {
       "message": "La connexion du PowerOcean n'est pas active, la commande de la borne de recharge ne peut donc pas être envoyée."
+    },
+    "smart_panel_40_not_supported": {
+      "message": "La commande des circuits n'est prise en charge que sur un OCEAN Smart Electrical Panel 40 (HR61) en mode avancé."
+    },
+    "smart_panel_40_offline": {
+      "message": "La connexion du tableau n'est pas active, la commande du circuit ne peut donc pas être envoyée."
+    },
+    "smart_panel_40_not_ready": {
+      "message": "Le tableau n'a pas encore transmis sa configuration actuelle des circuits. Patientez un instant et réessayez."
+    },
+    "smart_panel_40_circuit_not_controllable": {
+      "message": "Le circuit {circuit} ne peut pas être commuté actuellement car il est réservé à un équipement connecté, ne dispose pas de module relais ou utilise un couplage non pris en charge."
+    },
+    "smart_panel_40_write_not_delivered": {
+      "message": "La commande du circuit n'a pas pu être envoyée au tableau."
+    },
+    "smart_panel_40_write_rejected": {
+      "message": "Le tableau a refusé la commande du circuit. L'état du circuit n'a pas été modifié."
+    },
+    "smart_panel_40_write_not_confirmed": {
+      "message": "Le tableau n'a pas confirmé le nouvel état du circuit dans le délai imparti. L'interrupteur reflète l'état rapporté par le tableau."
     }
   }
 }

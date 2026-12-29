@@ -20,7 +20,11 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     AUTH_METHOD_APP,
     DEVICE_TYPE_OCEAN2,
+    DEVICE_TYPE_SMART_PANEL_40,
     DOMAIN,
+    HR61_CIRCUIT_WRITE_WINDOW_S,
+    HR61_FRESH_STATE_TIMEOUT_S,
+    HR61_READBACK_FALLBACK_S,
     POWERGLOW_WRITE_WINDOW_S,
     POWEROCEAN_SCHEDULE_PREFIXES,
     POWEROCEAN_SOC_DEBOUNCE_S,
@@ -46,6 +50,7 @@ from ..const import (
     powerpulse_control_allowed,
     powerpulse_own_charge_mode_allowed,
     stream_number_controls,
+    supports_smart_panel_40_controls,
 )
 from ..ecoflow.const import (
     POWEROCEAN_FEED_SCHEDULE_POWER_MIN_W,
@@ -64,6 +69,12 @@ from ..ecoflow.const import (
 )
 from ..ecoflow.energy_stream import POWERPULSE_MIN_CURRENT_A, powerpulse_controls
 from ..ecoflow.frame_capture import sanitize_frame
+from ..ecoflow.parsers.smart_panel_40_proto import resolve_hr61_circuit_target
+from ..ecoflow.smart_panel_40_commands import (
+    SmartPanel40WriteAck,
+    build_hr61_circuit_write_payload,
+    hr61_write_fields,
+)
 from ..ecoflow.stream_ac5000_commands import ChargeTaskMember
 from ..entity import as_known_int, stream_is_main, stream_reserve_bk_main
 
@@ -161,6 +172,20 @@ class _Ocean2Write:
         for handle in self.handles:
             handle.cancel()
         self.handles.clear()
+
+
+@dataclass
+class _Hr61CircuitWrite:
+    """One HR61 circuit switch write awaiting ack (254/18) and read-back (254/21)."""
+
+    seq: int
+    channels: tuple[int, ...]
+    channels_set: frozenset[int]
+    written_fields: frozenset[int]
+    target_on: bool
+    done_future: asyncio.Future[str]
+    ack_ok: bool = False
+    confirmed_channels: set[int] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -4620,3 +4645,178 @@ class SetCommandsMixin(_Base):
             )
             self._log_event("set_cmd_fail", f"keys={list(command.keys())[:3]}")
         return ok
+
+    # ------------------------------------------------------------------
+    # HR61 Smart Panel 40 circuit switches (#814)
+    # ------------------------------------------------------------------
+
+    def _next_hr61_seq(self) -> int:
+        """Return a monotonic non-zero uint31 sequence number for HR61 writes."""
+        now_seq = (int(time.time() * 1000) & 0x7FFFFFFF) or 1
+        nxt = self._hr61_write_seq + 1
+        if nxt > 0x7FFFFFFF:
+            nxt = 1
+        seq = now_seq if now_seq >= nxt and self._hr61_write_seq < 0x7FFFFFFF else nxt
+        self._hr61_write_seq = seq
+        return seq
+
+    def _apply_hr61_write_ack(
+        self, pending: _Hr61CircuitWrite, ack: SmartPanel40WriteAck
+    ) -> None:
+        """Handle a matched HR61 ConfigWriteAck (254/18) on the event loop."""
+        if self._hr61_pending_write is not pending or pending.done_future.done():
+            return
+        if ack.action_id not in pending.written_fields:
+            _LOGGER.debug(
+                "Ignoring HR61 ack field mismatch on %s (got %s, expected %s)",
+                self.device_tag,
+                ack.action_id,
+                sorted(pending.written_fields),
+            )
+            return
+        if not ack.config_ok:
+            _LOGGER.warning(
+                "Device %s rejected circuit write (field %s)",
+                self.device_tag,
+                ack.action_id,
+            )
+            self._log_event("hr61_circuit_rejected", f"field={ack.action_id}")
+            pending.done_future.set_result("rejected")
+            return
+        pending.ack_ok = True
+        if pending.confirmed_channels == pending.channels_set:
+            pending.done_future.set_result("confirmed")
+
+    async def async_set_hr61_circuit(self, circuit: int, turn_on: bool) -> None:
+        """Switch one HR61 circuit (1-pole or 2-pole primary) with ack and read-back."""
+        if (
+            not self._enhanced_mode
+            or self.device_type != DEVICE_TYPE_SMART_PANEL_40
+            or not supports_smart_panel_40_controls(self.device_sn)
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="smart_panel_40_not_supported",
+            )
+
+        async with self._device_config_lock:
+            if self._shutdown:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="smart_panel_40_write_not_delivered",
+                )
+            client = self._mqtt_client
+            if client is None or not client.is_connected():
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="smart_panel_40_offline",
+                )
+            if not self._hr61_controllability_fresh:
+                loop = self.hass.loop
+                event = self._hr61_full_state_event
+
+                def _clear_then_ask() -> bool:
+                    loop.call_soon_threadsafe(event.clear)
+                    return bool(client.send_get_all())
+
+                sent = await self.hass.async_add_executor_job(_clear_then_ask)
+                if not sent:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="smart_panel_40_not_ready",
+                    )
+                await asyncio.sleep(0)
+                try:
+                    await asyncio.wait_for(event.wait(), HR61_FRESH_STATE_TIMEOUT_S)
+                except TimeoutError as err:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="smart_panel_40_not_ready",
+                    ) from err
+                if self._shutdown:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="smart_panel_40_write_not_delivered",
+                    )
+                if not self._hr61_controllability_fresh:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="smart_panel_40_not_ready",
+                    )
+
+            target = resolve_hr61_circuit_target(self._device_data, circuit)
+            if target is None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="smart_panel_40_circuit_not_controllable",
+                    translation_placeholders={"circuit": str(circuit)},
+                )
+
+            seq = self._next_hr61_seq()
+            payload = build_hr61_circuit_write_payload(
+                target.channels, turn_on, self.device_sn, seq=seq
+            )
+            pending = _Hr61CircuitWrite(
+                seq=seq,
+                channels=target.channels,
+                channels_set=frozenset(target.channels),
+                written_fields=hr61_write_fields(target.channels),
+                target_on=turn_on,
+                done_future=self.hass.loop.create_future(),
+            )
+            self._hr61_pending_write = pending
+            try:
+                loop = self.hass.loop
+                dispatched_at = loop.time()
+                fallback_deadline = dispatched_at + HR61_READBACK_FALLBACK_S
+                total_deadline = dispatched_at + HR61_CIRCUIT_WRITE_WINDOW_S
+                label = f"hr61_ch_{'_'.join(map(str, target.channels))}"
+                delivered = await self.async_send_proto_set_command(payload, label)
+                if not delivered and not _report_confirmed(pending.done_future):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="smart_panel_40_write_not_delivered",
+                    )
+                fallback_wait = max(0.0, fallback_deadline - loop.time())
+                try:
+                    outcome = await asyncio.wait_for(
+                        asyncio.shield(pending.done_future),
+                        fallback_wait,
+                    )
+                except TimeoutError:
+                    if (
+                        not pending.done_future.done()
+                        and not self._shutdown
+                        and self._mqtt_client is not None
+                        and self._mqtt_client.is_connected()
+                    ):
+                        await self.hass.async_add_executor_job(
+                            self._mqtt_client.send_get_all
+                        )
+                    remaining = max(0.0, total_deadline - loop.time())
+                    outcome = await asyncio.wait_for(
+                        asyncio.shield(pending.done_future),
+                        remaining,
+                    )
+                if outcome == "rejected":
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="smart_panel_40_write_rejected",
+                    )
+                self._log_event(
+                    "hr61_circuit_set",
+                    f"ch={target.channels}, on={turn_on}",
+                )
+            except TimeoutError as err:
+                self._log_event(
+                    "hr61_circuit_unconfirmed",
+                    f"ch={target.channels}, ack={pending.ack_ok}, "
+                    f"confirmed={sorted(pending.confirmed_channels)}",
+                )
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="smart_panel_40_write_not_confirmed",
+                ) from err
+            finally:
+                if self._hr61_pending_write is pending:
+                    self._hr61_pending_write = None

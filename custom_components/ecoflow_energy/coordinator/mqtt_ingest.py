@@ -88,7 +88,12 @@ from ..ecoflow.parsers.smart_home_panel_2_proto import (
     parse_smart_home_panel_2_message,
 )
 from ..ecoflow.parsers.smart_meter_proto import parse_smart_meter_message
-from ..ecoflow.parsers.smart_panel_40_proto import parse_hr61_proto_message
+from ..ecoflow.parsers.smart_panel_40_proto import (
+    PANEL_ACCESS_DEV_SLOTS_KEY,
+    PANEL_CONTROLLABILITY_INVALID_KEY,
+    PANEL_FULL_STATE_KEY,
+    parse_hr61_proto_message,
+)
 from ..ecoflow.parsers.smartplug import (
     parse_smartplug_http_quota,
     parse_smartplug_report,
@@ -106,6 +111,7 @@ from ..ecoflow.proto.runtime import (
     decode_proto_runtime_frame,
     decode_proto_runtime_headers,
 )
+from ..ecoflow.smart_panel_40_commands import parse_hr61_write_ack
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -161,7 +167,14 @@ STREAM_STANDARD_JSON_ONLY_KEYS: frozenset[str] = frozenset(
 
 # Markers a parse leaves for `_apply_data`; never part of a captured frame.
 _APPLY_NOTES: frozenset[str] = frozenset(
-    {HEATING_ROD_BARE_SHARE_REPORT_KEY, HEATPUMP_REPORT_KEY, DELTA3_BARE_TIMES_KEY}
+    {
+        HEATING_ROD_BARE_SHARE_REPORT_KEY,
+        HEATPUMP_REPORT_KEY,
+        DELTA3_BARE_TIMES_KEY,
+        PANEL_ACCESS_DEV_SLOTS_KEY,
+        PANEL_CONTROLLABILITY_INVALID_KEY,
+        PANEL_FULL_STATE_KEY,
+    }
 )
 
 _RESETS_BY_DESIGN: frozenset[str] = frozenset(
@@ -325,6 +338,8 @@ class MqttIngestMixin(_Base):
                 self._check_config_write_ack(payload)
             elif self.device_type == DEVICE_TYPE_OCEAN2:
                 self._check_ocean2_ack(payload)
+            elif self.device_type == DEVICE_TYPE_SMART_PANEL_40:
+                self._check_hr61_write_ack(payload)
             return
 
         # A write, published by the vendor app and delivered to us because we
@@ -652,6 +667,35 @@ class MqttIngestMixin(_Base):
         self._log_event("set_rejected", write.event_detail)
         self.hass.loop.call_soon_threadsafe(self._ocean2_reject_write, write)
 
+    def _check_hr61_write_ack(self, payload: bytes) -> None:
+        """Match an HR61 ConfigWriteAck (254/18) to an in-flight write (Paho thread)."""
+        pending = self._hr61_pending_write
+        if pending is None:
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                other_ack = parse_hr61_write_ack(payload, expected_seq=None)
+                if other_ack is not None and not other_ack.config_ok:
+                    _LOGGER.debug(
+                        "Device %s rejected an external circuit write (field %s)",
+                        self.device_tag,
+                        other_ack.action_id,
+                    )
+            return
+
+        ack = parse_hr61_write_ack(payload, expected_seq=pending.seq)
+        if ack is None:
+            return
+        if self._shutdown or self.hass.loop.is_closed():
+            return
+        try:
+            self.hass.loop.call_soon_threadsafe(
+                self._apply_hr61_write_ack, pending, ack
+            )
+        except RuntimeError:
+            _LOGGER.debug(
+                "Dropped an HR61 write ack for %s: the event loop closed mid-dispatch",
+                self.device_tag,
+            )
+
     def _parse_message(self, topic: str, payload: bytes) -> dict[str, Any] | None:
         """Parse an MQTT message payload."""
         # get_reply topic: /app/{userId}/{sn}/thing/property/get_reply
@@ -714,11 +758,10 @@ class MqttIngestMixin(_Base):
                         payload,
                         invert_ac_sign=ocean2_ac_sign_inverted(self.device_sn),
                     )
-                # Smart Panel 40 (#434): its own (254, 21) push, incremental
-                # - only changed fields travel, and the caller's
-                # `_device_data.update()` is the merge that keeps the rest.
+                # Smart Panel 40 (#434, #814): full-state get_reply carries
+                # module mask and access_dev equipment slots.
                 if self.device_type == DEVICE_TYPE_SMART_PANEL_40:
-                    return parse_hr61_proto_message(payload)
+                    return parse_hr61_proto_message(payload, full_state=True)
                 # OCEAN Pro (#427): the panel's 254/21 table plus its own
                 # fields and the pack heartbeat, incremental the same way.
                 if self.device_type == DEVICE_TYPE_OCEAN_PRO:
@@ -898,11 +941,10 @@ class MqttIngestMixin(_Base):
                         payload,
                         invert_ac_sign=ocean2_ac_sign_inverted(self.device_sn),
                     )
-                # Smart Panel 40 (#434): its own (254, 21) push, incremental
-                # - only changed fields travel, and the caller's
-                # `_device_data.update()` is the merge that keeps the rest.
+                # Smart Panel 40 (#434, #814): incremental (254, 21) push -
+                # omitted fields are unchanged, never zero or empty.
                 if self.device_type == DEVICE_TYPE_SMART_PANEL_40:
-                    return parse_hr61_proto_message(payload)
+                    return parse_hr61_proto_message(payload, full_state=False)
                 # OCEAN Pro (#427): the panel's 254/21 table plus its own
                 # fields and the pack heartbeat, incremental the same way.
                 if self.device_type == DEVICE_TYPE_OCEAN_PRO:

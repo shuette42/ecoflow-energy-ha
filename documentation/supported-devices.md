@@ -27,7 +27,8 @@ Every device the integration knows, with its serial prefix, connection, entity c
 | **PowerPulse 2** | `C376` `C374` | Enhanced only | 21 + 1 binary | 2 buttons · 1 number with no PowerOcean, plus 5 numbers · 2 selects · 5 switches with exactly one PowerOcean in the entry | 1 | on change, refreshed after 20 min |
 | **PowerPulse 2** | `C371` | Enhanced only | 21 + 1 binary | 2 buttons · 1 number with no PowerOcean; 3 numbers · 1 select · 2 buttons with one PowerOcean | 1 | ~1 min observed |
 | **Ocean 2** | `RE11` `RE17` `RE41` `RE42` `RE43` | Enhanced only | 54 + 12 per module (55 + 12 on `RE17` and `RE42`) | `RE11`: 1 number · 1 switch (Backup Reserve, Storm Guard), `RE41`: 1 number · 1 switch (Backup Reserve, Storm Guard), `RE43`: 1 number (Backup Reserve), `RE17` and `RE42`: read-only Backup Reserve sensor | 6 | ~3 s |
-| **OCEAN Smart Electrical Panel 40** | `HR61` `HR62` | Enhanced only | 19 + 3 per circuit, 1 binary per circuit | none, read-only | - | ~3 s |
+| **OCEAN Smart Electrical Panel 40** | `HR61` | Enhanced only | 19 + 3 per circuit, 1 binary per circuit | up to 40 switches (controllable 1- and 2-pole circuits; equipment circuits excluded) | - | ~3 s |
+| **OCEAN Smart Panel** | `HR62` | Enhanced only | 19 + 3 per circuit, 1 binary per circuit | none, read-only | - | ~3 s |
 | **OCEAN Pro** | `HR51` | Enhanced only | 32 | none, read-only | 4 | ~3 s |
 | **DELTA Pro Ultra** | `Y711` | Enhanced only | 21 + 2 per battery pack | none, read-only | - | ~60 s when idle |
 | **DELTA Pro** | `DCAB` | Standard only | 45 + 7 binary | none, read-only | 2 | ~30 s |
