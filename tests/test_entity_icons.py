@@ -98,8 +98,17 @@ STRINGS_ENTITY: dict[str, dict[str, Any]] = json.loads(
 )["entity"]
 
 
+# Dynamic entities created directly in platform modules rather than from
+# const.py definition lists (such as HR61 circuit switches in switch.py, #814).
+DYNAMIC_ENTITY_LABELS: dict[str, set[str]] = {
+    "switch": {"circuit_switch"},
+}
+
+
 def _labels_by_platform(defs: Defs) -> dict[str, set[str]]:
-    labels: dict[str, set[str]] = {}
+    labels: dict[str, set[str]] = {
+        platform: set(keys) for platform, keys in DYNAMIC_ENTITY_LABELS.items()
+    }
     for platform, _source, definition in defs:
         labels.setdefault(platform, set()).add(_label(definition))
     return labels
@@ -269,7 +278,7 @@ def test_battery_level_sensors_use_the_device_class_icon() -> None:
 
 @pytest.mark.parametrize(
     ("platform", "count"),
-    [("binary_sensor", 3), ("select", 1), ("sensor", 5), ("switch", 5)],
+    [("binary_sensor", 3), ("select", 1), ("sensor", 5), ("switch", 6)],
 )
 def test_state_icon_blocks_are_not_emptied(platform: str, count: int) -> None:
     """Each platform block of the state icons is present and keeps its entries."""

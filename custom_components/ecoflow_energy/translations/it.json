@@ -3391,6 +3391,9 @@
       "scheduled_discharge_task": {
         "name": "Attività di scarica programmata {slot}"
       },
+      "circuit_switch": {
+        "name": "Circuito {label}"
+      },
       "ac_switch": {
         "name": "Uscita AC"
       },
@@ -4398,6 +4401,27 @@
     },
     "wallbox_offline": {
       "message": "La connessione del PowerOcean non è attiva, quindi il comando per la wallbox non può essere inviato."
+    },
+    "smart_panel_40_not_supported": {
+      "message": "Il controllo dei circuiti è supportato solo su un OCEAN Smart Electrical Panel 40 (HR61) in modalità avanzata."
+    },
+    "smart_panel_40_offline": {
+      "message": "La connessione al quadro non è attiva, quindi il comando per il circuito non può essere inviato."
+    },
+    "smart_panel_40_not_ready": {
+      "message": "Il quadro non ha ancora inviato la configurazione attuale dei circuiti. Attendi un momento e riprova."
+    },
+    "smart_panel_40_circuit_not_controllable": {
+      "message": "Il circuito {circuit} non può essere commutato al momento perché è riservato a un dispositivo collegato, non dispone di modulo relè o utilizza un accoppiamento non supportato."
+    },
+    "smart_panel_40_write_not_delivered": {
+      "message": "Impossibile inviare il comando del circuito al quadro."
+    },
+    "smart_panel_40_write_rejected": {
+      "message": "Il quadro ha rifiutato il comando del circuito. Lo stato del circuito non è stato modificato."
+    },
+    "smart_panel_40_write_not_confirmed": {
+      "message": "Il quadro non ha confermato il nuovo stato del circuito entro il tempo consentito. L'interruttore riflette lo stato segnalato dal quadro."
     }
   }
 }

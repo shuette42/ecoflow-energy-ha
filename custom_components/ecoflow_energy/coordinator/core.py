@@ -97,7 +97,7 @@ if TYPE_CHECKING:
     from ..ecoflow.cloud_http import EcoFlowHTTPQuota
     from ..ecoflow.cloud_mqtt import EcoFlowMQTTClient
     from ..ecoflow.iot_api import IoTApiClient
-    from .set_commands import _GroupedChargeWrites, _Ocean2Write
+    from .set_commands import _GroupedChargeWrites, _Hr61CircuitWrite, _Ocean2Write
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -475,6 +475,13 @@ class EcoFlowDeviceCoordinator(
         # the writes in flight.
         self._ocean2_snapshot_event = asyncio.Event()
         self._ocean2_writes: dict[str, _Ocean2Write] = {}
+        # HR61 Smart Panel 40 circuit switch state (#814), isolated per panel.
+        self._hr61_access_dev_by_slot: dict[int, frozenset[int]] = {}
+        self._hr61_full_state_seen: bool = False
+        self._hr61_controllability_fresh: bool = False
+        self._hr61_full_state_event: asyncio.Event = asyncio.Event()
+        self._hr61_pending_write: _Hr61CircuitWrite | None = None
+        self._hr61_write_seq: int = 0
         self._pending_write: PendingDeviceWrite | None = None
         # PLAN-172: the latest settings report this wallbox's own connection
         # delivered, as (monotonic receive time, the settings keys that one

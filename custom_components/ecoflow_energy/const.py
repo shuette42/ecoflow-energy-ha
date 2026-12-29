@@ -622,6 +622,11 @@ SHP2_BATTERY_REFRESH_S = 300.0
 # so a switch moved on the unit would stay wrong until then.
 DELTA3_FULL_READ_REFRESH_S = 300.0
 DELTA3_FULL_READ_REFRESH_PREFIXES: frozenset[str] = frozenset({"D511"})
+# HR61 OCEAN Smart Electrical Panel 40 circuit switches (#814).
+HR61_CIRCUIT_WRITE_WINDOW_S: float = 15.0
+HR61_READBACK_FALLBACK_S: float = 3.0
+HR61_FRESH_STATE_TIMEOUT_S: float = 5.0
+HR61_FULL_STATE_RETRY_S: float = 30.0
 CREDENTIAL_REFRESH_CHECK_S = (
     43200.0  # Check every 12h whether credentials need proactive refresh
 )
@@ -7070,6 +7075,16 @@ def supports_ocean2_storm_guard(device_sn: str) -> bool:
     """Return whether this Ocean 2 variant has a Storm Guard switch."""
     row = ocean2_controls(device_sn)
     return row is not None and row.storm_param_full is not None
+
+
+# Smart Panel 40 circuit switches (#814): HR61 only. HR62 stays read-only
+# until live write traffic is recorded for it.
+SMARTPANEL40_CONTROL_PREFIXES: frozenset[str] = frozenset({"HR61"})
+
+
+def supports_smart_panel_40_controls(device_sn: str) -> bool:
+    """Return whether this Smart Panel 40 serial supports circuit switches."""
+    return device_sn[:4].upper() in SMARTPANEL40_CONTROL_PREFIXES
 
 
 class _HasKey(Protocol):

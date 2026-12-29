@@ -38,6 +38,7 @@ from .const import (
     DEVICE_TYPE_OCEAN2,
     DEVICE_TYPE_POWEROCEAN,
     DEVICE_TYPE_POWERPULSE2,
+    DEVICE_TYPE_SMART_PANEL_40,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_STREAM,
     DEVICE_TYPE_STREAM_AC5000,
@@ -49,6 +50,7 @@ from .const import (
     POWEROCEANLOCALONLY_SWITCHES,
     POWERPULSE1_SWITCH_KEYS,
     POWERPULSE2_SWITCHES,
+    SMARTPANEL40_CIRCUIT_COUNT,
     SMARTPLUG_SWITCH_COMMANDS,
     SMARTPLUG_SWITCHES,
     STREAM_SWITCHES,
@@ -65,6 +67,7 @@ from .const import (
     supports_delta3_usb_switch,
     supports_ocean2_storm_guard,
     supports_powerpulse_controls,
+    supports_smart_panel_40_controls,
     supports_stream_ac5000_controls,
     supports_stream_feed_in_control,
     supports_stream_outlet_switches,
@@ -80,11 +83,13 @@ from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .ecoflow.delta3_commands import (
     build_switch_command as build_delta3_switch_command,
 )
+from .ecoflow.parsers.smart_panel_40_proto import resolve_hr61_circuit_target
 from .ecoflow.parsers.smartplug import build_plug_switch_payload
 from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
     EcoFlowWriteGateMixin,
     as_known_int,
+    label_placeholders,
     raise_set_failed,
     raise_set_gone,
     raise_set_not_main_unit,
@@ -188,6 +193,14 @@ async def async_setup_entry(
                 _watch_for_stream_tasks(
                     entry, coordinator, async_add_entities, main_only=True
                 )
+            )
+        elif (
+            coordinator.device_type == DEVICE_TYPE_SMART_PANEL_40
+            and supports_smart_panel_40_controls(coordinator.device_sn)
+            and coordinator.enhanced_mode
+        ):
+            entities.extend(
+                _watch_for_smart_panel_circuits(entry, coordinator, async_add_entities)
             )
 
     async_add_entities(entities)
@@ -345,6 +358,131 @@ def _watch_for_accessory(
             )
 
     config_entry.async_on_unload(coordinator.async_add_listener(_check_for_accessory))
+
+
+@callback
+def _watch_for_smart_panel_circuits(
+    config_entry: ConfigEntry,
+    coordinator: EcoFlowDeviceCoordinator,
+    async_add_entities: AddEntitiesCallback,
+) -> list[SwitchEntity]:
+    """Create HR61 circuit switches once full-state controllability arrives."""
+    created: set[int] = set()
+
+    @callback
+    def _discover() -> list[SwitchEntity]:
+        data = (
+            coordinator.data
+            if coordinator.data is not None
+            else coordinator.device_data
+        )
+        added: list[SwitchEntity] = []
+        for circuit in range(1, SMARTPANEL40_CIRCUIT_COUNT + 1):
+            if circuit in created:
+                continue
+            if resolve_hr61_circuit_target(data, circuit) is None:
+                continue
+            created.add(circuit)
+            added.append(EcoFlowSmartPanelCircuitSwitch(coordinator, circuit))
+        return added
+
+    @callback
+    def _check_for_circuits() -> None:
+        new = _discover()
+        if new:
+            async_add_entities(new)
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_check_for_circuits))
+    return _discover()
+
+
+class EcoFlowSmartPanelCircuitSwitch(
+    EcoFlowWriteGateMixin,
+    CoordinatorEntity[EcoFlowDeviceCoordinator],
+    SwitchEntity,
+):
+    """Switch entity for one controllable HR61 panel circuit (1-pole or 2-pole).
+
+    Deliberately omits RestoreEntity and optimistic locking: breaker state
+    comes exclusively from panel read-back (``circuit_{n}_on``), and writes
+    settle only after both a matching ``254/18`` acknowledgement and ``254/21``
+    read-back confirmation.
+    """
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: EcoFlowDeviceCoordinator,
+        circuit: int,
+    ) -> None:
+        """Initialize the HR61 circuit switch."""
+        super().__init__(coordinator)
+        self._circuit = circuit
+        self._attr_unique_id = f"{coordinator.device_sn}_circuit_{circuit}_switch"
+        self._attr_translation_key = "circuit_switch"
+        placeholders = label_placeholders(
+            coordinator, str(circuit), f"circuit_{circuit}_name"
+        )
+        if placeholders is not None:
+            self._attr_translation_placeholders = placeholders
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return device info from coordinator."""
+        return self.coordinator.device_info
+
+    @property
+    def available(self) -> bool:
+        """Return True while the panel is reachable and this circuit is controllable."""
+        return (
+            self.coordinator.device_available
+            and super().available
+            and resolve_hr61_circuit_target(self.coordinator.data or {}, self._circuit)
+            is not None
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if all legs are on, False if all off, None on disagreement."""
+        data = self.coordinator.data or {}
+        target = resolve_hr61_circuit_target(data, self._circuit)
+        if target is None:
+            return None
+        states = [data.get(f"circuit_{ch}_on") for ch in target.channels]
+        if not all(isinstance(state, bool) for state in states):
+            return None
+        if all(states):
+            return True
+        if not any(states):
+            return False
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Expose controlled circuit slot numbers and pole count."""
+        target = resolve_hr61_circuit_target(self.coordinator.data or {}, self._circuit)
+        if target is None:
+            return None
+        return {"circuits": list(target.channels), "poles": len(target.channels)}
+
+    def _gate_value(self) -> tuple[bool | None, tuple[int, ...] | None]:
+        """Deduplicate state writes across state and pairing changes."""
+        target = resolve_hr61_circuit_target(self.coordinator.data or {}, self._circuit)
+        return (self.is_on, target.channels if target is not None else None)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the circuit on and wait for panel ack and read-back."""
+        await self.coordinator.async_set_hr61_circuit(self._circuit, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the circuit off and wait for panel ack and read-back."""
+        await self.coordinator.async_set_hr61_circuit(self._circuit, False)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._write_state_if_changed(self._gate_value())
 
 
 _SWITCH_CATEGORY_MAP = {

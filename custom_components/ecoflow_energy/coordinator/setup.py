@@ -326,6 +326,10 @@ class SetupMixin(_Base):
                 if not self._pending_write.future.done():
                     self._pending_write.future.cancel()
                 self._pending_write = None
+            if self._hr61_pending_write is not None:
+                if not self._hr61_pending_write.done_future.done():
+                    self._hr61_pending_write.done_future.cancel()
+                self._hr61_pending_write = None
             self._shutdown_task = self._entry.async_create_task(
                 self.hass,
                 self._async_shutdown_cleanup(),

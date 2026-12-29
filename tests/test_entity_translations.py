@@ -36,6 +36,8 @@ DIAGNOSTIC_SENSOR_KEYS = {"mqtt_status", "connection_mode"}
 # The STREAM AC 5000 per-task switches in switch.py (#681): one entity per task
 # in the device's list, so no definition list; the kind picks the key.
 STREAM_TASK_SWITCH_KEYS = {"scheduled_charge_task", "scheduled_discharge_task"}
+# HR61 Smart Panel 40 per-circuit switches created dynamically in switch.py (#814).
+SMART_PANEL_40_SWITCH_KEYS = {"circuit_switch"}
 
 
 # Runtime-discovered vehicle sensors in charging_history.py.
@@ -156,7 +158,9 @@ PLATFORM_KEYS = {
     | VEHICLE_SENSOR_KEYS
     | _readback_sensor_labels(),
     "binary_sensor": _labels(r"[A-Z0-9]+_BINARY_SENSORS") | _readback_labels(),
-    "switch": _labels(r"[A-Z0-9]+_SWITCHES") | STREAM_TASK_SWITCH_KEYS,
+    "switch": _labels(r"[A-Z0-9]+_SWITCHES")
+    | STREAM_TASK_SWITCH_KEYS
+    | SMART_PANEL_40_SWITCH_KEYS,
     "number": _labels(r"[A-Z0-9]+_NUMBERS"),
     "select": _labels(r"[A-Z0-9]+_SELECTS"),
     "button": _labels(r"[A-Z0-9]+_BUTTONS"),

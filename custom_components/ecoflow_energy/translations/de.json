@@ -3391,6 +3391,9 @@
       "scheduled_discharge_task": {
         "name": "Geplante Entladeaufgabe {slot}"
       },
+      "circuit_switch": {
+        "name": "Stromkreis {label}"
+      },
       "ac_switch": {
         "name": "AC-Ausgang"
       },
@@ -4398,6 +4401,27 @@
     },
     "wallbox_offline": {
       "message": "Die Verbindung zur PowerOcean ist nicht aktiv, daher kann der Wallbox-Befehl nicht gesendet werden."
+    },
+    "smart_panel_40_not_supported": {
+      "message": "Das Schalten von Stromkreisen wird nur auf einem OCEAN Smart Electrical Panel 40 (HR61) im Enhanced-Modus unterstützt."
+    },
+    "smart_panel_40_offline": {
+      "message": "Die Verbindung zum Panel ist nicht aktiv, daher kann der Stromkreis-Befehl nicht gesendet werden."
+    },
+    "smart_panel_40_not_ready": {
+      "message": "Das Panel hat seine aktuelle Stromkreis-Konfiguration noch nicht gemeldet. Bitte kurz warten und erneut versuchen."
+    },
+    "smart_panel_40_circuit_not_controllable": {
+      "message": "Stromkreis {circuit} kann derzeit nicht geschaltet werden, da er für ein angeschlossenes Gerät reserviert ist, kein Relaismodul installiert ist oder eine nicht unterstützte Kopplung vorliegt."
+    },
+    "smart_panel_40_write_not_delivered": {
+      "message": "Der Stromkreis-Befehl konnte nicht an das Panel gesendet werden."
+    },
+    "smart_panel_40_write_rejected": {
+      "message": "Das Panel hat den Stromkreis-Befehl abgelehnt. Der Zustand wurde nicht geändert."
+    },
+    "smart_panel_40_write_not_confirmed": {
+      "message": "Das Panel hat den neuen Stromkreis-Zustand nicht rechtzeitig bestätigt. Der Schalter zeigt weiterhin den gemeldeten Zustand."
     }
   }
 }

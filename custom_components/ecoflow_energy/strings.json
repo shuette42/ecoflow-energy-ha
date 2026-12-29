@@ -3391,6 +3391,9 @@
       "scheduled_discharge_task": {
         "name": "Scheduled Discharge Task {slot}"
       },
+      "circuit_switch": {
+        "name": "Circuit {label}"
+      },
       "ac_switch": {
         "name": "AC Output"
       },
@@ -4398,6 +4401,27 @@
     },
     "wallbox_offline": {
       "message": "The PowerOcean's connection is not up, so the wallbox command cannot be sent."
+    },
+    "smart_panel_40_not_supported": {
+      "message": "Circuit switching is only supported on an OCEAN Smart Electrical Panel 40 (HR61) in Enhanced Mode."
+    },
+    "smart_panel_40_offline": {
+      "message": "The panel's connection is not up, so the circuit command cannot be sent."
+    },
+    "smart_panel_40_not_ready": {
+      "message": "The panel has not reported its current circuit configuration yet. Wait a moment and try again."
+    },
+    "smart_panel_40_circuit_not_controllable": {
+      "message": "Circuit {circuit} cannot be switched right now because it is reserved for connected equipment, has no relay module installed, or uses an unsupported pairing."
+    },
+    "smart_panel_40_write_not_delivered": {
+      "message": "The circuit command could not be sent to the panel."
+    },
+    "smart_panel_40_write_rejected": {
+      "message": "The panel rejected the circuit command. The circuit state was not changed."
+    },
+    "smart_panel_40_write_not_confirmed": {
+      "message": "The panel did not confirm the new circuit state within the time allowed. The switch reflects what the panel reports."
     }
   }
 }

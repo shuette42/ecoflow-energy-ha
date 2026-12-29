@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Mapping
+from dataclasses import dataclass
 from math import isfinite
 from types import MappingProxyType
 from typing import Any
@@ -77,6 +78,7 @@ from .stream_ac5000_proto import (
     _compile,
     _decode_scalar,
     _iter_fields,
+    _read_varint,
     _walk,
 )
 from .stream_proto import _pdata_candidates
@@ -85,6 +87,35 @@ from .stream_proto import _pdata_candidates
 _CMD_FUNC = 254
 _CMD_ID_PROPERTY = 21
 _CMD_ID_SAFETY = 25
+
+#: JSON-safe coordinator store keys for HR61 controllability metadata.
+PANEL_MODULE_MASK_KEY = "_panel_module_mask"
+PANEL_CONTROLLABILITY_READY_KEY = "_panel_controllability_ready"
+PANEL_EXCLUDED_CIRCUITS_KEY = "_panel_excluded_circuits"
+#: Transient hand-off keys popped by coordinator._apply_data and never stored.
+PANEL_ACCESS_DEV_SLOTS_KEY = "_panel_access_dev_slots"
+PANEL_FULL_STATE_KEY = "_panel_full_state"
+
+#: DisplayPropertyUpload field for the 5-bit installed relay module mask.
+_MODULE_ACCESS_MASK_FIELD = 1223
+#: DisplayPropertyUpload fields for access_dev_1..10_info (slot 1..10).
+_ACCESS_DEV_FIELD_TO_SLOT: Mapping[int, int] = MappingProxyType(
+    {
+        807: 1,
+        808: 2,
+        809: 3,
+        810: 4,
+        894: 5,
+        895: 6,
+        896: 7,
+        897: 8,
+        898: 9,
+        899: 10,
+    }
+)
+_ACCESS_DEV_TYPE_FIELD = 1
+_ACCESS_DEV_CH_FIELD = 3
+_ACCESS_DEV_CFG_CH_FIELD = 4
 
 #: mA -> A. `956`/`957` (voltage) and `962`-`967` (power/reactive/apparent) are
 #: already in their published unit; only the L1/L2 current pair is scaled -
@@ -177,13 +208,16 @@ _SAFETY_TREE: dict[int, Any] = _compile(_SAFETY_FIELD_MAP)
 
 # `LoadChSta`: one message per circuit, at a field number that does not
 # follow the power block's `1014 + n` numbering. `.1` is the on/off state,
-# `.5` the owner's app label, and `.2.2` the two-pole partner channel for a
-# circuit wired across two breaker slots - both legs still report their own
-# power/voltage/current, this is only the cross-reference.
+# `.5` the owner's app label, and `.2` (`splitphase`) carries `.1`
+# (`link_mark`) and `.2` (`link_ch`) for circuits wired across breaker slots.
 _LOAD_CH_STA_ON_FIELD = 1
 _LOAD_CH_STA_SPLITPHASE_FIELD = 2
+_LOAD_CH_STA_LINK_MARK_FIELD = 1
 _LOAD_CH_STA_LINK_FIELD = 2
 _LOAD_CH_STA_NAME_FIELD = 5
+# `LOAD_CH_STA`: 1 = POWER_ON_GRID, 2 = POWER_ON_BACK (backup power during an
+# outage). 0 (POWER_OFF), 3 (EM_STOP), and 4 (UNKNOWN_STA) report off.
+_LOAD_CH_STA_ENERGIZED = (1, 2)
 
 
 def _load_ch_sta_circuit(field: int) -> int | None:
@@ -195,7 +229,83 @@ def _load_ch_sta_circuit(field: int) -> int | None:
     return None
 
 
-def _decode_circuit_states(payload: bytes) -> dict[str, Any]:
+def _iter_packed_varints(raw: bytes) -> list[int]:
+    """Decode a packed repeated uint32 buffer into ints."""
+    mv = memoryview(raw)
+    pos = 0
+    end = len(raw)
+    values: list[int] = []
+    while pos < end:
+        value, pos = _read_varint(mv, pos)
+        values.append(value)
+    return values
+
+
+def _decode_access_dev_info(raw: bytes) -> tuple[int, frozenset[int]]:
+    """Decode one `AccessDevInfo` message into ``(dev_type, circuit_slots)``."""
+    dev_type = 0
+    channels: set[int] = set()
+    for sub_num, sub_wire, sub_raw in _iter_fields(raw):
+        if sub_num == _ACCESS_DEV_TYPE_FIELD and sub_wire == 0:
+            decoded = _decode_scalar(0, sub_raw, _TYPE_INT)
+            if isinstance(decoded, int):
+                dev_type = decoded
+        elif sub_num in (_ACCESS_DEV_CH_FIELD, _ACCESS_DEV_CFG_CH_FIELD):
+            if sub_wire == 0:
+                decoded = _decode_scalar(0, sub_raw, _TYPE_INT)
+                if isinstance(decoded, int) and 1 <= decoded <= CIRCUIT_COUNT:
+                    channels.add(decoded)
+            elif sub_wire == 2:
+                for value in _iter_packed_varints(sub_raw):
+                    if 1 <= value <= CIRCUIT_COUNT:
+                        channels.add(value)
+    return dev_type, frozenset(channels)
+
+
+def _decode_panel_controllability(
+    pdata: bytes, *, full_state: bool
+) -> tuple[dict[str, Any], bool]:
+    """Decode ``f1223`` module mask and ``access_dev_1..10_info`` slots.
+
+    Returns ``(metadata, valid)``. If any ``AccessDevInfo`` submessage is
+    malformed, returns ``({}, False)`` so the caller fails closed and never
+    treats a corrupt equipment list as empty.
+    """
+    module_mask: int | None = None
+    slots: dict[int, frozenset[int]] = {}
+    for field_num, wire_type, raw in _iter_fields(pdata):
+        if field_num == _MODULE_ACCESS_MASK_FIELD and wire_type == 0:
+            decoded = _decode_scalar(0, raw, _TYPE_INT)
+            if isinstance(decoded, int):
+                module_mask = decoded
+        elif field_num in _ACCESS_DEV_FIELD_TO_SLOT:
+            if wire_type != 2:
+                return {}, False
+            try:
+                dev_type, channels = _decode_access_dev_info(raw)
+            except (IndexError, ValueError):
+                return {}, False
+            slot = _ACCESS_DEV_FIELD_TO_SLOT[field_num]
+            slots[slot] = channels if dev_type != 0 else frozenset()
+
+    out: dict[str, Any] = {}
+    if module_mask is not None:
+        out[PANEL_MODULE_MASK_KEY] = module_mask
+
+    # Only treat a get_reply as a complete controllability snapshot when the
+    # module mask (f1223) is actually present. A partial get_reply omitting
+    # f1223 must never wipe latched equipment exclusions or mark state fresh.
+    is_complete_snapshot = full_state and module_mask is not None
+    if is_complete_snapshot or slots:
+        out[PANEL_ACCESS_DEV_SLOTS_KEY] = slots
+    if is_complete_snapshot:
+        out[PANEL_FULL_STATE_KEY] = True
+    return out, True
+
+
+def _decode_circuit_states(
+    payload: bytes, *, full_state: bool = False
+) -> dict[str, Any]:
     """Decode every `LoadChSta` message present in `payload`.
 
     Read with `_iter_fields` rather than through the declared-path tree: the
@@ -212,7 +322,9 @@ def _decode_circuit_states(payload: bytes) -> dict[str, Any]:
             continue
         on_raw: int | None = None
         name: str | None = None
-        link: int | None = None
+        saw_splitphase = False
+        link_mark = False
+        link_ch: int | None = None
         for sub_num, sub_wire, sub_raw in _iter_fields(raw):
             if sub_num == _LOAD_CH_STA_ON_FIELD and sub_wire == 0:
                 decoded = _decode_scalar(0, sub_raw, _TYPE_INT)
@@ -224,23 +336,31 @@ def _decode_circuit_states(payload: bytes) -> dict[str, Any]:
                 except UnicodeDecodeError:
                     name = None
             elif sub_num == _LOAD_CH_STA_SPLITPHASE_FIELD and sub_wire == 2:
+                saw_splitphase = True
                 for ssub_num, ssub_wire, ssub_raw in _iter_fields(sub_raw):
-                    if ssub_num == _LOAD_CH_STA_LINK_FIELD and ssub_wire == 0:
+                    if ssub_num == _LOAD_CH_STA_LINK_MARK_FIELD and ssub_wire == 0:
                         decoded = _decode_scalar(0, ssub_raw, _TYPE_INT)
                         if isinstance(decoded, int):
-                            link = decoded
+                            link_mark = decoded == 1
+                    elif ssub_num == _LOAD_CH_STA_LINK_FIELD and ssub_wire == 0:
+                        decoded = _decode_scalar(0, ssub_raw, _TYPE_INT)
+                        if isinstance(decoded, int):
+                            link_ch = decoded
         # The panel omits zero values, so a present message without the
-        # state field is an open breaker (0), not "unchanged". The name is
-        # always published, empty when the owner left it blank, so an entity
-        # that waits for it is never held back by a circuit without one.
-        out[f"circuit_{n}_on"] = on_raw == 1
+        # state field is an open breaker (0), not "unchanged". Both grid-fed
+        # (1) and backup-fed (2) breakers are energized. The name is always
+        # published, empty when the owner left it blank, so an entity that
+        # waits for it is never held back by a circuit without one.
+        out[f"circuit_{n}_on"] = on_raw in _LOAD_CH_STA_ENERGIZED
         out[f"circuit_{n}_name"] = (name or "").strip()
-        if link is not None:
-            out[f"circuit_{n}_link"] = link
+        if link_mark:
+            out[f"circuit_{n}_link"] = link_ch if link_ch is not None else 0
+        elif saw_splitphase or full_state:
+            out[f"circuit_{n}_link"] = None
     return out
 
 
-def _parse_property(pdata: bytes) -> dict[str, Any]:
+def _parse_property(pdata: bytes, *, full_state: bool = False) -> dict[str, Any]:
     """Decode one `254/21` payload into flat sensor keys.
 
     Returns only what this frame carries - the incremental case leaves most
@@ -271,7 +391,9 @@ def _parse_property(pdata: bytes) -> dict[str, Any]:
             if key not in walked and key not in not_finite:
                 walked[key] = zero
 
-    walked.update(_decode_circuit_states(pdata))
+    walked.update(_decode_circuit_states(pdata, full_state=full_state))
+    meta, _valid = _decode_panel_controllability(pdata, full_state=full_state)
+    walked.update(meta)
     return walked
 
 
@@ -282,7 +404,9 @@ def _parse_safety(pdata: bytes) -> dict[str, Any]:
     return walked
 
 
-def parse_hr61_proto_message(payload: bytes) -> dict[str, Any] | None:
+def parse_hr61_proto_message(
+    payload: bytes, *, full_state: bool = False
+) -> dict[str, Any] | None:
     """Parse one HR61 frame into the keys it carries.
 
     A property push is incremental, so the result holds only what this frame
@@ -294,7 +418,9 @@ def parse_hr61_proto_message(payload: bytes) -> dict[str, Any] | None:
     A `get_reply` bundle carries several headers in one envelope - `254/21`
     (the full state), `254/25` (the grid-code block) and others this parser
     does not read - and both of the ones it does read are combined into one
-    result, in header order.
+    result, in header order. Pass ``full_state=True`` only for `get_reply`
+    snapshots so absent module-mask or equipment fields can be read as zero
+    or empty without corrupting incremental pushes.
     """
     try:
         headers, _ = decode_header_message(payload)
@@ -314,7 +440,7 @@ def parse_hr61_proto_message(payload: bytes) -> dict[str, Any] | None:
         for pdata in _pdata_candidates(header):
             try:
                 decoded = (
-                    _parse_property(pdata)
+                    _parse_property(pdata, full_state=full_state)
                     if cmd_id == _CMD_ID_PROPERTY
                     else _parse_safety(pdata)
                 )
@@ -329,3 +455,73 @@ def parse_hr61_proto_message(payload: bytes) -> dict[str, Any] | None:
             break
 
     return result if updated else None
+
+
+@dataclass(frozen=True)
+class Hr61CircuitTarget:
+    """Validated controllable HR61 circuit target (1-pole or primary 2-pole)."""
+
+    primary: int
+    channels: tuple[int, ...]
+
+
+def resolve_hr61_circuit_target(
+    data: Mapping[str, Any], circuit: int
+) -> Hr61CircuitTarget | None:
+    """Resolve whether ``circuit`` is a controllable HR61 switch target.
+
+    Fails closed when full-state controllability metadata has not arrived,
+    the circuit's relay module bit is not set in ``f1223``, the circuit or its
+    two-pole partner is reserved by an ``access_dev`` entry, the circuit is
+    the secondary leg of a two-pole pair, or pairing metadata is asymmetric,
+    multi-pole (``link_ch > 40``), or collides with a third circuit.
+    """
+    if type(circuit) is not int or not 1 <= circuit <= CIRCUIT_COUNT:
+        return None
+    if data.get(PANEL_CONTROLLABILITY_READY_KEY) is not True:
+        return None
+
+    mask = data.get(PANEL_MODULE_MASK_KEY)
+    if type(mask) is not int or not (mask & (1 << ((circuit - 1) // 8))):
+        return None
+
+    if not isinstance(data.get(f"circuit_{circuit}_on"), bool):
+        return None
+    if not isinstance(data.get(f"circuit_{circuit}_name"), str):
+        return None
+
+    excluded = data.get(PANEL_EXCLUDED_CIRCUITS_KEY)
+    if not isinstance(excluded, (list, tuple, set, frozenset)):
+        return None
+    if circuit in excluded:
+        return None
+
+    link = data.get(f"circuit_{circuit}_link")
+    if link is None:
+        for other in range(1, CIRCUIT_COUNT + 1):
+            if other != circuit and data.get(f"circuit_{other}_link") == circuit:
+                return None
+        return Hr61CircuitTarget(primary=circuit, channels=(circuit,))
+
+    if type(link) is not int or not 1 <= link <= CIRCUIT_COUNT or link == circuit:
+        return None
+    if not isinstance(data.get(f"circuit_{link}_on"), bool):
+        return None
+    if data.get(f"circuit_{link}_link") != circuit:
+        return None
+
+    for other in range(1, CIRCUIT_COUNT + 1):
+        if other not in (circuit, link) and data.get(f"circuit_{other}_link") in (
+            circuit,
+            link,
+        ):
+            return None
+
+    if not (mask & (1 << ((link - 1) // 8))):
+        return None
+    if link in excluded:
+        return None
+
+    if circuit < link:
+        return Hr61CircuitTarget(primary=circuit, channels=(circuit, link))
+    return None

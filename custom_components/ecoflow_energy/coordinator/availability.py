@@ -176,6 +176,10 @@ class AvailabilityMixin(_Base):
         # The direction a time without a state is read by belongs to the
         # connection that reported it (#791).
         self._delta3_direction = None
+        # HR61 (#814): require fresh full-state controllability metadata before
+        # any write after a disconnect, without flapping existing switches.
+        self._hr61_controllability_fresh = False
+        self._hr61_full_state_event.clear()
         # WAVE 3 Do Not Disturb echoes the last reported schedule window back
         # unchanged; after a disconnect the user may have edited it in the app,
         # so drop the cached window and type until a fresh 1258 report arrives.

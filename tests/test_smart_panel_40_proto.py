@@ -16,8 +16,19 @@ from typing import Any
 import pytest
 from ecoflow_energy.ecoflow.parsers.smart_panel_40_proto import (
     CIRCUIT_COUNT,
+    PANEL_ACCESS_DEV_SLOTS_KEY,
+    PANEL_CONTROLLABILITY_READY_KEY,
+    PANEL_EXCLUDED_CIRCUITS_KEY,
+    PANEL_FULL_STATE_KEY,
+    PANEL_MODULE_MASK_KEY,
+    Hr61CircuitTarget,
     _parse_property,
     parse_hr61_proto_message,
+    resolve_hr61_circuit_target,
+)
+from ecoflow_energy.ecoflow.proto_encoding import (
+    encode_field_bytes,
+    encode_field_varint,
 )
 
 _FIXTURE_PATH = Path(__file__).parent / "fixtures" / "hr61" / "hr61_frames.json"
@@ -249,3 +260,297 @@ class TestShapesNotInTheRecording:
         state.update(_parse_property(_f32(515, 10.0)))
         assert state["circuit_5_power_w"] == 300.0
         assert state["circuit_5_voltage_v"] == 121.0
+
+
+def _wrap_header(pdata: bytes, *, cmd_func: int = 254, cmd_id: int = 21) -> bytes:
+    header = (
+        encode_field_bytes(1, pdata)
+        + encode_field_varint(8, cmd_func)
+        + encode_field_varint(9, cmd_id)
+        + encode_field_varint(10, len(pdata))
+    )
+    return encode_field_bytes(1, header)
+
+
+def _load_ch_sta_field(circuit: int) -> int:
+    return 793 + circuit if circuit <= 12 else 907 + circuit
+
+
+def _load_ch_sta(
+    circuit: int,
+    *,
+    load_sta: int | None = 1,
+    name: str = "Load",
+    link_mark: int | None = None,
+    link_ch: int | None = None,
+) -> bytes:
+    body = bytearray()
+    if load_sta is not None:
+        body.extend(encode_field_varint(1, load_sta))
+    if link_mark is not None or link_ch is not None:
+        split = bytearray()
+        if link_mark is not None:
+            split.extend(encode_field_varint(1, link_mark))
+        if link_ch is not None:
+            split.extend(encode_field_varint(2, link_ch))
+        body.extend(encode_field_bytes(2, bytes(split)))
+    if name:
+        body.extend(encode_field_bytes(5, name.encode("utf-8")))
+    return encode_field_bytes(_load_ch_sta_field(circuit), bytes(body))
+
+
+def _access_dev(
+    field_num: int,
+    *,
+    dev_type: int,
+    chanel_num: tuple[int, ...] = (),
+    cfg_chanel_num: tuple[int, ...] = (),
+    packed: bool = True,
+) -> bytes:
+    body = bytearray()
+    if dev_type:
+        body.extend(encode_field_varint(1, dev_type))
+    if chanel_num:
+        if packed:
+            packed_bytes = b"".join(_varint(v) for v in chanel_num)
+            body.extend(encode_field_bytes(3, packed_bytes))
+        else:
+            for v in chanel_num:
+                body.extend(encode_field_varint(3, v))
+    if cfg_chanel_num:
+        if packed:
+            packed_bytes = b"".join(_varint(v) for v in cfg_chanel_num)
+            body.extend(encode_field_bytes(4, packed_bytes))
+        else:
+            for v in cfg_chanel_num:
+                body.extend(encode_field_varint(4, v))
+    return encode_field_bytes(field_num, bytes(body))
+
+
+class TestLoadStaAndSplitphase:
+    @pytest.mark.parametrize(
+        ("load_sta", "expected_on"),
+        [
+            (None, False),
+            (0, False),
+            (1, True),
+            (2, True),
+            (3, False),
+            (4, False),
+            (99, False),
+        ],
+    )
+    def test_load_sta_enum_decoding(
+        self, load_sta: int | None, expected_on: bool
+    ) -> None:
+        parsed = _parse_property(_load_ch_sta(5, load_sta=load_sta, name="Light"))
+        assert parsed["circuit_5_on"] is expected_on
+
+    def test_splitphase_sets_and_clears_link_explicitly(self) -> None:
+        linked = _parse_property(
+            _load_ch_sta(30, load_sta=1, name="Pool", link_mark=1, link_ch=32)
+        )
+        assert linked["circuit_30_link"] == 32
+
+        # Incremental push omitting splitphase keeps existing link untouched;
+        # full_state snapshot or explicit link_mark=0 clears stale link via None.
+        inc_no_split = _parse_property(_load_ch_sta(30, load_sta=1, name="Pool"))
+        assert "circuit_30_link" not in inc_no_split
+
+        full_no_split = _parse_property(
+            _load_ch_sta(30, load_sta=1, name="Pool"), full_state=True
+        )
+        assert full_no_split["circuit_30_link"] is None
+
+        unlinked_mark_zero = _parse_property(
+            _load_ch_sta(30, load_sta=1, name="Pool", link_mark=0, link_ch=32)
+        )
+        assert unlinked_mark_zero["circuit_30_link"] is None
+
+        # link_mark=1 without link_ch publishes 0 sentinel so resolver fails closed.
+        missing_ch = _parse_property(
+            _load_ch_sta(30, load_sta=1, name="Pool", link_mark=1, link_ch=None)
+        )
+        assert missing_ch["circuit_30_link"] == 0
+
+        # Packed 3-/4-pole link_ch (>40) is preserved for fail-closed rejection.
+        multi_pole = _parse_property(
+            _load_ch_sta(1, load_sta=1, name="3Pole", link_mark=1, link_ch=771)
+        )
+        assert multi_pole["circuit_1_link"] == 771
+
+
+class TestControllabilityMetadata:
+    def test_module_mask_full_vs_incremental(self) -> None:
+        with_mask = encode_field_varint(1223, 31) + _load_ch_sta(5, name="Light")
+        parsed_inc = parse_hr61_proto_message(_wrap_header(with_mask), full_state=False)
+        assert parsed_inc is not None
+        assert parsed_inc[PANEL_MODULE_MASK_KEY] == 31
+        assert PANEL_FULL_STATE_KEY not in parsed_inc
+
+        without_mask = _load_ch_sta(5, name="Light")
+        parsed_inc_no_mask = parse_hr61_proto_message(
+            _wrap_header(without_mask), full_state=False
+        )
+        assert parsed_inc_no_mask is not None
+        assert PANEL_MODULE_MASK_KEY not in parsed_inc_no_mask
+        assert PANEL_FULL_STATE_KEY not in parsed_inc_no_mask
+
+        # A partial get_reply omitting f1223 must NOT claim full_state or wipe
+        # access_dev slots (fail-closed against partial get_reply responses).
+        parsed_full_no_mask = parse_hr61_proto_message(
+            _wrap_header(without_mask), full_state=True
+        )
+        assert parsed_full_no_mask is not None
+        assert PANEL_MODULE_MASK_KEY not in parsed_full_no_mask
+        assert PANEL_FULL_STATE_KEY not in parsed_full_no_mask
+        assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed_full_no_mask
+
+        parsed_full_with_mask = parse_hr61_proto_message(
+            _wrap_header(with_mask), full_state=True
+        )
+        assert parsed_full_with_mask is not None
+        assert parsed_full_with_mask[PANEL_MODULE_MASK_KEY] == 31
+        assert parsed_full_with_mask[PANEL_FULL_STATE_KEY] is True
+        assert parsed_full_with_mask[PANEL_ACCESS_DEV_SLOTS_KEY] == {}
+
+    def test_access_dev_packed_and_unpacked_and_slot_clearing(self) -> None:
+        pdata = (
+            encode_field_varint(1223, 31)
+            + _access_dev(807, dev_type=5, cfg_chanel_num=(37, 39), packed=True)
+            + _access_dev(
+                894, dev_type=3, chanel_num=(11,), cfg_chanel_num=(13,), packed=False
+            )
+            + _access_dev(808, dev_type=0, cfg_chanel_num=(2, 4), packed=True)
+        )
+        parsed = parse_hr61_proto_message(_wrap_header(pdata), full_state=True)
+        assert parsed is not None
+        assert parsed[PANEL_FULL_STATE_KEY] is True
+        assert parsed[PANEL_ACCESS_DEV_SLOTS_KEY] == {
+            1: frozenset({37, 39}),
+            2: frozenset(),
+            5: frozenset({11, 13}),
+        }
+
+    def test_corrupt_access_dev_fails_closed(self) -> None:
+        # Field 807 carries a truncated varint inside packed field 4.
+        corrupt_access_dev = encode_field_bytes(
+            807, encode_field_varint(1, 5) + encode_field_bytes(4, b"\x80")
+        )
+        pdata = (
+            encode_field_varint(1223, 31)
+            + corrupt_access_dev
+            + _load_ch_sta(5, name="Light")
+        )
+        parsed = parse_hr61_proto_message(_wrap_header(pdata), full_state=True)
+        assert parsed is not None
+        assert parsed["circuit_5_on"] is True
+        assert PANEL_FULL_STATE_KEY not in parsed
+        assert PANEL_ACCESS_DEV_SLOTS_KEY not in parsed
+
+    def test_safety_only_frame_never_emits_full_state(self) -> None:
+        safety_frame = _wrap_header(encode_field_varint(112, 6), cmd_id=25)
+        parsed = parse_hr61_proto_message(safety_frame, full_state=True)
+        assert parsed is not None
+        assert parsed["grid_code"] == 6
+        assert PANEL_FULL_STATE_KEY not in parsed
+
+
+class TestResolveHr61CircuitTarget:
+    @staticmethod
+    def _base_data() -> dict[str, Any]:
+        return {
+            PANEL_CONTROLLABILITY_READY_KEY: True,
+            PANEL_MODULE_MASK_KEY: 0b11111,
+            PANEL_EXCLUDED_CIRCUITS_KEY: [37, 39],
+            "circuit_5_on": True,
+            "circuit_5_name": "Master Lighting",
+            "circuit_5_link": None,
+            "circuit_30_on": True,
+            "circuit_30_name": "Pool Pump",
+            "circuit_30_link": 32,
+            "circuit_32_on": True,
+            "circuit_32_name": "Pool Pump",
+            "circuit_32_link": 30,
+            "circuit_37_on": True,
+            "circuit_37_name": "OCEAN Pro",
+            "circuit_37_link": 39,
+            "circuit_39_on": True,
+            "circuit_39_name": "OCEAN Pro",
+            "circuit_39_link": 37,
+        }
+
+    def test_single_pole_and_symmetric_two_pole_primary(self) -> None:
+        data = self._base_data()
+        assert resolve_hr61_circuit_target(data, 5) == Hr61CircuitTarget(5, (5,))
+        assert resolve_hr61_circuit_target(data, 30) == Hr61CircuitTarget(30, (30, 32))
+        # Secondary leg returns None.
+        assert resolve_hr61_circuit_target(data, 32) is None
+
+    def test_equipment_and_uninstalled_module_excluded(self) -> None:
+        data = self._base_data()
+        # Single-pole equipment circuit (e.g. SPD on ch 2) tests primary
+        # exclusion independently of the 2-pole partner check.
+        data["circuit_2_on"] = True
+        data["circuit_2_name"] = "SPD"
+        data["circuit_2_link"] = None
+        data[PANEL_EXCLUDED_CIRCUITS_KEY] = [2, 37, 39]
+        assert resolve_hr61_circuit_target(data, 2) is None
+        assert resolve_hr61_circuit_target(data, 37) is None
+        assert resolve_hr61_circuit_target(data, 39) is None
+
+        # Only module 0 (circuits 1..8) installed -> circuit 5 ok, 30 refused.
+        data[PANEL_MODULE_MASK_KEY] = 0b00001
+        assert resolve_hr61_circuit_target(data, 5) == Hr61CircuitTarget(5, (5,))
+        assert resolve_hr61_circuit_target(data, 30) is None
+
+    def test_not_ready_or_missing_excluded_fails_closed(self) -> None:
+        data = self._base_data()
+        data[PANEL_CONTROLLABILITY_READY_KEY] = False
+        assert resolve_hr61_circuit_target(data, 5) is None
+
+        data = self._base_data()
+        del data[PANEL_EXCLUDED_CIRCUITS_KEY]
+        assert resolve_hr61_circuit_target(data, 5) is None
+
+    def test_asymmetric_half_link_refuses_both_legs(self) -> None:
+        data = self._base_data()
+        data["circuit_30_link"] = None  # 32 still points to 30
+        assert resolve_hr61_circuit_target(data, 30) is None
+        assert resolve_hr61_circuit_target(data, 32) is None
+
+    def test_three_way_collision_refuses_all(self) -> None:
+        data = self._base_data()
+        data["circuit_34_on"] = True
+        data["circuit_34_name"] = "Bogus"
+        data["circuit_34_link"] = 30
+        assert resolve_hr61_circuit_target(data, 30) is None
+        assert resolve_hr61_circuit_target(data, 32) is None
+        assert resolve_hr61_circuit_target(data, 34) is None
+
+    def test_partner_excluded_or_missing_module_refuses_primary(self) -> None:
+        data = self._base_data()
+        data[PANEL_EXCLUDED_CIRCUITS_KEY] = [32]
+        assert resolve_hr61_circuit_target(data, 30) is None
+
+        # Cross-module pair (8 in module 0, 10 in module 1) with only module 0.
+        data = self._base_data()
+        data[PANEL_MODULE_MASK_KEY] = 0b00001
+        data["circuit_8_on"] = True
+        data["circuit_8_name"] = "Cross"
+        data["circuit_8_link"] = 10
+        data["circuit_10_on"] = True
+        data["circuit_10_name"] = "Cross"
+        data["circuit_10_link"] = 8
+        assert resolve_hr61_circuit_target(data, 8) is None
+
+    @pytest.mark.parametrize("bad_link", [0, 30, 41, 771])
+    def test_invalid_or_multipole_link_refused(self, bad_link: int) -> None:
+        data = self._base_data()
+        data["circuit_30_link"] = bad_link
+        assert resolve_hr61_circuit_target(data, 30) is None
+
+    def test_panel_2_empty_exclusions_allows_controllable_circuits(self) -> None:
+        data = self._base_data()
+        data[PANEL_EXCLUDED_CIRCUITS_KEY] = []
+        assert resolve_hr61_circuit_target(data, 37) == Hr61CircuitTarget(37, (37, 39))

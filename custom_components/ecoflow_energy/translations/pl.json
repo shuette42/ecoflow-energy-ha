@@ -3391,6 +3391,9 @@
       "scheduled_discharge_task": {
         "name": "Zaplanowane zadanie rozładowania {slot}"
       },
+      "circuit_switch": {
+        "name": "Obwód {label}"
+      },
       "ac_switch": {
         "name": "Wyjście AC"
       },
@@ -4398,6 +4401,27 @@
     },
     "wallbox_offline": {
       "message": "Połączenie z PowerOcean nie jest aktywne, więc polecenia dla wallboxa nie można wysłać."
+    },
+    "smart_panel_40_not_supported": {
+      "message": "Przełączanie obwodów jest obsługiwane tylko w OCEAN Smart Electrical Panel 40 (HR61) w trybie rozszerzonym."
+    },
+    "smart_panel_40_offline": {
+      "message": "Połączenie z panelem nie jest aktywne, więc polecenia dla obwodu nie można wysłać."
+    },
+    "smart_panel_40_not_ready": {
+      "message": "Panel nie zgłosił jeszcze bieżącej konfiguracji obwodów. Odczekaj chwilę i spróbuj ponownie."
+    },
+    "smart_panel_40_circuit_not_controllable": {
+      "message": "Obwód {circuit} nie może teraz zostać przełączony, ponieważ jest zarezerwowany dla podłączonego urządzenia, nie ma modułu przekaźnika lub używa nieobsługiwanego parowania."
+    },
+    "smart_panel_40_write_not_delivered": {
+      "message": "Nie udało się wysłać polecenia dla obwodu do panelu."
+    },
+    "smart_panel_40_write_rejected": {
+      "message": "Panel odrzucił polecenie dla obwodu. Stan obwodu nie został zmieniony."
+    },
+    "smart_panel_40_write_not_confirmed": {
+      "message": "Panel nie potwierdził nowego stanu obwodu w wyznaczonym czasie. Przełącznik pokazuje stan zgłaszany przez panel."
     }
   }
 }
