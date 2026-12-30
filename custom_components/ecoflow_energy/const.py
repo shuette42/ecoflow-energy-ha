@@ -45,6 +45,7 @@ from .ecoflow.const import (  # noqa: E402
     get_device_name,  # noqa: F401
     get_device_type,  # noqa: F401
     normalize_iot_api_base,
+    ocean2_include_inv_phases,
 )
 from .ecoflow.energy_stream import (  # noqa: E402
     POWERGLOW_TARGET_TEMP_C_MAX,
@@ -6641,11 +6642,29 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
 }
 
 
+#: The 15 Ocean 2 inverter phase readings (block 4.3). Omitted on the prefixes
+#: in `OCEAN2_INV_PHASES_UNMAPPED`, where that block is not inverter output.
+OCEAN2_INV_PHASE_KEYS: frozenset[str] = frozenset(
+    f"inv_phase_{phase}_{quantity}"
+    for phase in ("a", "b", "c")
+    for quantity in (
+        "voltage_v",
+        "current_a",
+        "active_power_w",
+        "reactive_power_var",
+        "apparent_power_va",
+    )
+)
+
+
 def excluded_keys_for_serial(device_sn: str) -> frozenset[str]:
     """Return the entity keys the device behind ``device_sn`` never produces."""
     if not device_sn:
         return frozenset()
-    return _SN_PREFIX_EXCLUDED_KEYS.get(device_sn[:4].upper(), frozenset())
+    excluded = _SN_PREFIX_EXCLUDED_KEYS.get(device_sn[:4].upper(), frozenset())
+    if not ocean2_include_inv_phases(device_sn):
+        excluded = excluded | OCEAN2_INV_PHASE_KEYS
+    return excluded
 
 
 # Serial prefixes whose STREAM AC 5000 controls have been confirmed on
@@ -7012,8 +7031,8 @@ class Ocean2Controls:
 # sending. The RE43 has a Backup Reserve change from Home Assistant confirmed
 # against the app (one unit, 2026-10-18); no Storm Guard recording exists, so
 # its Storm Guard column stays empty. RE17 is routed with the RE11 for reading,
-# and RE42 differs on the read side already; a read-only routing does not
-# carry over to a write.
+# and RE42 and RE16 differ on the read side already; a read-only routing does
+# not carry over to a write.
 # The RE41 also raises the unit's upper limit (field 92) together with the
 # reserve: the app's own writes on one RE41 were {10: 5, 92: 5},
 # {10: 100, 92: 100} and {10: 0, 92: 100}, and it never lowers 92. Three
@@ -7051,7 +7070,7 @@ def ocean2_reserve_readback_defs(device_sn: str) -> list[EcoFlowSensorDef]:
 
     The unit reports the Backup Reserve (field 10 of 254/39) whatever the
     model, but the number is only created where a write is on record
-    (`OCEAN2_CONTROLS`). Elsewhere (the RE17, the RE42) the setting shows as a
+    (`OCEAN2_CONTROLS`). Elsewhere (the RE16, RE17, RE42) the setting shows as a
     sensor: nothing is written, and the value can be checked against the app.
     No state class: a setting, not a measurement. An accessory like the
     number, so it is created once the unit has reported the value.
@@ -9326,7 +9345,7 @@ WAVE3_SELECTS: list[EcoFlowSelectDef] = [
 #
 # All entries are `enhanced_only`: developer keys never carry this device's
 # telemetry, only the app/Enhanced Mode channel does.
-# Ocean 2 (`RE11`, `RE17`, `RE41`, `RE42`, `RE43`). Enhanced mode only - the
+# Ocean 2 (`RE11`, `RE16`, `RE17`, `RE41`, `RE42`, `RE43`). Enhanced mode only - the
 # Developer API answers error 1006 for this device, so every value here comes
 # from the protobuf stream.
 #

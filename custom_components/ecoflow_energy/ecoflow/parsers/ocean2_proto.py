@@ -452,8 +452,13 @@ def _pv_strings(blocks: list[Any]) -> dict[str, float]:
     return out
 
 
-def _parse_telemetry(pdata: bytes) -> dict[str, Any]:
+def _parse_telemetry(
+    pdata: bytes, *, include_inv_phases: bool = True
+) -> dict[str, Any]:
     """Decode one cmd_id 39 payload into flat sensor keys.
+
+    `include_inv_phases=False` drops block 4.3 for the units where it does
+    not carry the inverter output (see `OCEAN2_INV_PHASES_UNMAPPED`).
 
     `_walk`/`_read_field` raise `ValueError` on a wire type they do not know
     (3/4, the deprecated proto2 group markers), which the caller in
@@ -562,7 +567,8 @@ def _parse_telemetry(pdata: bytes) -> dict[str, Any]:
     # 4.3/4.4 hold one sub-message per phase, 4.14 one per PV string, all
     # reported only when something in them changes, so a frame may carry any
     # subset - including none.
-    out.update(_inv_phases(walked.get(_INV_PHASES_KEY, [])))
+    if include_inv_phases:
+        out.update(_inv_phases(walked.get(_INV_PHASES_KEY, [])))
     out.update(_grid_phases(walked.get(_GRID_PHASES_KEY, [])))
     out.update(_pv_strings(walked.get(_PV_STRINGS_KEY, [])))
 
@@ -618,7 +624,10 @@ def _invert_ac_sign(parsed: dict[str, Any]) -> None:
 
 
 def parse_ocean2_proto_message(
-    payload: bytes, *, invert_ac_sign: bool = False
+    payload: bytes,
+    *,
+    invert_ac_sign: bool = False,
+    include_inv_phases: bool = True,
 ) -> dict[str, Any] | None:
     """Parse an Ocean 2 protobuf frame into flat sensor keys.
 
@@ -626,6 +635,8 @@ def parse_ocean2_proto_message(
     inverter phase active power with the opposite sign (see
     `OCEAN2_AC_SIGN_INVERTED`). It is applied after the walk and before the
     directional split, so no other key derives from a flipped reading.
+    `include_inv_phases=False` omits the inverter phase keys (block 4.3) for
+    the units listed in `OCEAN2_INV_PHASES_UNMAPPED`.
     """
     try:
         headers, _ = decode_header_message(payload)
@@ -644,7 +655,7 @@ def parse_ocean2_proto_message(
         for pdata in _pdata_candidates(header):
             try:
                 decoded = (
-                    _parse_telemetry(pdata)
+                    _parse_telemetry(pdata, include_inv_phases=include_inv_phases)
                     if cmd_id == _CMD_ID_TELEMETRY
                     else _parse_module(pdata)
                 )

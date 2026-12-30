@@ -24,8 +24,11 @@ from ecoflow_energy.const import (
     DELTAPRO_BINARY_SENSORS,
     DELTAPRO_SENSORS,
     DEVICE_TYPE_DISPLAY_NAMES,
+    DEVICE_TYPE_OCEAN2,
     ENHANCED_ONLY_DEVICE_TYPES,
     OCEAN2_CONTROLS,
+    OCEAN2_INV_PHASE_KEYS,
+    OCEAN2_SENSORS,
     POWEROCEAN_BINARY_SENSORS,
     POWEROCEAN_SENSORS,
     POWERPULSE_CONTROLS,
@@ -55,6 +58,7 @@ from ecoflow_energy.const import (
     WAVE3_SELECTS,
     WAVE3_SENSORS,
     WAVE3_SWITCHES,
+    excluded_keys_for_serial,
     filter_defs_for_serial,
     get_delta_profile,
     get_device_name,
@@ -66,7 +70,10 @@ from ecoflow_energy.ecoflow.const import (
     _SN_PREFIX_MAP,
     _STREAM_KEYWORDS,
     OCEAN2_AC_SIGN_INVERTED,
+    OCEAN2_INV_PHASES_UNMAPPED,
     POWEROCEAN_SCHEDULE_POWER_MAX_W,
+    ocean2_ac_sign_inverted,
+    ocean2_include_inv_phases,
 )
 from ecoflow_energy.ecoflow.frame_capture import WRITE_CLASS_RESERVE
 
@@ -1759,6 +1766,7 @@ class TestWave3Sensors:
         STREAM_AC5000_CONTROL_PREFIXES,
         OCEAN2_CONTROLS,
         OCEAN2_AC_SIGN_INVERTED,
+        OCEAN2_INV_PHASES_UNMAPPED,
     ],
     ids=[
         "display-names",
@@ -1770,6 +1778,7 @@ class TestWave3Sensors:
         "stream-ac5000-control",
         "ocean2-control",
         "ocean2-ac-sign-inverted",
+        "ocean2-inv-phases-unmapped",
     ],
 )
 def test_every_table_keyed_by_prefix_names_a_registered_prefix(keys: Any) -> None:
@@ -1778,6 +1787,42 @@ def test_every_table_keyed_by_prefix_names_a_registered_prefix(keys: Any) -> Non
     device nothing can route to, and it stays silent about it."""
     orphans = sorted(set(keys) - set(_SN_PREFIX_MAP))
     assert not orphans, f"prefixes missing from _SN_PREFIX_MAP: {orphans}"
+
+
+# --- Discussion #910: the Ocean 2 RE16 reads without the inverter phase block
+
+
+def test_ocean2_inv_phase_keys_equal_the_inverter_phase_sensors() -> None:
+    """The exclusion set and the sensor list name the same 15 keys, so a
+    renamed or added inverter phase sensor cannot slip past the RE16 filter."""
+    declared = {d.key for d in OCEAN2_SENSORS if d.key.startswith("inv_phase_")}
+    assert len(declared) == 15
+    assert declared == OCEAN2_INV_PHASE_KEYS
+
+
+def test_re16_routes_as_an_ocean_2_without_inverter_phases() -> None:
+    serial = "RE16TEST00000001"
+    assert get_device_type("", serial) == DEVICE_TYPE_OCEAN2
+    assert _SN_PREFIX_DISPLAY_NAMES["RE16"] == "Ocean 2"
+    assert get_device_name("", "RE16TEST00001234") == "Ocean 2 (1234)"
+    assert ocean2_ac_sign_inverted(serial) is True
+    assert ocean2_include_inv_phases(serial) is False
+    assert ocean2_include_inv_phases(serial.lower()) is False
+    assert excluded_keys_for_serial(serial) >= OCEAN2_INV_PHASE_KEYS
+    # One registration only: the RE16 is not duplicated into the static table.
+    assert "RE16" not in _SN_PREFIX_EXCLUDED_KEYS
+
+
+@pytest.mark.parametrize("prefix", ["RE11", "RE17", "RE41", "RE42", "RE43"])
+def test_other_ocean_2_prefixes_keep_the_inverter_phases(prefix: str) -> None:
+    serial = f"{prefix}TEST00000001"
+    assert ocean2_include_inv_phases(serial) is True
+    assert not OCEAN2_INV_PHASE_KEYS & excluded_keys_for_serial(serial)
+
+
+def test_an_empty_serial_keeps_the_inverter_phases() -> None:
+    assert ocean2_include_inv_phases("") is True
+    assert excluded_keys_for_serial("") == frozenset()
 
 
 def test_only_the_heating_rod_power_sensors_write_on_report() -> None:
