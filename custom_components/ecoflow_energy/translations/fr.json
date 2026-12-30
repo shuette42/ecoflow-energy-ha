@@ -6,6 +6,9 @@
         "description": "Choisissez comment vous connecter à vos appareils EcoFlow.\n\n**Standard** - EcoFlow IoT API officielle. Prise en charge par EcoFlow. Mises à jour toutes les 10 à 30 secondes. Nécessite des clés Developer API.\n\n**Enhanced** - Connexion en temps réel développée par la communauté. Mises à jour toutes les 3 secondes environ. Nécessite vos identifiants de l'application EcoFlow. Non officielle - à utiliser à vos risques et périls.\n\n**Local** - Connexion Modbus/TCP directe à un PowerOcean de votre réseau. Ni cloud ni compte nécessaires. Mises à jour toutes les 2 secondes environ. Affiche les valeurs et peut modifier deux réglages (réserve de secours et luminosité du voyant). Seul le PowerOcean triphasé est pris en charge. Modbus doit d'abord être activé pour votre appareil par le support EcoFlow.",
         "data": {
           "mode": "Mode de connexion"
+        },
+        "data_description": {
+          "mode": "Comment Home Assistant se connecte à vos appareils EcoFlow."
         }
       },
       "developer": {
@@ -14,6 +17,10 @@
         "data": {
           "access_key": "Clé d'accès",
           "secret_key": "Clé secrète"
+        },
+        "data_description": {
+          "access_key": "Clé d'accès issue de votre compte sur l'EcoFlow Developer Portal.",
+          "secret_key": "Clé secrète associée à la clé d'accès ci-dessus."
         }
       },
       "app_credentials": {
@@ -22,6 +29,10 @@
         "data": {
           "email": "Courriel",
           "password": "Mot de passe"
+        },
+        "data_description": {
+          "email": "Adresse courriel de votre compte de l'application EcoFlow.",
+          "password": "Mot de passe de votre compte de l'application EcoFlow."
         }
       },
       "local": {
@@ -43,6 +54,9 @@
         "description": "Sélectionnez les appareils EcoFlow que vous souhaitez ajouter à Home Assistant.\n\nUn appareil marqué \"not supported yet\" n'a pas d'analyseur ici, il ne produira donc que deux capteurs de diagnostic. L'ajouter vaut quand même la peine, car c'est à partir d'un téléchargement des diagnostics de cet appareil, joint à une issue GitHub, que la prise en charge d'un nouveau modèle est construite. Votre téléchargement des diagnostics contient déjà les données brutes qu'un tel appareil envoie, il n'y a donc rien à activer au préalable.",
         "data": {
           "devices": "Appareils"
+        },
+        "data_description": {
+          "devices": "Sélectionnez les appareils que cette entrée doit lire."
         }
       },
       "reauth_confirm": {
@@ -51,6 +65,10 @@
         "data": {
           "access_key": "Clé d'accès",
           "secret_key": "Clé secrète"
+        },
+        "data_description": {
+          "access_key": "Clé d'accès issue de votre compte sur l'EcoFlow Developer Portal.",
+          "secret_key": "Clé secrète associée à la clé d'accès ci-dessus."
         }
       },
       "reauth_enhanced": {
@@ -59,6 +77,10 @@
         "data": {
           "email": "Courriel",
           "password": "Mot de passe"
+        },
+        "data_description": {
+          "email": "Adresse courriel de votre compte de l'application EcoFlow.",
+          "password": "Mot de passe de votre compte de l'application EcoFlow."
         }
       },
       "reauth_app": {
@@ -67,6 +89,10 @@
         "data": {
           "email": "Courriel",
           "password": "Mot de passe"
+        },
+        "data_description": {
+          "email": "Adresse courriel de votre compte de l'application EcoFlow.",
+          "password": "Mot de passe de votre compte de l'application EcoFlow."
         }
       },
       "reconfigure_app": {
@@ -75,6 +101,10 @@
         "data": {
           "email": "Courriel",
           "password": "Mot de passe"
+        },
+        "data_description": {
+          "email": "Adresse courriel de votre compte de l'application EcoFlow.",
+          "password": "Mot de passe de votre compte de l'application EcoFlow."
         }
       },
       "reconfigure_confirm": {
@@ -83,6 +113,10 @@
         "data": {
           "access_key": "Clé d'accès",
           "secret_key": "Clé secrète"
+        },
+        "data_description": {
+          "access_key": "Clé d'accès issue de votre compte sur l'EcoFlow Developer Portal.",
+          "secret_key": "Clé secrète associée à la clé d'accès ci-dessus."
         }
       },
       "reconfigure_enhanced": {
@@ -91,6 +125,10 @@
         "data": {
           "email": "Courriel",
           "password": "Mot de passe"
+        },
+        "data_description": {
+          "email": "Adresse courriel de votre compte de l'application EcoFlow.",
+          "password": "Mot de passe de votre compte de l'application EcoFlow."
         }
       },
       "reconfigure_menu": {
@@ -110,6 +148,11 @@
           "host": "Hôte",
           "port": "Port",
           "unit_id": "ID d'unité"
+        },
+        "data_description": {
+          "host": "Nom DNS (ou adresse) du PowerOcean sur votre réseau.",
+          "port": "Port Modbus/TCP de l'appareil. 502, sauf si votre appareil en utilise un autre.",
+          "unit_id": "ID d'unité Modbus de l'appareil. 1, sauf s'il a été modifié."
         }
       },
       "devices_app": {
@@ -117,6 +160,9 @@
         "description": "Sélectionnez les appareils EcoFlow que vous souhaitez ajouter à Home Assistant.\n\nUn appareil marqué \"not supported yet\" n'a pas d'analyseur ici, il ne produira donc que deux capteurs de diagnostic. L'ajouter vaut quand même la peine, car c'est à partir d'un téléchargement des diagnostics de cet appareil, joint à une issue GitHub, que la prise en charge d'un nouveau modèle est construite. Activez d'abord l'enregistrement des données de diagnostic dans les options de l'intégration, puis téléchargez, car avec la connexion par compte, le téléchargement ne contient pas ces données brutes par lui-même.",
         "data": {
           "devices": "Appareils"
+        },
+        "data_description": {
+          "devices": "Sélectionnez les appareils que cette entrée doit lire."
         }
       }
     },
@@ -156,6 +202,7 @@
           "powerpulse_vehicle_energy": "Suivre l'énergie des charges PowerPulse terminées par véhicule"
         },
         "data_description": {
+          "mode": "Comment Home Assistant se connecte à vos appareils EcoFlow.",
           "devices": "C'est la sélection d'un appareil qui amène cette intégration à le lire. Un appareil marqué \"not supported yet\" n'a pas d'analyseur ici, il produit donc deux capteurs de diagnostic et rien d'autre. Le laisser sélectionné vaut quand même la peine, car c'est à partir d'un téléchargement des diagnostics de cet appareil, joint à une issue GitHub, que la prise en charge d'un nouveau modèle est construite. Votre téléchargement des diagnostics contient déjà les données brutes qu'un tel appareil envoie, il n'y a donc rien à activer au préalable.",
           "raw_capture": "Conserve une plus grande part des messages bruts envoyés par vos appareils, enregistre tout appareil que cette intégration ne prend pas encore en charge, et enregistre les réglages que l'application EcoFlow écrit sur vos appareils tant que l'enregistrement est actif. C'est ainsi qu'une commande est construite pour un modèle que personne ici ne possède : modifier une fois le réglage dans l'application, avec cette option activée, montre ce que l'appareil accepte. À n'activer que si cela a été demandé dans une issue GitHub, car les données ne sont utiles que jointes à un téléchargement des diagnostics. Rien n'est jamais envoyé à vos appareils, et l'enregistrement s'arrête de lui-même après 24 heures.",
           "powerpulse_vehicle_energy": "Lit les sessions de charge terminées depuis votre compte EcoFlow environ toutes les 5 minutes et en conserve un enregistrement local dans Home Assistant. L'enregistrement est supprimé lorsque vous supprimez l'intégration."
@@ -167,6 +214,10 @@
         "data": {
           "access_key": "Clé d'accès",
           "secret_key": "Clé secrète"
+        },
+        "data_description": {
+          "access_key": "Clé d'accès issue de votre compte sur l'EcoFlow Developer Portal.",
+          "secret_key": "Clé secrète associée à la clé d'accès ci-dessus."
         }
       },
       "enhanced": {
@@ -175,6 +226,10 @@
         "data": {
           "email": "Courriel",
           "password": "Mot de passe"
+        },
+        "data_description": {
+          "email": "Adresse courriel de votre compte de l'application EcoFlow.",
+          "password": "Mot de passe de votre compte de l'application EcoFlow."
         }
       },
       "init_app": {
@@ -187,6 +242,7 @@
           "powerpulse_vehicle_energy": "Suivre l'énergie des charges PowerPulse terminées par véhicule"
         },
         "data_description": {
+          "mode": "Comment Home Assistant se connecte à vos appareils EcoFlow.",
           "devices": "C'est la sélection d'un appareil qui amène cette intégration à le lire. Un appareil marqué \"not supported yet\" n'a pas d'analyseur ici, il produit donc deux capteurs de diagnostic et rien d'autre. Le laisser sélectionné vaut quand même la peine, car c'est à partir d'un téléchargement des diagnostics de cet appareil, joint à une issue GitHub, que la prise en charge d'un nouveau modèle est construite. Activez d'abord l'enregistrement des données de diagnostic ci-dessous, puis téléchargez, car avec la connexion par compte, le téléchargement ne contient pas ces données brutes par lui-même.",
           "raw_capture": "Conserve une plus grande part des messages bruts envoyés par vos appareils, enregistre tout appareil que cette intégration ne prend pas encore en charge, et enregistre les réglages que l'application EcoFlow écrit sur vos appareils tant que l'enregistrement est actif. C'est ainsi qu'une commande est construite pour un modèle que personne ici ne possède : modifier une fois le réglage dans l'application, avec cette option activée, montre ce que l'appareil accepte. À n'activer que si cela a été demandé dans une issue GitHub, car les données ne sont utiles que jointes à un téléchargement des diagnostics. Rien n'est jamais envoyé à vos appareils, et l'enregistrement s'arrête de lui-même après 24 heures.",
           "powerpulse_vehicle_energy": "Lit les sessions de charge terminées depuis votre compte EcoFlow environ toutes les 5 minutes et en conserve un enregistrement local dans Home Assistant. L'enregistrement est supprimé lorsque vous supprimez l'intégration."
@@ -4174,9 +4230,31 @@
       "ev_stop_charging": {
         "name": "Arrêter la charge de la wallbox"
       }
+    },
+    "climate": {
+      "wave3": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Aucun",
+              "normal": "Normal",
+              "max": "Max",
+              "sleep": "Nuit",
+              "eco": "Éco"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {
+    "connection_mode": {
+      "options": {
+        "standard": "Standard - API EcoFlow officielle",
+        "enhanced": "Enhanced - Temps réel (~3 s)",
+        "local": "Local - PowerOcean triphasé via Modbus/TCP"
+      }
+    },
     "fault_code": {
       "options": {
         "100": "Power outage",
@@ -4430,6 +4508,39 @@
     },
     "smart_panel_40_write_not_confirmed": {
       "message": "Le tableau n'a pas confirmé le nouvel état du circuit dans le délai imparti. L'interrupteur reflète l'état rapporté par le tableau."
+    },
+    "local_heartbeat_not_acknowledged": {
+      "message": "L'appareil n'a pas acquitté le signal de contrôle : {error}"
+    },
+    "local_register_write_failed": {
+      "message": "L'appareil n'a pas accepté {key} = {value} : {error}"
+    },
+    "local_register_unusable_readback": {
+      "message": "L'appareil n'a renvoyé aucune valeur exploitable pour {key}."
+    },
+    "local_register_mismatch": {
+      "message": "L'appareil indique {key} = {held} après écriture de {value}."
+    },
+    "local_device_not_reachable": {
+      "message": "L'appareil Modbus local {device} est injoignable : {error}"
+    },
+    "local_entry_needs_single_device": {
+      "message": "Une entrée Modbus locale nécessite exactement un appareil."
+    },
+    "local_shared_modbus_conflict": {
+      "message": "La connexion Modbus partagée gère déjà cet appareil avec d'autres paramètres de liaison (la chaîne d'hôte ou le port diffèrent de l'autre intégration)."
+    },
+    "cloud_not_reachable": {
+      "message": "Le cloud EcoFlow est injoignable pour {device}."
+    },
+    "charging_history_load_failed": {
+      "message": "Impossible de charger le journal de l'historique de charge ; les données enregistrées restent inchangées."
+    },
+    "charging_history_save_failed": {
+      "message": "Impossible d'enregistrer l'historique des charges terminées."
+    },
+    "invalid_select_option": {
+      "message": "L'option {option} n'est pas valide pour {entity}."
     }
   }
 }

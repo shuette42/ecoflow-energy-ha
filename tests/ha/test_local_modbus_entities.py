@@ -1005,3 +1005,47 @@ async def test_discharge_blocked_by_reserve_compares_soc_with_the_reserve(
     assert state is not None
     assert state.attributes["discharge_blocked_by_reserve"] is blocked
     await _unload(hass, entry)
+
+
+async def test_local_service_validation_error_vs_runtime_error_boundary(
+    hass: HomeAssistant,
+) -> None:
+    """Invalid inputs raise ServiceValidationError; runtime errors do not."""
+    from homeassistant.exceptions import ServiceValidationError
+
+    from custom_components.ecoflow_energy.const import POWEROCEANLOCALONLY_SELECTS
+    from custom_components.ecoflow_energy.select import EcoFlowLocalBatteryModeSelect
+
+    entry, _stub, coordinator = await _setup_local(hass)
+
+    # Out-of-range setpoint is a caller input error -> ServiceValidationError.
+    with pytest.raises(ServiceValidationError) as excinfo:
+        await coordinator.async_set_battery_setpoint(25)
+    assert excinfo.value.translation_key == "battery_setpoint_out_of_range"
+
+    # Control switch off is a runtime precondition -> plain HomeAssistantError.
+    with pytest.raises(HomeAssistantError) as runtime_exc:
+        await coordinator.async_set_battery_setpoint(500)
+    assert not isinstance(runtime_exc.value, ServiceValidationError)
+    assert runtime_exc.value.translation_key == "battery_control_needs_modbus_control"
+
+    # Invalid local battery mode raises ServiceValidationError (with/without entity_id).
+    defn = POWEROCEANLOCALONLY_SELECTS[0]
+    unregistered = EcoFlowLocalBatteryModeSelect(coordinator, defn)
+    with pytest.raises(ServiceValidationError) as sel_exc:
+        await unregistered.async_select_option("bogus")
+    assert sel_exc.value.translation_key == "invalid_select_option"
+    assert sel_exc.value.translation_placeholders == {
+        "option": "bogus",
+        "entity": defn.key,
+    }
+
+    unregistered.entity_id = "select.powerocean_battery_mode"
+    with pytest.raises(ServiceValidationError) as sel_exc_reg:
+        await unregistered.async_select_option("bogus")
+    assert sel_exc_reg.value.translation_placeholders == {
+        "option": "bogus",
+        "entity": "select.powerocean_battery_mode",
+    }
+
+    await _unload(hass, entry)

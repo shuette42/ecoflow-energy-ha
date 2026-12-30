@@ -6,6 +6,9 @@
         "description": "Scegli come connetterti ai tuoi dispositivi EcoFlow.\n\n**Standard** - API IoT EcoFlow ufficiale. Supportata da EcoFlow. Aggiornamenti ogni 10-30 secondi. Richiede le chiavi API Developer.\n\n**Enhanced** - Connessione in tempo reale sviluppata dalla community. Aggiornamenti ogni ~3 secondi. Richiede l'accesso con il tuo account dell'app EcoFlow. Non ufficiale - da usare a tuo rischio.\n\n**Local** - Connessione diretta Modbus/TCP a un PowerOcean nella tua rete. Nessun cloud e nessun account necessario. Aggiornamenti ogni ~2 secondi. Mostra i valori e può cambiare due impostazioni (Riserva di backup e Luminosità indicatore). È supportato solo il PowerOcean trifase. Modbus deve prima essere abilitato per il tuo dispositivo dall'assistenza EcoFlow.",
         "data": {
           "mode": "Modalità di connessione"
+        },
+        "data_description": {
+          "mode": "Come Home Assistant si connette ai tuoi dispositivi EcoFlow."
         }
       },
       "developer": {
@@ -14,6 +17,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key del tuo account sull'EcoFlow Developer Portal.",
+          "secret_key": "Secret Key associata alla Access Key sopra."
         }
       },
       "app_credentials": {
@@ -22,6 +29,10 @@
         "data": {
           "email": "E-mail",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Indirizzo e-mail del tuo account dell'app EcoFlow.",
+          "password": "Password del tuo account dell'app EcoFlow."
         }
       },
       "local": {
@@ -43,6 +54,9 @@
         "description": "Seleziona i dispositivi EcoFlow che vuoi aggiungere a Home Assistant.\n\nUn dispositivo contrassegnato \"not supported yet\" non ha ancora un parser qui, quindi produrrà solo due sensori diagnostici. Vale comunque la pena aggiungerlo, perché è da un download della diagnostica di quel dispositivo, allegato a una segnalazione su GitHub, che nasce il supporto per un nuovo modello. Il tuo download della diagnostica contiene già i dati grezzi che un dispositivo del genere invia, quindi non serve attivare nulla prima.",
         "data": {
           "devices": "Dispositivi"
+        },
+        "data_description": {
+          "devices": "Seleziona i dispositivi che questa voce deve leggere."
         }
       },
       "reauth_confirm": {
@@ -51,6 +65,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key del tuo account sull'EcoFlow Developer Portal.",
+          "secret_key": "Secret Key associata alla Access Key sopra."
         }
       },
       "reauth_enhanced": {
@@ -59,6 +77,10 @@
         "data": {
           "email": "E-mail",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Indirizzo e-mail del tuo account dell'app EcoFlow.",
+          "password": "Password del tuo account dell'app EcoFlow."
         }
       },
       "reauth_app": {
@@ -67,6 +89,10 @@
         "data": {
           "email": "E-mail",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Indirizzo e-mail del tuo account dell'app EcoFlow.",
+          "password": "Password del tuo account dell'app EcoFlow."
         }
       },
       "reconfigure_app": {
@@ -75,6 +101,10 @@
         "data": {
           "email": "E-mail",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Indirizzo e-mail del tuo account dell'app EcoFlow.",
+          "password": "Password del tuo account dell'app EcoFlow."
         }
       },
       "reconfigure_confirm": {
@@ -83,6 +113,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key del tuo account sull'EcoFlow Developer Portal.",
+          "secret_key": "Secret Key associata alla Access Key sopra."
         }
       },
       "reconfigure_enhanced": {
@@ -91,6 +125,10 @@
         "data": {
           "email": "E-mail",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Indirizzo e-mail del tuo account dell'app EcoFlow.",
+          "password": "Password del tuo account dell'app EcoFlow."
         }
       },
       "reconfigure_menu": {
@@ -110,6 +148,11 @@
           "host": "Host",
           "port": "Porta",
           "unit_id": "ID unità"
+        },
+        "data_description": {
+          "host": "Nome DNS (o indirizzo) del PowerOcean nella tua rete.",
+          "port": "Porta Modbus/TCP del dispositivo. 502, a meno che il tuo dispositivo ne usi un'altra.",
+          "unit_id": "ID unità Modbus del dispositivo. 1, a meno che non sia stato modificato."
         }
       },
       "devices_app": {
@@ -117,6 +160,9 @@
         "description": "Seleziona i dispositivi EcoFlow che vuoi aggiungere a Home Assistant.\n\nUn dispositivo contrassegnato \"not supported yet\" non ha ancora un parser qui, quindi produrrà solo due sensori diagnostici. Vale comunque la pena aggiungerlo, perché è da un download della diagnostica di quel dispositivo, allegato a una segnalazione su GitHub, che nasce il supporto per un nuovo modello. Attiva prima la registrazione dei dati diagnostici nelle opzioni dell'integrazione e scarica dopo, perché con l'accesso tramite account il download non contiene da solo quei dati grezzi.",
         "data": {
           "devices": "Dispositivi"
+        },
+        "data_description": {
+          "devices": "Seleziona i dispositivi che questa voce deve leggere."
         }
       }
     },
@@ -156,6 +202,7 @@
           "powerpulse_vehicle_energy": "Registra l'energia delle ricariche PowerPulse completate per veicolo"
         },
         "data_description": {
+          "mode": "Come Home Assistant si connette ai tuoi dispositivi EcoFlow.",
           "devices": "Selezionare un dispositivo è ciò che fa sì che questa integrazione lo legga. Un dispositivo contrassegnato \"not supported yet\" non ha ancora un parser qui, quindi produce due sensori diagnostici e nient'altro. Vale comunque la pena lasciarlo selezionato, perché è da un download della diagnostica di quel dispositivo, allegato a una segnalazione su GitHub, che nasce il supporto per un nuovo modello. Il tuo download della diagnostica contiene già i dati grezzi che un dispositivo del genere invia, quindi non serve attivare nulla prima.",
           "raw_capture": "Conserva una parte maggiore dei messaggi grezzi inviati dai tuoi dispositivi, registra ogni dispositivo che questa integrazione non supporta ancora e registra le impostazioni che l'app EcoFlow scrive sui tuoi dispositivi mentre è attiva. Quest'ultima è la strada per costruire un controllo per un modello che qui nessuno possiede: cambiare una volta l'impostazione nell'app, con questa opzione attiva, mostra cosa accetta il dispositivo. Vale la pena attivarla solo se è stata richiesta in una segnalazione su GitHub, perché i dati sono utili solo allegati a un download della diagnostica. Non viene mai inviato nulla ai tuoi dispositivi e la registrazione si interrompe da sola dopo 24 ore.",
           "powerpulse_vehicle_energy": "Legge le sessioni di ricarica completate dal tuo account EcoFlow circa ogni 5 minuti e ne conserva un registro locale in Home Assistant. Il registro viene rimosso quando elimini l'integrazione."
@@ -167,6 +214,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key del tuo account sull'EcoFlow Developer Portal.",
+          "secret_key": "Secret Key associata alla Access Key sopra."
         }
       },
       "enhanced": {
@@ -175,6 +226,10 @@
         "data": {
           "email": "E-mail",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Indirizzo e-mail del tuo account dell'app EcoFlow.",
+          "password": "Password del tuo account dell'app EcoFlow."
         }
       },
       "init_app": {
@@ -187,6 +242,7 @@
           "powerpulse_vehicle_energy": "Registra l'energia delle ricariche PowerPulse completate per veicolo"
         },
         "data_description": {
+          "mode": "Come Home Assistant si connette ai tuoi dispositivi EcoFlow.",
           "devices": "Selezionare un dispositivo è ciò che fa sì che questa integrazione lo legga. Un dispositivo contrassegnato \"not supported yet\" non ha ancora un parser qui, quindi produce due sensori diagnostici e nient'altro. Vale comunque la pena lasciarlo selezionato, perché è da un download della diagnostica di quel dispositivo, allegato a una segnalazione su GitHub, che nasce il supporto per un nuovo modello. Attiva prima la registrazione dei dati diagnostici qui sotto e scarica dopo, perché con l'accesso tramite account il download non contiene da solo quei dati grezzi.",
           "raw_capture": "Conserva una parte maggiore dei messaggi grezzi inviati dai tuoi dispositivi, registra ogni dispositivo che questa integrazione non supporta ancora e registra le impostazioni che l'app EcoFlow scrive sui tuoi dispositivi mentre è attiva. Quest'ultima è la strada per costruire un controllo per un modello che qui nessuno possiede: cambiare una volta l'impostazione nell'app, con questa opzione attiva, mostra cosa accetta il dispositivo. Vale la pena attivarla solo se è stata richiesta in una segnalazione su GitHub, perché i dati sono utili solo allegati a un download della diagnostica. Non viene mai inviato nulla ai tuoi dispositivi e la registrazione si interrompe da sola dopo 24 ore.",
           "powerpulse_vehicle_energy": "Legge le sessioni di ricarica completate dal tuo account EcoFlow circa ogni 5 minuti e ne conserva un registro locale in Home Assistant. Il registro viene rimosso quando elimini l'integrazione."
@@ -4174,9 +4230,31 @@
       "ev_stop_charging": {
         "name": "Interrompi ricarica wallbox"
       }
+    },
+    "climate": {
+      "wave3": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Nessuna",
+              "normal": "Normale",
+              "max": "Max",
+              "sleep": "Notte",
+              "eco": "Eco"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {
+    "connection_mode": {
+      "options": {
+        "standard": "Standard - API EcoFlow ufficiale",
+        "enhanced": "Enhanced - Tempo reale (~3 s)",
+        "local": "Locale - PowerOcean trifase via Modbus/TCP"
+      }
+    },
     "fault_code": {
       "options": {
         "100": "Power outage",
@@ -4430,6 +4508,39 @@
     },
     "smart_panel_40_write_not_confirmed": {
       "message": "Il quadro non ha confermato il nuovo stato del circuito entro il tempo consentito. L'interruttore riflette lo stato segnalato dal quadro."
+    },
+    "local_heartbeat_not_acknowledged": {
+      "message": "Il dispositivo non ha confermato l'heartbeat di controllo: {error}"
+    },
+    "local_register_write_failed": {
+      "message": "Il dispositivo non ha accettato {key} = {value}: {error}"
+    },
+    "local_register_unusable_readback": {
+      "message": "Il dispositivo non ha restituito alcun valore utilizzabile per {key}."
+    },
+    "local_register_mismatch": {
+      "message": "Il dispositivo segnala {key} = {held} dopo aver scritto {value}."
+    },
+    "local_device_not_reachable": {
+      "message": "Il dispositivo Modbus locale {device} non è raggiungibile: {error}"
+    },
+    "local_entry_needs_single_device": {
+      "message": "Una voce Modbus locale richiede esattamente un dispositivo."
+    },
+    "local_shared_modbus_conflict": {
+      "message": "La connessione Modbus condivisa gestisce già questo dispositivo con impostazioni di collegamento diverse (stringa host o porta differiscono dall'altra integrazione)."
+    },
+    "cloud_not_reachable": {
+      "message": "Il cloud EcoFlow non è raggiungibile per {device}."
+    },
+    "charging_history_load_failed": {
+      "message": "Impossibile caricare il registro della cronologia di ricarica; i dati salvati rimangono invariati."
+    },
+    "charging_history_save_failed": {
+      "message": "Impossibile salvare la cronologia delle ricariche completate."
+    },
+    "invalid_select_option": {
+      "message": "L'opzione {option} non è valida per {entity}."
     }
   }
 }

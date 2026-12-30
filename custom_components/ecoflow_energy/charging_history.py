@@ -95,7 +95,8 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             await self.async_restore()
             if self._restore_failed:
                 raise UpdateFailed(
-                    "Charging ledger could not be loaded; preserving store"
+                    translation_domain=DOMAIN,
+                    translation_key="charging_history_load_failed",
                 )
         try:
             # The per-fetch timeout lives in the client, around the network
@@ -127,7 +128,10 @@ class ChargingHistoryCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             self._mark_unavailable("Could not read completed charging history")
             return self.data
         except (OSError, HomeAssistantError) as err:
-            raise UpdateFailed("Could not persist completed charging history") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="charging_history_save_failed",
+            ) from err
 
     def _mark_available(self) -> None:
         """Say once that a failed read recovered, so the earlier warning has an end."""

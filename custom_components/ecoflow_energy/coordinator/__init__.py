@@ -8,6 +8,7 @@ import time  # noqa: F401
 from .core import DeviceSnapshot, EcoFlowDeviceCoordinator
 from .set_commands import (
     DeviceValueNotReported,
+    DeviceWriteRefused,
     ScheduleTaskConflict,
     StreamNotMainUnit,
     StreamOnceTaskDatePassed,
@@ -17,6 +18,7 @@ from .set_commands import (
 __all__ = [
     "DeviceSnapshot",
     "DeviceValueNotReported",
+    "DeviceWriteRefused",
     "EcoFlowDeviceCoordinator",
     "ScheduleTaskConflict",
     "StreamNotMainUnit",

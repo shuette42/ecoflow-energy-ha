@@ -533,11 +533,25 @@ class TestLanguageConsistency:
 
 STRINGS_PATH = Path("custom_components/ecoflow_energy/strings.json")
 ENTITY_PATH = Path("custom_components/ecoflow_energy/entity.py")
-# The wallbox start/stop command raises its own errors from the coordinator
-# rather than from an entity (ADR-009); the gate reads that file too.
+SELECT_PATH = Path("custom_components/ecoflow_energy/select.py")
+INIT_PATH = Path("custom_components/ecoflow_energy/__init__.py")
+CHARGING_HISTORY_PATH = Path("custom_components/ecoflow_energy/charging_history.py")
 SET_COMMANDS_PATH = Path("custom_components/ecoflow_energy/coordinator/set_commands.py")
-RAISING_PATHS = (ENTITY_PATH, SET_COMMANDS_PATH)
+LOCAL_MODBUS_PATH = Path("custom_components/ecoflow_energy/coordinator/local_modbus.py")
+SETUP_PATH = Path("custom_components/ecoflow_energy/coordinator/setup.py")
+CLIMATE_PATH = Path("custom_components/ecoflow_energy/climate.py")
 INTEGRATION_DIR = Path("custom_components/ecoflow_energy")
+
+TRANSLATED_EXCEPTION_CLASSES = frozenset(
+    {
+        "HomeAssistantError",
+        "ServiceValidationError",
+        "ConfigEntryError",
+        "ConfigEntryNotReady",
+        "UpdateFailed",
+        "_UpdateFailedUnreachable",
+    }
+)
 
 # The source file and every rendered language, for tests about the text itself.
 ALL_PATHS = [STRINGS_PATH, *TRANSLATION_FILES.values()]
@@ -549,11 +563,10 @@ def _lang_of(path: Path) -> str:
 
 
 def _raised_translation_keys() -> set[str]:
-    """Collect translation_key values passed to HomeAssistantError."""
+    """Collect translation_key values passed to translated HA exceptions."""
     keys: set[str] = set()
-    for path in RAISING_PATHS:
-        keys |= _raised_translation_keys_in(path)
     for path in _integration_sources():
+        keys |= _raised_translation_keys_in(path)
         keys |= _helper_translation_keys_in(path)
     return keys
 
@@ -607,31 +620,57 @@ def _helper_translation_keys_in(path: Path) -> set[str]:
     return _helper_calls_in_source(path.read_text())[0]
 
 
-def _raised_translation_keys_in(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text())
+def _exception_calls_in_source(source: str) -> tuple[set[str], list[int]]:
+    """Return literal translation keys and untranslated HA exception call lines."""
+    tree = ast.parse(source)
     keys: set[str] = set()
+    untranslated_lines: list[int] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
-        if name != "HomeAssistantError":
+        if name not in TRANSLATED_EXCEPTION_CLASSES:
             continue
-        for kw in node.keywords:
-            if kw.arg == "translation_key":
-                value = _get_string_value(kw.value)
-                if value:
-                    keys.add(value)
-    return keys
+        tk_kw = next((kw for kw in node.keywords if kw.arg == "translation_key"), None)
+        if node.args or tk_kw is None:
+            untranslated_lines.append(node.lineno)
+            continue
+        literal = _literal_strings(tk_kw.value)
+        if literal:
+            keys |= literal
+    return keys, untranslated_lines
+
+
+def _raised_translation_keys_in(path: Path) -> set[str]:
+    return _exception_calls_in_source(path.read_text())[0]
 
 
 class TestExceptionTranslations:
     """A raised error the user cannot read is as silent as no error at all."""
 
-    def test_the_gate_reads_both_raising_files(self):
-        """Positive control: a file the walker cannot read would make the
-        set below empty for that file and the message check vacuous."""
-        assert _raised_translation_keys_in(ENTITY_PATH)
+    def test_the_gate_reads_all_raising_files(self):
+        """Positive control: a file or exception class the walker misses would
+        drop its keys from the message check silently."""
+        assert "set_value_rejected" in _raised_translation_keys_in(ENTITY_PATH)
+        assert "invalid_select_option" in _raised_translation_keys_in(SELECT_PATH)
+        assert {
+            "local_entry_needs_single_device",
+            "local_shared_modbus_conflict",
+        } <= _raised_translation_keys_in(INIT_PATH)
+        assert {
+            "charging_history_load_failed",
+            "charging_history_save_failed",
+        } <= _raised_translation_keys_in(CHARGING_HISTORY_PATH)
+        assert "cloud_not_reachable" in _raised_translation_keys_in(SETUP_PATH)
+        assert {
+            "local_heartbeat_not_acknowledged",
+            "local_register_write_failed",
+            "local_register_unusable_readback",
+            "local_register_mismatch",
+            "local_device_not_reachable",
+            "battery_setpoint_out_of_range",
+        } <= _raised_translation_keys_in(LOCAL_MODBUS_PATH)
         wallbox_keys = _raised_translation_keys_in(SET_COMMANDS_PATH)
         assert {
             "powerpulse_action_in_progress",
@@ -642,7 +681,38 @@ class TestExceptionTranslations:
             "powerpulse_own_channel_offline",
             "powerpulse_sibling_missing",
             "powerpulse_sibling_offline",
+            "powerpulse_max_current_range",
+            "powerpulse_charge_mode_unknown",
+            "powerglow_target_power_range",
+            "powerglow_target_temp_range",
         } <= wallbox_keys
+
+    def test_every_ha_exception_call_is_translated(self):
+        """Every HA exception call uses translation_key= and no positional text."""
+        untranslated: dict[str, list[int]] = {}
+        for path in _integration_sources():
+            _, bad = _exception_calls_in_source(path.read_text())
+            if bad:
+                untranslated[path.name] = bad
+        assert not untranslated, (
+            f"Untranslated HA exception calls (positional arg or missing "
+            f"translation_key): {untranslated}"
+        )
+
+    def test_exception_call_gate_catches_plain_text_and_missing_key(self):
+        """Negative control: plain-text and missing-key exception calls must fail."""
+        keys, untranslated = _exception_calls_in_source(
+            "HomeAssistantError('plain text')\n"
+            "ServiceValidationError('raw', translation_domain=DOMAIN,\n"
+            "    translation_key='x')\n"
+            "UpdateFailed('raw error')\n"
+            "ConfigEntryError()\n"
+            "ServiceValidationError(\n"
+            "    translation_domain=DOMAIN, translation_key='a' if x else 'b'\n"
+            ")\n"
+        )
+        assert untranslated == [1, 2, 4, 5]
+        assert keys == {"a", "b"}
 
     def test_the_gate_reads_keys_passed_through_the_partner_helper(self):
         """Positive control: the two keys #631 added reach the helper as a
@@ -1277,3 +1347,83 @@ class TestIssueTranslations:
                 assert lang_texts[field] != en_text, (
                     f"{lang}.json: issues.{key}.{field} still carries English text"
                 )
+
+
+def _climate_preset_modes() -> set[str]:
+    """Read PRESET_MODES literal from climate.py without importing HA."""
+    tree = ast.parse(CLIMATE_PATH.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "PRESET_MODES"
+                    and isinstance(node.value, (ast.List, ast.Tuple))
+                ):
+                    return {
+                        elt.value
+                        for elt in node.value.elts
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    }
+    raise AssertionError("PRESET_MODES not found in climate.py")
+
+
+class TestClimateAndSelectorTranslations:
+    """WAVE 3 climate preset labels, mode selector options, and field help texts."""
+
+    @pytest.mark.parametrize("path", ALL_PATHS, ids=lambda p: p.name)
+    def test_wave3_climate_presets_match_and_omit_name(self, path: Path) -> None:
+        data = _load_translations(path)
+        wave3 = data["entity"]["climate"]["wave3"]
+        # ADR-021 D-C2: EcoFlowWave3Climate keeps _attr_name = None so HA uses
+        # the device name; a "name" entry here must stay absent.
+        assert "name" not in wave3
+        presets = wave3["state_attributes"]["preset_mode"]["state"]
+        assert set(presets) == _climate_preset_modes()
+        submode_states = data["entity"]["select"]["operating_submode"]["state"]
+        assert presets == submode_states
+        for val in presets.values():
+            assert isinstance(val, str) and val.strip()
+            assert "\u2014" not in val
+
+    @pytest.mark.parametrize("path", ALL_PATHS, ids=lambda p: p.name)
+    def test_connection_mode_selector_options(self, path: Path) -> None:
+        data = _load_translations(path)
+        options = data["selector"]["connection_mode"]["options"]
+        assert set(options) == {"standard", "enhanced", "local"}
+        for val in options.values():
+            assert isinstance(val, str) and val.strip()
+            assert "\u2014" not in val
+
+    @pytest.mark.parametrize("path", ALL_PATHS, ids=lambda p: p.name)
+    def test_all_flow_steps_have_matching_data_descriptions(self, path: Path) -> None:
+        data = _load_translations(path)
+        for section in ("config", "options"):
+            for step_id, step in data[section]["step"].items():
+                fields = step.get("data")
+                if not fields:
+                    continue
+                descriptions = step.get("data_description", {})
+                assert set(descriptions) == set(fields), (
+                    f"{path.name}: {section}.step.{step_id} data_description keys "
+                    f"{set(descriptions)} != data keys {set(fields)}"
+                )
+                for field_key, text in descriptions.items():
+                    assert isinstance(text, str) and text.strip(), (
+                        f"{path.name}: {section}.step.{step_id}"
+                        f".data_description.{field_key} empty"
+                    )
+                    assert "\u2014" not in text
+
+    def test_german_flow_steps_use_informal_du_register(self) -> None:
+        de_steps = _load_translations(DE_PATH)["config"]["step"]
+        for step_id in (
+            "reauth_confirm",
+            "reauth_enhanced",
+            "reconfigure_confirm",
+            "reconfigure_enhanced",
+        ):
+            desc = de_steps[step_id]["description"]
+            assert "Geben Sie" not in desc
+            assert "Ihre " not in desc
+            assert "Ihren " not in desc

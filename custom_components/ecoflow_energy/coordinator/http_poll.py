@@ -102,7 +102,16 @@ class HttpPollMixin(_Base):
                 self._consecutive_http_failures >= 3
                 and self._mqtt_data_age() > STANDARD_MQTT_AVAILABILITY_WINDOW_S
             ):
-                self._device_available = False
+                if self._device_available:
+                    self._device_available = False
+                    _LOGGER.info(
+                        "Device %s is unavailable (no usable quota data)",
+                        self.device_tag,
+                    )
+                    self._log_event(
+                        "http_unavailable",
+                        f"failures={self._consecutive_http_failures}",
+                    )
                 self._snapshot = DeviceSnapshot(
                     data={},
                     captured_at=self._snapshot.captured_at,
@@ -165,7 +174,14 @@ class HttpPollMixin(_Base):
 
         self._consecutive_http_failures = 0
         self._consecutive_http_refusals = 0
+        was_available = self._device_available
         self._device_available = True
+        if not was_available:
+            _LOGGER.info(
+                "Device %s is available again",
+                self.device_tag,
+            )
+            self._log_event("http_recovered", "http_poll")
         self._log_event("http_ok", f"keys={len(raw)}")
 
         # Firmware, before any device-specific parsing: the quota is the only

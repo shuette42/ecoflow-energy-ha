@@ -75,6 +75,7 @@ from .const import (
 )
 from .coordinator import (
     DeviceValueNotReported,
+    DeviceWriteRefused,
     EcoFlowDeviceCoordinator,
     StreamNotMainUnit,
     StreamOnceTaskDatePassed,
@@ -90,6 +91,7 @@ from .entity import (
     EcoFlowWriteGateMixin,
     as_known_int,
     label_placeholders,
+    raise_set_device_refused,
     raise_set_failed,
     raise_set_gone,
     raise_set_not_main_unit,
@@ -103,6 +105,8 @@ from .entity import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 OPTIMISTIC_LOCK_S = 5.0
 
@@ -703,6 +707,8 @@ class EcoFlowSwitch(
                 # The unit has not reported the switch yet. Temporary, so not
                 # "unsupported".
                 raise_set_not_ready(self.entity_id)
+            except DeviceWriteRefused as err:
+                raise_set_device_refused(self.entity_id, str(err))
             except ValueError as err:
                 raise_set_rejected(self.entity_id, str(err))
             if not ok:

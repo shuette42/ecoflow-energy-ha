@@ -26,6 +26,7 @@ from ..const import (
     DEVICE_TYPE_POWERSTREAM,
     DEVICE_TYPE_SMARTPLUG,
     DEVICE_TYPE_STREAM,
+    DOMAIN,
     HTTP_FALLBACK_INTERVAL_S,
     entry_iot_api_base,
     raw_capture_window_open,
@@ -86,7 +87,9 @@ class SetupMixin(_Base):
                 # No answer from EcoFlow (offline router, DNS): the password
                 # was never judged. Home Assistant retries the setup (#531).
                 raise ConfigEntryNotReady(
-                    f"EcoFlow cloud not reachable for {self.device_tag}"
+                    translation_domain=DOMAIN,
+                    translation_key="cloud_not_reachable",
+                    translation_placeholders={"device": self.device_tag},
                 )
             _LOGGER.warning(
                 "App-auth: login failed for %s - triggering re-authentication",
@@ -106,7 +109,9 @@ class SetupMixin(_Base):
         if creds is None:
             if app_api.unreachable:
                 raise ConfigEntryNotReady(
-                    f"EcoFlow cloud not reachable for {self.device_tag}"
+                    translation_domain=DOMAIN,
+                    translation_key="cloud_not_reachable",
+                    translation_placeholders={"device": self.device_tag},
                 )
             _LOGGER.error(
                 "App-auth: failed to fetch MQTT credentials for %s", self.device_tag

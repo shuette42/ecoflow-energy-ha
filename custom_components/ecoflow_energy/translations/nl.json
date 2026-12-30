@@ -6,6 +6,9 @@
         "description": "Kies hoe je verbinding wilt maken met je EcoFlow-apparaten.\n\n**Standard** - Officiële EcoFlow IoT API. Ondersteund door EcoFlow. Updates elke 10-30 seconden. Vereist Developer API-sleutels.\n\n**Enhanced** - Door de community ontwikkelde realtime verbinding. Updates elke ~3 seconden. Vereist de inloggegevens van je EcoFlow-app. Onofficieel - gebruik op eigen risico.\n\n**Local** - Directe Modbus/TCP-verbinding met een PowerOcean in je netwerk. Geen cloud en geen account nodig. Updates elke ~2 seconden. Toont waarden en kan twee instellingen wijzigen (back-upreserve en helderheid van de indicator). Alleen de driefasige PowerOcean wordt ondersteund. Modbus moet eerst door EcoFlow-support voor je apparaat worden ingeschakeld.",
         "data": {
           "mode": "Verbindingsmodus"
+        },
+        "data_description": {
+          "mode": "Hoe Home Assistant verbinding maakt met je EcoFlow-apparaten."
         }
       },
       "developer": {
@@ -14,6 +17,10 @@
         "data": {
           "access_key": "Toegangssleutel",
           "secret_key": "Geheime sleutel"
+        },
+        "data_description": {
+          "access_key": "Toegangssleutel (Access Key) uit je account op het EcoFlow Developer Portal.",
+          "secret_key": "Bijbehorende geheime sleutel (Secret Key) voor de toegangssleutel hierboven."
         }
       },
       "app_credentials": {
@@ -22,6 +29,10 @@
         "data": {
           "email": "E-mail",
           "password": "Wachtwoord"
+        },
+        "data_description": {
+          "email": "E-mailadres van je EcoFlow-app-account.",
+          "password": "Wachtwoord van je EcoFlow-app-account."
         }
       },
       "local": {
@@ -43,6 +54,9 @@
         "description": "Selecteer de EcoFlow-apparaten die je aan Home Assistant wilt toevoegen.\n\nEen apparaat met de markering \"not supported yet\" heeft hier geen parser en levert daarom alleen twee diagnostische sensoren. Het toch toevoegen is de moeite waard, want uit een download van diagnostische gegevens ervan, bijgevoegd bij een GitHub-issue, wordt de ondersteuning voor een nieuw model opgebouwd. Je download van diagnostische gegevens bevat de ruwe data van zo'n apparaat al, dus er hoeft vooraf niets te worden ingeschakeld.",
         "data": {
           "devices": "Apparaten"
+        },
+        "data_description": {
+          "devices": "Selecteer de apparaten die dit item moet uitlezen."
         }
       },
       "reauth_confirm": {
@@ -51,6 +65,10 @@
         "data": {
           "access_key": "Toegangssleutel",
           "secret_key": "Geheime sleutel"
+        },
+        "data_description": {
+          "access_key": "Toegangssleutel (Access Key) uit je account op het EcoFlow Developer Portal.",
+          "secret_key": "Bijbehorende geheime sleutel (Secret Key) voor de toegangssleutel hierboven."
         }
       },
       "reauth_enhanced": {
@@ -59,6 +77,10 @@
         "data": {
           "email": "E-mail",
           "password": "Wachtwoord"
+        },
+        "data_description": {
+          "email": "E-mailadres van je EcoFlow-app-account.",
+          "password": "Wachtwoord van je EcoFlow-app-account."
         }
       },
       "reauth_app": {
@@ -67,6 +89,10 @@
         "data": {
           "email": "E-mail",
           "password": "Wachtwoord"
+        },
+        "data_description": {
+          "email": "E-mailadres van je EcoFlow-app-account.",
+          "password": "Wachtwoord van je EcoFlow-app-account."
         }
       },
       "reconfigure_app": {
@@ -75,6 +101,10 @@
         "data": {
           "email": "E-mail",
           "password": "Wachtwoord"
+        },
+        "data_description": {
+          "email": "E-mailadres van je EcoFlow-app-account.",
+          "password": "Wachtwoord van je EcoFlow-app-account."
         }
       },
       "reconfigure_confirm": {
@@ -83,6 +113,10 @@
         "data": {
           "access_key": "Toegangssleutel",
           "secret_key": "Geheime sleutel"
+        },
+        "data_description": {
+          "access_key": "Toegangssleutel (Access Key) uit je account op het EcoFlow Developer Portal.",
+          "secret_key": "Bijbehorende geheime sleutel (Secret Key) voor de toegangssleutel hierboven."
         }
       },
       "reconfigure_enhanced": {
@@ -91,6 +125,10 @@
         "data": {
           "email": "E-mail",
           "password": "Wachtwoord"
+        },
+        "data_description": {
+          "email": "E-mailadres van je EcoFlow-app-account.",
+          "password": "Wachtwoord van je EcoFlow-app-account."
         }
       },
       "reconfigure_menu": {
@@ -110,6 +148,11 @@
           "host": "Host",
           "port": "Poort",
           "unit_id": "Unit-ID"
+        },
+        "data_description": {
+          "host": "DNS-naam (of adres) van de PowerOcean in je netwerk.",
+          "port": "Modbus/TCP-poort van het apparaat. 502, tenzij je apparaat een andere gebruikt.",
+          "unit_id": "Modbus-unit-ID van het apparaat. 1, tenzij die is gewijzigd."
         }
       },
       "devices_app": {
@@ -117,6 +160,9 @@
         "description": "Selecteer de EcoFlow-apparaten die je aan Home Assistant wilt toevoegen.\n\nEen apparaat met de markering \"not supported yet\" heeft hier geen parser en levert daarom alleen twee diagnostische sensoren. Het toch toevoegen is de moeite waard, want uit een download van diagnostische gegevens ervan, bijgevoegd bij een GitHub-issue, wordt de ondersteuning voor een nieuw model opgebouwd. Schakel eerst de opname van diagnostische gegevens in de integratie-opties in en download daarna, want bij aanmelding met je account bevat de download die ruwe data niet vanzelf.",
         "data": {
           "devices": "Apparaten"
+        },
+        "data_description": {
+          "devices": "Selecteer de apparaten die dit item moet uitlezen."
         }
       }
     },
@@ -156,6 +202,7 @@
           "powerpulse_vehicle_energy": "Voltooide PowerPulse-laadenergie per voertuig bijhouden"
         },
         "data_description": {
+          "mode": "Hoe Home Assistant verbinding maakt met je EcoFlow-apparaten.",
           "devices": "Een apparaat selecteren is wat deze integratie ertoe brengt het uit te lezen. Een apparaat met de markering \"not supported yet\" heeft hier geen parser en levert daarom twee diagnostische sensoren en verder niets. Het geselecteerd laten is toch de moeite waard, want uit een download van diagnostische gegevens ervan, bijgevoegd bij een GitHub-issue, wordt de ondersteuning voor een nieuw model opgebouwd. Je download van diagnostische gegevens bevat de ruwe data van zo'n apparaat al, dus er hoeft vooraf niets te worden ingeschakeld.",
           "raw_capture": "Bewaart meer van de ruwe berichten die je apparaten sturen, neemt elk apparaat op dat deze integratie nog niet ondersteunt, en legt vast welke instellingen de EcoFlow-app naar je apparaten schrijft zolang dit loopt. Dat laatste is hoe een bedieningselement wordt gebouwd voor een model dat hier niemand bezit: de instelling één keer in de app wijzigen terwijl dit aanstaat, laat zien wat het apparaat accepteert. Alleen de moeite waard om in te schakelen als daar in een GitHub-issue om is gevraagd, want de gegevens zijn alleen nuttig als bijlage bij een download van diagnostische gegevens. Er wordt nooit iets naar je apparaten gestuurd, en de opname stopt vanzelf na 24 uur.",
           "powerpulse_vehicle_energy": "Leest voltooide laadsessies ongeveer elke 5 minuten uit je EcoFlow-account en houdt ze lokaal bij in Home Assistant. Deze gegevens worden verwijderd wanneer je de integratie verwijdert."
@@ -167,6 +214,10 @@
         "data": {
           "access_key": "Toegangssleutel",
           "secret_key": "Geheime sleutel"
+        },
+        "data_description": {
+          "access_key": "Toegangssleutel (Access Key) uit je account op het EcoFlow Developer Portal.",
+          "secret_key": "Bijbehorende geheime sleutel (Secret Key) voor de toegangssleutel hierboven."
         }
       },
       "enhanced": {
@@ -175,6 +226,10 @@
         "data": {
           "email": "E-mail",
           "password": "Wachtwoord"
+        },
+        "data_description": {
+          "email": "E-mailadres van je EcoFlow-app-account.",
+          "password": "Wachtwoord van je EcoFlow-app-account."
         }
       },
       "init_app": {
@@ -187,6 +242,7 @@
           "powerpulse_vehicle_energy": "Voltooide PowerPulse-laadenergie per voertuig bijhouden"
         },
         "data_description": {
+          "mode": "Hoe Home Assistant verbinding maakt met je EcoFlow-apparaten.",
           "devices": "Een apparaat selecteren is wat deze integratie ertoe brengt het uit te lezen. Een apparaat met de markering \"not supported yet\" heeft hier geen parser en levert daarom twee diagnostische sensoren en verder niets. Het geselecteerd laten is toch de moeite waard, want uit een download van diagnostische gegevens ervan, bijgevoegd bij een GitHub-issue, wordt de ondersteuning voor een nieuw model opgebouwd. Schakel hieronder eerst de opname van diagnostische gegevens in en download daarna, want bij aanmelding met je account bevat de download die ruwe data niet vanzelf.",
           "raw_capture": "Bewaart meer van de ruwe berichten die je apparaten sturen, neemt elk apparaat op dat deze integratie nog niet ondersteunt, en legt vast welke instellingen de EcoFlow-app naar je apparaten schrijft zolang dit loopt. Dat laatste is hoe een bedieningselement wordt gebouwd voor een model dat hier niemand bezit: de instelling één keer in de app wijzigen terwijl dit aanstaat, laat zien wat het apparaat accepteert. Alleen de moeite waard om in te schakelen als daar in een GitHub-issue om is gevraagd, want de gegevens zijn alleen nuttig als bijlage bij een download van diagnostische gegevens. Er wordt nooit iets naar je apparaten gestuurd, en de opname stopt vanzelf na 24 uur.",
           "powerpulse_vehicle_energy": "Leest voltooide laadsessies ongeveer elke 5 minuten uit je EcoFlow-account en houdt ze lokaal bij in Home Assistant. Deze gegevens worden verwijderd wanneer je de integratie verwijdert."
@@ -4174,9 +4230,31 @@
       "ev_stop_charging": {
         "name": "Laden stoppen (laadpaal)"
       }
+    },
+    "climate": {
+      "wave3": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Geen",
+              "normal": "Normaal",
+              "max": "Maximaal",
+              "sleep": "Slaap",
+              "eco": "Eco"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {
+    "connection_mode": {
+      "options": {
+        "standard": "Standard - Officiële EcoFlow-API",
+        "enhanced": "Enhanced - Realtime (~3 s)",
+        "local": "Lokaal - driefasige PowerOcean via Modbus/TCP"
+      }
+    },
     "fault_code": {
       "options": {
         "100": "Power outage",
@@ -4430,6 +4508,39 @@
     },
     "smart_panel_40_write_not_confirmed": {
       "message": "Het paneel heeft de nieuwe stroomkringstatus niet op tijd bevestigd. De schakelaar toont de door het paneel gemelde status."
+    },
+    "local_heartbeat_not_acknowledged": {
+      "message": "Het apparaat heeft de besturings-heartbeat niet bevestigd: {error}"
+    },
+    "local_register_write_failed": {
+      "message": "Het apparaat heeft {key} = {value} niet geaccepteerd: {error}"
+    },
+    "local_register_unusable_readback": {
+      "message": "Het apparaat heeft geen bruikbare waarde voor {key} teruggestuurd."
+    },
+    "local_register_mismatch": {
+      "message": "Het apparaat meldt {key} = {held} na het schrijven van {value}."
+    },
+    "local_device_not_reachable": {
+      "message": "Het lokale Modbus-apparaat {device} is niet bereikbaar: {error}"
+    },
+    "local_entry_needs_single_device": {
+      "message": "Een lokaal Modbus-item vereist precies één apparaat."
+    },
+    "local_shared_modbus_conflict": {
+      "message": "De gedeelde Modbus-verbinding beheert dit apparaat al met andere verbindingsinstellingen (host-tekenreeks of poort wijken af van de andere integratie)."
+    },
+    "cloud_not_reachable": {
+      "message": "De EcoFlow-cloud is niet bereikbaar voor {device}."
+    },
+    "charging_history_load_failed": {
+      "message": "Het logboek van de laadgeschiedenis kon niet worden geladen; de opgeslagen gegevens blijven ongewijzigd."
+    },
+    "charging_history_save_failed": {
+      "message": "Kon de voltooide laadgeschiedenis niet opslaan."
+    },
+    "invalid_select_option": {
+      "message": "De optie {option} is niet geldig voor {entity}."
     }
   }
 }

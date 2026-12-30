@@ -718,10 +718,7 @@ async def test_a_device_held_with_other_link_settings_is_a_setup_error_with_the_
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    # A bare HomeAssistantError would also end in SETUP_ERROR, with the reason
-    # "Unknown error": the reason is what tells the two apart.
-    assert entry.reason is not None
-    assert "other link settings" in entry.reason
+    assert entry.error_reason_translation_key == "local_shared_modbus_conflict"
     assert entry.entry_id not in hass.data.get(DOMAIN, {})
 
 
@@ -1516,8 +1513,15 @@ async def test_a_value_the_device_does_not_hold_fails_and_changes_nothing(
     before = coordinator.data["ems_backup_ratio_pct"]
     stub.read_back_override = before
 
-    with pytest.raises(HomeAssistantError, match="holds"):
+    with pytest.raises(HomeAssistantError) as excinfo:
         await coordinator.async_write_register("ems_backup_ratio_pct", before + 1)
+
+    assert excinfo.value.translation_key == "local_register_mismatch"
+    assert excinfo.value.translation_placeholders == {
+        "key": "ems_backup_ratio_pct",
+        "held": str(before),
+        "value": str(before + 1),
+    }
 
     assert stub.writes == [(BACKUP_RATIO_OFFSET, before + 1)]
     assert coordinator.data["ems_backup_ratio_pct"] == before
@@ -1532,8 +1536,15 @@ async def test_a_write_that_fails_on_the_wire_is_an_error_and_changes_nothing(
     before = coordinator.data["ems_backup_ratio_pct"]
     stub.write_errors = [ModbusTimeoutError("no answer")]
 
-    with pytest.raises(HomeAssistantError, match="did not take"):
+    with pytest.raises(HomeAssistantError) as excinfo:
         await coordinator.async_write_register("ems_backup_ratio_pct", before + 1)
+
+    assert excinfo.value.translation_key == "local_register_write_failed"
+    assert excinfo.value.translation_placeholders == {
+        "key": "ems_backup_ratio_pct",
+        "value": str(before + 1),
+        "error": "ModbusTimeoutError: no answer",
+    }
 
     assert coordinator.data["ems_backup_ratio_pct"] == before
 
@@ -1891,8 +1902,15 @@ async def test_a_mismatching_read_back_puts_the_held_value_on_display_and_raises
     assert before not in (1, 99)
     stub.read_back_override = 99
 
-    with pytest.raises(HomeAssistantError, match="holds"):
+    with pytest.raises(HomeAssistantError) as excinfo:
         await coordinator.async_write_register("ems_backup_ratio_pct", 1)
+
+    assert excinfo.value.translation_key == "local_register_mismatch"
+    assert excinfo.value.translation_placeholders == {
+        "key": "ems_backup_ratio_pct",
+        "held": "99",
+        "value": "1",
+    }
 
     assert coordinator.data["ems_backup_ratio_pct"] == 99
     assert coordinator.device_data["ems_backup_ratio_pct"] == 99
@@ -1918,9 +1936,11 @@ async def test_the_read_back_is_decoded_by_the_polls_own_parser(
     # A register the parser has no value for is an error, not a guess.
     with (
         patch.object(local_modbus, "parse_registers", lambda blocks: {}),
-        pytest.raises(HomeAssistantError, match="no usable value"),
+        pytest.raises(HomeAssistantError) as excinfo,
     ):
         await coordinator.async_write_register("ems_backup_ratio_pct", 41)
+    assert excinfo.value.translation_key == "local_register_unusable_readback"
+    assert excinfo.value.translation_placeholders == {"key": "ems_backup_ratio_pct"}
     assert coordinator.data["ems_backup_ratio_pct"] == 40
 
 
@@ -1942,9 +1962,9 @@ async def test_a_refused_shared_unit_fails_setup_without_the_host_in_the_reason(
         await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert entry.reason is not None
-    assert "other link settings" in entry.reason
-    assert host not in entry.reason
+    assert entry.error_reason_translation_key == "local_shared_modbus_conflict"
+    assert not entry.error_reason_translation_placeholders
+    assert host not in (entry.reason or "")
     # The whole log text, traceback of the chained cause included.
     assert host not in caplog.text
 
@@ -3229,3 +3249,104 @@ async def test_a_shared_connection_error_names_no_host_in_the_download(
 
     assert device["last_error"] == f"{expected}: {type(error).__name__}"
     assert "pv.lan" not in text
+
+
+async def test_heartbeat_not_acknowledged_raises_translated_home_assistant_error(
+    hass: HomeAssistant,
+) -> None:
+    """local_modbus.py:494 raises translated HomeAssistantError."""
+    from homeassistant.exceptions import ServiceValidationError
+
+    coordinator, stub = await _polled(hass, _local_entry())
+    stub.write_errors = [ModbusTimeoutError("heartbeat timed out")]
+
+    with pytest.raises(HomeAssistantError) as excinfo:
+        await coordinator.async_set_control(True)
+
+    assert not isinstance(excinfo.value, ServiceValidationError)
+    assert excinfo.value.translation_key == "local_heartbeat_not_acknowledged"
+    assert excinfo.value.translation_placeholders == {
+        "error": "ModbusTimeoutError: heartbeat timed out"
+    }
+    assert isinstance(excinfo.value.__cause__, ModbusTimeoutError)
+
+
+async def test_first_poll_failure_raises_translated_update_failed_branches(
+    hass: HomeAssistant,
+) -> None:
+    """local_modbus.py:1074 translates unreachable and protocol UpdateFailed paths."""
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
+    from custom_components.ecoflow_energy.ecoflow.modbus_local import (
+        ModbusProtocolError,
+    )
+
+    coordinator_conn, _stub = _with_stub(
+        hass, _local_entry(), [ModbusConnectError("refused")]
+    )
+    with pytest.raises(local_modbus._UpdateFailedUnreachable) as exc_conn:
+        await coordinator_conn._async_update_data()
+    assert exc_conn.value.translation_key == "local_device_not_reachable"
+    assert exc_conn.value.translation_placeholders == {
+        "device": coordinator_conn.device_tag,
+        "error": "ModbusConnectError",
+    }
+    assert exc_conn.value.__cause__ is None
+    assert coordinator_conn.device_sn not in str(
+        exc_conn.value.translation_placeholders
+    )
+
+    coordinator_proto, _stub2 = _with_stub(
+        hass, _local_entry(), [ModbusProtocolError("bad crc")]
+    )
+    with pytest.raises(UpdateFailed) as exc_proto:
+        await coordinator_proto._async_update_data()
+    assert exc_proto.value.translation_key == "local_device_not_reachable"
+    assert exc_proto.value.translation_placeholders == {
+        "device": coordinator_proto.device_tag,
+        "error": "ModbusProtocolError: bad crc",
+    }
+
+
+async def test_local_modbus_translated_errors_never_leak_endpoint_details(
+    hass: HomeAssistant,
+) -> None:
+    """Connect errors scrub host/port from placeholders and suppress raw __cause__."""
+    raw_os = OSError(61, "Connect call failed ('192.0.2.55', 502)")
+    expected_error = f"ModbusConnectError: {type(raw_os).__name__}, errno 61"
+    connect_err = ModbusConnectError("192.0.2.55:502 refused")
+    connect_err.__cause__ = raw_os
+
+    # 1. Initial unreachable poll
+    coordinator_init, _stub = _with_stub(hass, _local_entry(), [connect_err])
+    with pytest.raises(local_modbus._UpdateFailedUnreachable) as exc_init:
+        await coordinator_init._async_update_data()
+    assert exc_init.value.__cause__ is None
+    assert exc_init.value.translation_placeholders == {
+        "device": coordinator_init.device_tag,
+        "error": expected_error,
+    }
+    assert "192.0.2.55" not in str(exc_init.value.translation_placeholders)
+    assert "502" not in str(exc_init.value.translation_placeholders)
+
+    # 2. Control heartbeat write
+    coordinator_hb, stub_hb = await _polled(hass, _local_entry())
+    stub_hb.write_errors = [connect_err]
+    with pytest.raises(HomeAssistantError) as exc_hb:
+        await coordinator_hb.async_set_control(True)
+    assert exc_hb.value.__cause__ is None
+    assert exc_hb.value.translation_placeholders == {"error": expected_error}
+    assert "192.0.2.55" not in str(exc_hb.value.translation_placeholders)
+
+    # 3. Register write
+    coordinator_wr, stub_wr = await _polled(hass, _local_entry())
+    stub_wr.write_errors = [connect_err]
+    with pytest.raises(HomeAssistantError) as exc_wr:
+        await coordinator_wr.async_write_register("ems_backup_ratio_pct", 30)
+    assert exc_wr.value.__cause__ is None
+    assert exc_wr.value.translation_placeholders == {
+        "key": "ems_backup_ratio_pct",
+        "value": "30",
+        "error": expected_error,
+    }
+    assert "192.0.2.55" not in str(exc_wr.value.translation_placeholders)

@@ -54,6 +54,7 @@ from .const import (
 )
 from .coordinator import (
     DeviceValueNotReported,
+    DeviceWriteRefused,
     EcoFlowDeviceCoordinator,
     ScheduleTaskConflict,
     StreamNotMainUnit,
@@ -94,6 +95,7 @@ from .ecoflow.wave3_commands import Wave3WriteRefused
 from .entity import (
     EcoFlowWriteGateMixin,
     as_known_int,
+    raise_set_device_refused,
     raise_set_failed,
     raise_set_gone,
     raise_set_not_main_unit,
@@ -109,6 +111,8 @@ from .entity import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -856,6 +860,8 @@ class EcoFlowNumber(
                 # No fresh snapshot to take the ceiling from. Temporary, so not
                 # "unsupported".
                 raise_set_not_ready(self.entity_id)
+            except DeviceWriteRefused as err:
+                raise_set_device_refused(self.entity_id, str(err))
             except ValueError as err:
                 # Above the device's own ratio, or outside the model's floor..100.
                 raise_set_rejected(self.entity_id, str(err))

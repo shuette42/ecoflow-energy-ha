@@ -10689,3 +10689,328 @@ class TestDeveloperApiHost:
         assert http_cls.call_args.kwargs["base_url"] == expected
 
         await coordinator.async_shutdown()
+
+
+class TestStandardModeAvailabilityLogging:
+    """Standard Mode emits single-transition INFO logs on HTTP outage and recovery."""
+
+    async def test_http_outage_and_http_recovery_log_once_at_info(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_DELTA_DEVICE
+        )
+        coordinator._http_client = MagicMock()
+        coordinator._http_client.get_quota_all = AsyncMock(return_value=None)
+        coordinator._http_client.last_error_code = "network"
+        coordinator._last_mqtt_ts = 0.0
+
+        with caplog.at_level(logging.INFO):
+            # Failures 1 and 2: still available, zero INFO availability logs.
+            await coordinator._async_update_data()
+            await coordinator._async_update_data()
+            assert coordinator.device_available is True
+            assert [
+                r
+                for r in caplog.records
+                if r.levelno == logging.INFO and "unavailable" in r.getMessage()
+            ] == []
+
+            # Failure 3: transitions True -> False, logs exactly once with device_tag.
+            await coordinator._async_update_data()
+            assert coordinator.device_available is False
+            # Failure 4 and 5: already unavailable, must not log again.
+            await coordinator._async_update_data()
+            await coordinator._async_update_data()
+
+            unavail_logs = [
+                r
+                for r in caplog.records
+                if r.levelno == logging.INFO and "unavailable" in r.getMessage()
+            ]
+            assert len(unavail_logs) == 1
+            assert coordinator.device_tag in unavail_logs[0].getMessage()
+            assert coordinator.device_sn not in unavail_logs[0].getMessage()
+
+            # HTTP recovery: transitions False -> True, logs exactly once.
+            coordinator._http_client.get_quota_all = AsyncMock(
+                return_value={"pd.soc": 80}
+            )
+            await coordinator._async_update_data()
+            assert coordinator.device_available is True
+            # Second healthy poll must not log recovery again.
+            await coordinator._async_update_data()
+
+            recov_logs = [
+                r
+                for r in caplog.records
+                if r.levelno == logging.INFO and "available again" in r.getMessage()
+            ]
+            assert len(recov_logs) == 1
+            assert coordinator.device_tag in recov_logs[0].getMessage()
+            assert coordinator.device_sn not in recov_logs[0].getMessage()
+
+    async def test_http_outage_then_mqtt_recovery_logs_once_no_double_log(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        standard_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, standard_config_entry, MOCK_DELTA_DEVICE
+        )
+        coordinator._http_client = MagicMock()
+        coordinator._http_client.get_quota_all = AsyncMock(return_value=None)
+        coordinator._http_client.last_error_code = "network"
+        coordinator._last_mqtt_ts = 0.0
+
+        with caplog.at_level(logging.INFO):
+            for _ in range(3):
+                await coordinator._async_update_data()
+            assert coordinator.device_available is False
+
+            # MQTT push recovers availability in Standard Mode.
+            coordinator._apply_data({"soc_pct": 85}, own_connection=True)
+            assert coordinator.device_available is True
+
+            # Subsequent healthy HTTP poll must not emit a duplicate recovery log.
+            coordinator._http_client.get_quota_all = AsyncMock(
+                return_value={"pd.soc": 85}
+            )
+            await coordinator._async_update_data()
+
+            recov_logs = [
+                r
+                for r in caplog.records
+                if r.levelno == logging.INFO and "available again" in r.getMessage()
+            ]
+            assert len(recov_logs) == 1
+            assert "MQTT data received" in recov_logs[0].getMessage()
+            assert coordinator.device_tag in recov_logs[0].getMessage()
+            assert coordinator.device_sn not in recov_logs[0].getMessage()
+
+    async def test_http_outage_and_recovery_never_leak_serial_tail_from_device_name(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Empty product_name adds serial tail; logs must use device_tag only."""
+        standard_config_entry.add_to_hass(hass)
+        bk11_dev = {
+            "sn": "BK11TEST00009876",
+            "device_type": "stream_ultra",
+            "product_name": "",
+        }
+        coordinator = EcoFlowDeviceCoordinator(hass, standard_config_entry, bk11_dev)
+        assert "9876" in coordinator.device_name
+        coordinator._http_client = MagicMock()
+        coordinator._http_client.get_quota_all = AsyncMock(return_value={})
+        coordinator._http_client.last_error_code = None
+        coordinator._last_mqtt_ts = 0.0
+
+        with caplog.at_level(logging.INFO):
+            for _ in range(3):
+                await coordinator._async_update_data()
+            coordinator._http_client.get_quota_all = AsyncMock(return_value={"soc": 80})
+            await coordinator._async_update_data()
+
+        messages = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.INFO
+            and ("unavailable" in r.getMessage() or "available again" in r.getMessage())
+        ]
+        assert len(messages) == 2
+        assert "no usable quota data" in messages[0]
+        for msg in messages:
+            assert coordinator.device_tag in msg
+            assert "9876" not in msg
+            assert coordinator.device_sn not in msg
+
+    async def test_enhanced_mode_mqtt_recovery_does_not_emit_http_recovery_log(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
+        )
+        coordinator._http_client = None
+        coordinator._device_available = False
+
+        with caplog.at_level(logging.INFO):
+            coordinator._apply_data({"soc_pct": 60}, own_connection=True)
+
+        assert coordinator.device_available is True
+        assert [
+            r
+            for r in caplog.records
+            if r.levelno == logging.INFO and "MQTT data received" in r.getMessage()
+        ] == []
+
+
+class TestSetupCloudNotReachableTranslated:
+    """setup.py:86 and :106 raise translated ConfigEntryNotReady with device_tag."""
+
+    async def test_app_login_unreachable_raises_translated_not_ready(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        from homeassistant.exceptions import ConfigEntryNotReady
+
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
+        )
+        fake_api = MagicMock()
+        fake_api.login = AsyncMock(return_value=False)
+        fake_api.unreachable = True
+
+        with (
+            patch(
+                "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient",
+                return_value=fake_api,
+            ),
+            pytest.raises(ConfigEntryNotReady) as excinfo,
+        ):
+            await coordinator._setup_app_auth(MagicMock())
+
+        assert excinfo.value.translation_key == "cloud_not_reachable"
+        assert excinfo.value.translation_placeholders == {
+            "device": coordinator.device_tag
+        }
+        assert coordinator.device_sn not in str(excinfo.value.translation_placeholders)
+
+    async def test_app_mqtt_creds_unreachable_raises_translated_not_ready(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        from homeassistant.exceptions import ConfigEntryNotReady
+
+        enhanced_config_entry.add_to_hass(hass)
+        coordinator = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
+        )
+        fake_api = MagicMock()
+        fake_api.login = AsyncMock(return_value=True)
+        fake_api.user_id = "user-1"
+        fake_api.get_mqtt_credentials = AsyncMock(return_value=None)
+        fake_api.unreachable = True
+
+        with (
+            patch(
+                "custom_components.ecoflow_energy.ecoflow.app_api.AppApiClient",
+                return_value=fake_api,
+            ),
+            pytest.raises(ConfigEntryNotReady) as excinfo,
+        ):
+            await coordinator._setup_app_auth(MagicMock())
+
+        assert excinfo.value.translation_key == "cloud_not_reachable"
+        assert excinfo.value.translation_placeholders == {
+            "device": coordinator.device_tag
+        }
+
+
+class TestServiceValidationErrorBoundary:
+    """Validation refusals raise ServiceValidationError; runtime errors do not."""
+
+    def test_entity_raise_set_rejected_vs_failed(self) -> None:
+        from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
+        from custom_components.ecoflow_energy.entity import (
+            raise_set_device_refused,
+            raise_set_failed,
+            raise_set_rejected,
+        )
+
+        with pytest.raises(ServiceValidationError) as rejected:
+            raise_set_rejected("number.test_entity", "must be below max")
+        assert rejected.value.translation_key == "set_value_rejected"
+
+        with pytest.raises(HomeAssistantError) as refused:
+            raise_set_device_refused("number.test_entity", "device refused write")
+        assert not isinstance(refused.value, ServiceValidationError)
+        assert refused.value.translation_key == "set_value_rejected"
+
+        with pytest.raises(HomeAssistantError) as failed:
+            raise_set_failed("number.test_entity")
+        assert not isinstance(failed.value, ServiceValidationError)
+        assert failed.value.translation_key == "set_command_failed"
+
+    async def test_set_commands_validation_vs_runtime_boundary(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
+        enhanced_config_entry.add_to_hass(hass)
+        wallbox_dev = {
+            "sn": "C376TEST00000001",
+            "device_type": "powerpulse2",
+            "product_name": "PowerPulse 2",
+        }
+        coordinator = EcoFlowDeviceCoordinator(hass, enhanced_config_entry, wallbox_dev)
+
+        with pytest.raises(ServiceValidationError) as exc1:
+            await coordinator.async_set_powerpulse_max_current(99)
+        assert exc1.value.translation_key == "powerpulse_max_current_range"
+
+        with pytest.raises(ServiceValidationError) as exc2:
+            await coordinator.async_set_powerpulse_charge_current(99)
+        assert exc2.value.translation_key == "powerpulse_charge_current_range"
+
+        with pytest.raises(ServiceValidationError) as exc3:
+            await coordinator.async_set_powerpulse_charge_mode("bogus")
+        assert exc3.value.translation_key == "powerpulse_charge_mode_unknown"
+
+        with pytest.raises(ServiceValidationError) as exc4:
+            await coordinator.async_set_powerpulse_charge_mode("smart")
+        assert exc4.value.translation_key == "powerpulse_charge_mode_smart_in_app"
+
+        with pytest.raises(ServiceValidationError) as exc5:
+            await coordinator.async_set_powerpulse_solar_min_current(99)
+        assert exc5.value.translation_key == "powerpulse_solar_min_current_range"
+
+        with pytest.raises(ServiceValidationError) as exc6:
+            await coordinator.async_set_powerpulse_custom_current(99)
+        assert exc6.value.translation_key == "powerpulse_custom_current_range"
+
+        with pytest.raises(ServiceValidationError) as exc7:
+            await coordinator.async_set_powerpulse_phase_setting("bogus")
+        assert exc7.value.translation_key == "powerpulse_phase_setting_unknown"
+
+        with pytest.raises(ServiceValidationError) as exc8:
+            await coordinator.async_set_powerpulse_display(
+                "ev_screen_brightness_pct", 13
+            )
+        assert exc8.value.translation_key == "powerpulse_display_brightness_invalid"
+
+        # Runtime failure (shutdown) must remain plain HomeAssistantError.
+        coordinator._shutdown = True
+        with pytest.raises(HomeAssistantError) as runtime_exc:
+            await coordinator.async_set_powerpulse_max_current(16)
+        assert not isinstance(runtime_exc.value, ServiceValidationError)
+        assert runtime_exc.value.translation_key == "powerpulse_action_not_delivered"
+
+        # PowerGlow target temperature range -> ServiceValidationError.
+        po_coord = EcoFlowDeviceCoordinator(
+            hass, enhanced_config_entry, MOCK_POWEROCEAN_DEVICE
+        )
+        po_coord._device_data["heating_rod_sn"] = "DAEBTEST00000001"
+        po_coord._mqtt_client = MagicMock()
+        po_coord._mqtt_client.is_connected.return_value = True
+        with pytest.raises(ServiceValidationError) as exc9:
+            await po_coord.async_set_powerglow_value("target_temp", 200)
+        assert exc9.value.translation_key == "powerglow_target_temp_range"

@@ -56,3 +56,31 @@ In Local the poll decides availability too: after five failed reads in a row the
 - **Connection Mode** reports which path is in use: `standard`, `enhanced` or `local`.
 
 </details>
+
+## Integration options
+
+Open **Settings > Devices & services > EcoFlow Energy > Configure** on a cloud entry to adjust its options:
+
+| Option | Available on | What it controls |
+|:---|:---|:---|
+| Connection Mode | Standard and Enhanced entries | Switch between Standard Mode (Developer API) and Enhanced Mode (EcoFlow account). Prompts for credentials if needed |
+| Devices | Standard and Enhanced entries | Choose which devices on the account this entry reads |
+| Track completed PowerPulse charging energy by vehicle | Enhanced entries with a PowerPulse 2 | Polls completed charging sessions from your EcoFlow account about every 5 minutes and keeps a local record in Home Assistant |
+| Record extra diagnostic data for 24 hours | Enhanced entries | Records more raw messages, unsupported devices and EcoFlow app writes for diagnostics downloads. Stops by itself after 24 hours |
+
+Local Modbus entries have no Configure dialog. Use **Reconfigure** from the entry's three-dot menu to update host, port or unit ID, or to switch to a cloud mode while keeping the entities and history both connections share (a single-PowerOcean cloud entry can switch to Local the same way).
+
+## Known limitations
+
+- **Cloud dependency (Standard and Enhanced):** Both cloud modes require internet access and reachable EcoFlow servers. Only the three-phase PowerOcean supports a credential-free Local Modbus/TCP connection.
+- **Unofficial Enhanced protocol:** Enhanced Mode uses the EcoFlow app connection, which is unofficial and may change without notice.
+- **PowerOcean in Standard Mode:** Over the official Developer API, PowerOcean entities are read-only and refresh reliably only while the EcoFlow app or portal is open (some variants cannot use the Developer API at all). Use Enhanced Mode, or Local Modbus/TCP on a three-phase PowerOcean.
+- **Single Modbus client and app lock (Local):** A three-phase PowerOcean serves one Modbus client at a time (EcoFlow support must enable Modbus first). While the **Modbus Control** switch is on, the EcoFlow app is locked (see [local Modbus](powerocean-local-modbus.md)).
+- **Mode separation:** Connection modes cannot be mixed in one config entry. Models that only work in Standard or Enhanced Mode belong in a separate entry for that mode (see [connection modes](connection-modes.md)).
+- **PowerPulse vehicle charging history:** Completed session history depends on what EcoFlow's cloud retains. Enabling the per-vehicle option keeps a local record in Home Assistant so collected totals survive cloud retention limits.
+
+## Removing the integration
+
+1. Open **Settings > Devices & services > EcoFlow Energy**, select the three dots on each entry and choose **Delete**. Deleting an entry also removes any local PowerPulse charging history stored for it.
+2. Uninstall **EcoFlow Energy** from the Home Assistant Marketplace or HACS (or remove `config/custom_components/ecoflow_energy/` for a manual install).
+3. Restart Home Assistant.

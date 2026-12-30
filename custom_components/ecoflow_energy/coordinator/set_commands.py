@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from ..const import (
@@ -275,6 +275,14 @@ class DeviceValueNotReported(Exception):
     Raised where the value is read rather than where the user-facing error is
     built, because the read has to happen inside the write lock. Platforms
     translate it into `raise_set_not_ready`.
+    """
+
+
+class DeviceWriteRefused(Exception):
+    """The device refused a write that passed local input validation.
+
+    Platforms translate this into ``raise_set_device_refused`` (a runtime
+    ``HomeAssistantError`` rather than a ``ServiceValidationError``).
     """
 
 
@@ -1731,7 +1739,7 @@ class SetCommandsMixin(_Base):
             # back. Seeding now would overwrite that with the refused value.
             # The record goes too, so later frames are not matched to it.
             self._ocean2_writes.pop(write.state_key, None)
-            raise ValueError(refusal)
+            raise DeviceWriteRefused(refusal)
         self._seed_device_values(**{write.state_key: write.written})
         # The seed replaces whatever a frame during the publish put in the
         # store, so the store holds this write's value again, not the unit's.
@@ -2839,7 +2847,7 @@ class SetCommandsMixin(_Base):
                     translation_key="powerpulse_action_not_delivered",
                 )
             if type(max_current_a) is not int or not (low <= max_current_a <= high):
-                raise HomeAssistantError(
+                raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_max_current_range",
                     translation_placeholders={"min": str(low), "max": str(high)},
@@ -2996,7 +3004,7 @@ class SetCommandsMixin(_Base):
             ):
                 effective_high = max(low, math.floor(maximum))
             if type(current_a) is not int or not (low <= current_a <= effective_high):
-                raise HomeAssistantError(
+                raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_charge_current_range",
                     translation_placeholders={
@@ -3131,13 +3139,13 @@ class SetCommandsMixin(_Base):
                     translation_key="powerpulse_action_not_delivered",
                 )
             if option not in POWERPULSE2_CHARGE_MODE_OPTIONS:
-                raise HomeAssistantError(
+                raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_charge_mode_unknown",
                     translation_placeholders={"option": str(option)},
                 )
             if option == "smart":
-                raise HomeAssistantError(
+                raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_charge_mode_smart_in_app",
                 )
@@ -3623,7 +3631,7 @@ class SetCommandsMixin(_Base):
         """
         low, high = self._powerpulse_solar_min_range_a()
         if type(current_a) is not int or not (low <= current_a <= high):
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="powerpulse_solar_min_current_range",
                 translation_placeholders={"min": str(low), "max": str(high)},
@@ -3649,7 +3657,7 @@ class SetCommandsMixin(_Base):
         """
         low, high = self._powerpulse_current_range_a()
         if type(current_a) is not int or not (low <= current_a <= high):
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="powerpulse_custom_current_range",
                 translation_placeholders={"min": str(low), "max": str(high)},
@@ -3668,7 +3676,7 @@ class SetCommandsMixin(_Base):
                 and not isinstance(maximum, bool)
                 and current_a > maximum
             ):
-                raise HomeAssistantError(
+                raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="powerpulse_custom_current_above_maximum",
                     translation_placeholders={
@@ -3710,7 +3718,7 @@ class SetCommandsMixin(_Base):
         """
         self._refuse_withheld_powerpulse_control("ev_phase_setting")
         if option not in POWERPULSE2_PHASE_SETTING_OPTIONS:
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="powerpulse_phase_setting_unknown",
                 translation_placeholders={"option": str(option)},
@@ -3833,7 +3841,7 @@ class SetCommandsMixin(_Base):
             if not powerpulse2_display_value_valid(key, value):
                 raise ValueError(f"{key} takes 0 or 1, got {value!r}")
         elif not powerpulse2_display_value_valid(key, value):
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="powerpulse_display_brightness_invalid",
                 translation_placeholders={
@@ -4113,14 +4121,16 @@ class SetCommandsMixin(_Base):
         def validate(rod_sn: str) -> None:
             if setting == "target_temp":
                 low, high = POWERGLOW_TARGET_TEMP_C_MIN, POWERGLOW_TARGET_TEMP_C_MAX
-                key = "powerglow_target_temp_range"
             else:
                 low, high = 0, powerglow_max_power_w(rod_sn)
-                key = "powerglow_target_power_range"
             if type(value) is not int or not low <= value <= high:
-                raise HomeAssistantError(
+                raise ServiceValidationError(
                     translation_domain=DOMAIN,
-                    translation_key=key,
+                    translation_key=(
+                        "powerglow_target_temp_range"
+                        if setting == "target_temp"
+                        else "powerglow_target_power_range"
+                    ),
                     translation_placeholders={"min": str(low), "max": str(high)},
                 )
 

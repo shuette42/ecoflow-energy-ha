@@ -14,6 +14,7 @@ from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -295,11 +296,12 @@ class OptionsFlowMixin(_Base):
                 device_options[sn] = self._stored_option_label(stored, sn)
 
         schema: dict[Any, Any] = {
-            vol.Required(CONF_MODE, default=current_mode): vol.In(
-                {
-                    MODE_STANDARD: "Standard - Official EcoFlow API",
-                    MODE_ENHANCED: "Enhanced - Real-time (~3 s)",
-                }
+            vol.Required(CONF_MODE, default=current_mode): SelectSelector(
+                SelectSelectorConfig(
+                    options=[MODE_STANDARD, MODE_ENHANCED],
+                    translation_key="connection_mode",
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
             ),
             vol.Required(
                 CONF_DEVICES,

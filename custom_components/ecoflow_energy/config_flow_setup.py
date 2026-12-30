@@ -22,6 +22,7 @@ from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -79,8 +80,6 @@ _SERIAL_RE = re.compile(r"[A-Z0-9]{16}")
 _INVALID_HOST_RE = re.compile(r"[\s/]")
 
 CLOUD_ENTRY_TITLE = "EcoFlow Energy"
-
-_LOCAL_MODE_LABEL = "Local - three-phase PowerOcean via Modbus/TCP"
 
 
 def local_entry_title(serial: str) -> str:
@@ -305,12 +304,12 @@ class SetupFlowMixin(_Base):
             step_id="user",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_MODE, default=MODE_STANDARD): vol.In(
-                        {
-                            MODE_STANDARD: "Standard - Official EcoFlow API",
-                            MODE_ENHANCED: "Enhanced - Real-time (~3 s)",
-                            MODE_LOCAL: _LOCAL_MODE_LABEL,
-                        }
+                    vol.Required(CONF_MODE, default=MODE_STANDARD): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[MODE_STANDARD, MODE_ENHANCED, MODE_LOCAL],
+                            translation_key="connection_mode",
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
                     ),
                 }
             ),

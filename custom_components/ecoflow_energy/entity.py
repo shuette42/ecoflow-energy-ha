@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .const import (
     CONF_DEVICES,
@@ -266,6 +266,15 @@ def raise_set_rejected(entity_id: str, reason: str) -> NoReturn:
     traceback. The user asked for something the device cannot do, which is
     worth saying plainly.
     """
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="set_value_rejected",
+        translation_placeholders={"entity": entity_id, "reason": reason},
+    )
+
+
+def raise_set_device_refused(entity_id: str, reason: str) -> NoReturn:
+    """Report a valid write that the device refused at runtime."""
     raise HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key="set_value_rejected",
