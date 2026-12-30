@@ -2640,6 +2640,9 @@ CONNECTION_BOUND_KEYS: tuple[str, ...] = (
     "linked_system_role",
     # The Dual CT's solar clamp (#596): no wattage from an earlier connection.
     "ct2_solar_w",
+    "ct2_l1_w",
+    "ct2_l2_w",
+    "ct2_l3_w",
 )
 
 # --- Scheduled charge tasks ---
@@ -6638,7 +6641,14 @@ _SN_PREFIX_EXCLUDED_KEYS: dict[str, frozenset[str]] = {
     # The Dual CT read a power factor of 0.0 in every full report recorded so far.
     "ES81": frozenset({"grid_power_factor"}),
     # The single-clamp meter sends no second clamp reading.
-    "BK21": frozenset({"ct2_solar_w"}),
+    "BK21": frozenset(
+        {
+            "ct2_solar_w",
+            "ct2_l1_w",
+            "ct2_l2_w",
+            "ct2_l3_w",
+        }
+    ),
 }
 
 
@@ -8692,6 +8702,45 @@ SMARTMETER_SENSORS: list[EcoFlowSensorDef] = [
         "mdi:solar-power",
         suggested_display_precision=0,
         translation_key="ct2_solar_w",
+        accessory=True,
+        accessory_needs_nonzero=True,
+        restore=False,
+    ),
+    # --- The second CT per phase (ES81, Discussion #908) ---
+    # Sign as on the wire: positive while the clamped circuit consumes, the
+    # opposite of `ct2_solar_w`. Created once the phase reports non-zero.
+    EcoFlowSensorDef(
+        "ct2_l1_w",
+        "CT2 Phase A Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:current-ac",
+        suggested_display_precision=0,
+        accessory=True,
+        accessory_needs_nonzero=True,
+        restore=False,
+    ),
+    EcoFlowSensorDef(
+        "ct2_l2_w",
+        "CT2 Phase B Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:current-ac",
+        suggested_display_precision=0,
+        accessory=True,
+        accessory_needs_nonzero=True,
+        restore=False,
+    ),
+    EcoFlowSensorDef(
+        "ct2_l3_w",
+        "CT2 Phase C Power",
+        "W",
+        "power",
+        "measurement",
+        "mdi:current-ac",
+        suggested_display_precision=0,
         accessory=True,
         accessory_needs_nonzero=True,
         restore=False,

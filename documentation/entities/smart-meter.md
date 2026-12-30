@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Smart Meter (`BK21`) and Smart Meter Dual CT (`ES81`).
 
-**Totals:** 19 sensors, 3 binary sensors (18 sensors on `BK21`, 18 sensors on `ES81`)
+**Totals:** 22 sensors, 3 binary sensors (18 sensors on `BK21`, 21 sensors on `ES81`)
 
 > Entities marked with *disabled* are available but hidden by default. Enable them in **Settings > Devices > EcoFlow Smart Meter > Entities**.
 
@@ -10,7 +10,13 @@ The meter is read-only. It reports through the account connection only, so it ne
 
 ## Smart Meter Dual CT (ES81)
 
-The Dual CT uses 18 of the 19 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. Besides the grid measurements, **Solar Clamp Power** reports what a solar clamp on the second CT channel measures. The entity is created once that clamp reads non-zero and is kept from then on, so a unit without a solar clamp does not get it. After a restart or a reconnect it shows unknown until the meter reports the clamp again. The per-phase values of the second channel and Wi-Fi signal diagnostics are not exposed.
+The Dual CT uses 21 of the 22 sensors and all 3 binary sensors listed below and appears as its own Home Assistant device named Smart Meter Dual CT. It requires **Enhanced Mode**. The Power Factor entity is excluded for ES81 because the unit read 0.0 in every full report recorded so far. Besides the grid measurements, **Solar Clamp Power** reports what a solar clamp on the second CT channel measures. The entity is created once that clamp reads non-zero and is kept from then on, so a unit without a solar clamp does not get it. After a restart or a reconnect it shows unknown until the meter reports the clamp again. Wi-Fi signal diagnostics are not exposed.
+
+**CT2 Phase A Power**, **CT2 Phase B Power** and **CT2 Phase C Power** show the three phases of the second CT one by one, so its clamps can also measure single house circuits. Each is created once its phase reads non-zero, and behaves like Solar Clamp Power after a restart or a reconnect.
+
+**The sign differs from Solar Clamp Power.** The three phase sensors keep the sign the meter sends, like the grid phases: positive while the clamped circuit consumes, negative while it feeds in. Solar Clamp Power is their total with the sign turned around, so that solar production reads positive. With clamps on house circuits the phase sensors are therefore positive and Solar Clamp Power is negative.
+
+**Single-phase installations:** when Phase B Voltage and Phase C Voltage show about 120 V instead of about 240 V, phases B and C of the second CT read roughly half of the real power. This was measured on one single-phase unit with a kettle: 2837 W more on the grid, about 1405 W more on phase B. Phase A was right. The integration passes the readings on as the meter sends them and does not correct them.
 
 A linked STREAM shows the same clamp in its Third-Party Solar Power. The lifetime counter stays on the STREAM (Third-Party Solar Energy), so the Energy Dashboard keeps one solar source.
 
@@ -29,6 +35,9 @@ The phases are keyed L1, L2 and L3 on the wire and lettered A, B and C in the Ec
 | Phase B Power | W | - | enabled | Active power on phase B |
 | Phase C Power | W | - | enabled | Active power on phase C |
 | Solar Clamp Power | W | - | *accessory* | `ES81` only. Power measured by the solar clamp, positive while the panels produce. Created once the clamp reads non-zero |
+| CT2 Phase A Power | W | - | *accessory* | `ES81` only. Power on phase A of the second CT, positive while the clamped circuit consumes, negative while it feeds in. Created once it reads non-zero |
+| CT2 Phase B Power | W | - | *accessory* | `ES81` only. Power on phase B of the second CT, positive while the clamped circuit consumes, negative while it feeds in. Created once it reads non-zero |
+| CT2 Phase C Power | W | - | *accessory* | `ES81` only. Power on phase C of the second CT, positive while the clamped circuit consumes, negative while it feeds in. Created once it reads non-zero |
 | Phase A Voltage | V | - | enabled | Line voltage on phase A |
 | Phase B Voltage | V | - | enabled | Line voltage on phase B |
 | Phase C Voltage | V | - | enabled | Line voltage on phase C |

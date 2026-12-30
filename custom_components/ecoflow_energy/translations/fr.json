@@ -2032,6 +2032,15 @@
       "ct2_solar_w": {
         "name": "Puissance pince solaire"
       },
+      "ct2_l1_w": {
+        "name": "Puissance CT2 phase A"
+      },
+      "ct2_l2_w": {
+        "name": "Puissance CT2 phase B"
+      },
+      "ct2_l3_w": {
+        "name": "Puissance CT2 phase C"
+      },
       "grid_l1_voltage_v": {
         "name": "Tension phase A"
       },

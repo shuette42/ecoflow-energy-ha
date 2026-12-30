@@ -2032,6 +2032,15 @@
       "ct2_solar_w": {
         "name": "Solarklemme Leistung"
       },
+      "ct2_l1_w": {
+        "name": "CT2 Phase A Leistung"
+      },
+      "ct2_l2_w": {
+        "name": "CT2 Phase B Leistung"
+      },
+      "ct2_l3_w": {
+        "name": "CT2 Phase C Leistung"
+      },
       "grid_l1_voltage_v": {
         "name": "Phase A Spannung"
       },
