@@ -6,6 +6,9 @@
         "description": "Choose how to connect to your EcoFlow devices.\n\n**Standard** - Official EcoFlow IoT API. Supported by EcoFlow. Updates every 10-30 seconds. Requires Developer API keys.\n\n**Enhanced** - Community-driven real-time connection. Updates every ~3 seconds. Requires your EcoFlow app login. Unofficial - use at your own risk.\n\n**Local** - Direct Modbus/TCP connection to a PowerOcean on your network. No cloud and no account needed. Updates every ~2 seconds. Shows values and can change two settings (Backup Reserve and Indicator Brightness). Only the three-phase PowerOcean is supported. Modbus has to be enabled for your device by EcoFlow support first.",
         "data": {
           "mode": "Connection Mode"
+        },
+        "data_description": {
+          "mode": "How Home Assistant connects to your EcoFlow devices."
         }
       },
       "developer": {
@@ -14,6 +17,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key from your EcoFlow Developer Portal account.",
+          "secret_key": "Secret Key paired with the Access Key above."
         }
       },
       "app_credentials": {
@@ -22,6 +29,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Email address of your EcoFlow app account.",
+          "password": "Password of your EcoFlow app account."
         }
       },
       "local": {
@@ -43,6 +54,9 @@
         "description": "Select the EcoFlow devices you want to add to Home Assistant.\n\nA device marked \"not supported yet\" has no parser here, so it will only produce two diagnostic sensors. Adding it is still worth doing, because a diagnostics download from it attached to a GitHub issue is what support for a new model is built from. Your diagnostics download already carries the raw data such a device reports, so nothing needs switching on first.",
         "data": {
           "devices": "Devices"
+        },
+        "data_description": {
+          "devices": "Select the devices this entry should read."
         }
       },
       "reauth_confirm": {
@@ -51,6 +65,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key from your EcoFlow Developer Portal account.",
+          "secret_key": "Secret Key paired with the Access Key above."
         }
       },
       "reauth_enhanced": {
@@ -59,6 +77,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Email address of your EcoFlow app account.",
+          "password": "Password of your EcoFlow app account."
         }
       },
       "reauth_app": {
@@ -67,6 +89,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Email address of your EcoFlow app account.",
+          "password": "Password of your EcoFlow app account."
         }
       },
       "reconfigure_app": {
@@ -75,6 +101,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Email address of your EcoFlow app account.",
+          "password": "Password of your EcoFlow app account."
         }
       },
       "reconfigure_confirm": {
@@ -83,6 +113,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key from your EcoFlow Developer Portal account.",
+          "secret_key": "Secret Key paired with the Access Key above."
         }
       },
       "reconfigure_enhanced": {
@@ -91,6 +125,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Email address of your EcoFlow app account.",
+          "password": "Password of your EcoFlow app account."
         }
       },
       "reconfigure_menu": {
@@ -110,6 +148,11 @@
           "host": "Host",
           "port": "Port",
           "unit_id": "Unit ID"
+        },
+        "data_description": {
+          "host": "DNS name (or address) of the PowerOcean on your network.",
+          "port": "Modbus/TCP port of the device. 502 unless your device uses another one.",
+          "unit_id": "Modbus unit ID of the device. 1 unless it was changed."
         }
       },
       "devices_app": {
@@ -117,6 +160,9 @@
         "description": "Select the EcoFlow devices you want to add to Home Assistant.\n\nA device marked \"not supported yet\" has no parser here, so it will only produce two diagnostic sensors. Adding it is still worth doing, because a diagnostics download from it attached to a GitHub issue is what support for a new model is built from. Switch the diagnostic data recording in the integration options on first and download afterwards, because with account sign-in the download does not carry that raw data on its own.",
         "data": {
           "devices": "Devices"
+        },
+        "data_description": {
+          "devices": "Select the devices this entry should read."
         }
       }
     },
@@ -156,6 +202,7 @@
           "powerpulse_vehicle_energy": "Track completed PowerPulse charging energy by vehicle"
         },
         "data_description": {
+          "mode": "How Home Assistant connects to your EcoFlow devices.",
           "devices": "Selecting a device is what makes this integration read it. A device marked \"not supported yet\" has no parser here, so it produces two diagnostic sensors and nothing else. Leaving it selected is still worth doing, because a diagnostics download from it attached to a GitHub issue is what support for a new model is built from. Your diagnostics download already carries the raw data such a device reports, so nothing needs switching on first.",
           "raw_capture": "Keeps more of the raw messages your devices send, records any device this integration does not support yet, and records the settings the EcoFlow app writes to your devices while it runs. That last one is how a control gets built for a model nobody here owns: changing the setting in the app once, with this on, shows what the device accepts. Only worth switching on if it was asked for in a GitHub issue, since the data is only useful attached to a diagnostics download. Nothing is ever sent to your devices, and the recording stops by itself after 24 hours.",
           "powerpulse_vehicle_energy": "Reads completed charging sessions from your EcoFlow account about every 5 minutes and keeps a local record of them in Home Assistant. The record is removed when you delete the integration."
@@ -167,6 +214,10 @@
         "data": {
           "access_key": "Access Key",
           "secret_key": "Secret Key"
+        },
+        "data_description": {
+          "access_key": "Access Key from your EcoFlow Developer Portal account.",
+          "secret_key": "Secret Key paired with the Access Key above."
         }
       },
       "enhanced": {
@@ -175,6 +226,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "Email address of your EcoFlow app account.",
+          "password": "Password of your EcoFlow app account."
         }
       },
       "init_app": {
@@ -187,6 +242,7 @@
           "powerpulse_vehicle_energy": "Track completed PowerPulse charging energy by vehicle"
         },
         "data_description": {
+          "mode": "How Home Assistant connects to your EcoFlow devices.",
           "devices": "Selecting a device is what makes this integration read it. A device marked \"not supported yet\" has no parser here, so it produces two diagnostic sensors and nothing else. Leaving it selected is still worth doing, because a diagnostics download from it attached to a GitHub issue is what support for a new model is built from. Switch the diagnostic data recording below on first and download afterwards, because with account sign-in the download does not carry that raw data on its own.",
           "raw_capture": "Keeps more of the raw messages your devices send, records any device this integration does not support yet, and records the settings the EcoFlow app writes to your devices while it runs. That last one is how a control gets built for a model nobody here owns: changing the setting in the app once, with this on, shows what the device accepts. Only worth switching on if it was asked for in a GitHub issue, since the data is only useful attached to a diagnostics download. Nothing is ever sent to your devices, and the recording stops by itself after 24 hours.",
           "powerpulse_vehicle_energy": "Reads completed charging sessions from your EcoFlow account about every 5 minutes and keeps a local record of them in Home Assistant. The record is removed when you delete the integration."
@@ -4174,9 +4230,31 @@
       "ev_stop_charging": {
         "name": "Wallbox Stop Charging"
       }
+    },
+    "climate": {
+      "wave3": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "None",
+              "normal": "Normal",
+              "max": "Max",
+              "sleep": "Sleep",
+              "eco": "Eco"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {
+    "connection_mode": {
+      "options": {
+        "standard": "Standard - Official EcoFlow API",
+        "enhanced": "Enhanced - Real-time (~3 s)",
+        "local": "Local - three-phase PowerOcean via Modbus/TCP"
+      }
+    },
     "fault_code": {
       "options": {
         "100": "Power outage",
@@ -4430,6 +4508,39 @@
     },
     "smart_panel_40_write_not_confirmed": {
       "message": "The panel did not confirm the new circuit state within the time allowed. The switch reflects what the panel reports."
+    },
+    "local_heartbeat_not_acknowledged": {
+      "message": "The device did not acknowledge the control heartbeat: {error}"
+    },
+    "local_register_write_failed": {
+      "message": "The device did not accept {key} = {value}: {error}"
+    },
+    "local_register_unusable_readback": {
+      "message": "The device returned no usable value for {key}."
+    },
+    "local_register_mismatch": {
+      "message": "The device holds {key} = {held} after writing {value}."
+    },
+    "local_device_not_reachable": {
+      "message": "Local Modbus device {device} is not reachable: {error}"
+    },
+    "local_entry_needs_single_device": {
+      "message": "A local Modbus entry requires exactly one device."
+    },
+    "local_shared_modbus_conflict": {
+      "message": "The shared Modbus connection already holds this device with different link settings (host string or port differ from the other integration)."
+    },
+    "cloud_not_reachable": {
+      "message": "EcoFlow cloud is not reachable for {device}."
+    },
+    "charging_history_load_failed": {
+      "message": "The charging history ledger could not be loaded; keeping the stored data unchanged."
+    },
+    "charging_history_save_failed": {
+      "message": "Could not save the completed charging history."
+    },
+    "invalid_select_option": {
+      "message": "Option {option} is not valid for {entity}."
     }
   }
 }

@@ -40,6 +40,20 @@ STREAM_TASK_SWITCH_KEYS = {"scheduled_charge_task", "scheduled_discharge_task"}
 SMART_PANEL_40_SWITCH_KEYS = {"circuit_switch"}
 
 
+# Translated HA exception calls carry `translation_key=` for `exceptions.*`,
+# never for `entity.sensor.*`.
+_EXCEPTION_CALL_NAMES = frozenset(
+    {
+        "HomeAssistantError",
+        "ServiceValidationError",
+        "ConfigEntryError",
+        "ConfigEntryNotReady",
+        "UpdateFailed",
+        "_UpdateFailedUnreachable",
+    }
+)
+
+
 # Runtime-discovered vehicle sensors in charging_history.py.
 def _vehicle_sensor_keys(source: str | None = None) -> set[str]:
     tree = ast.parse(
@@ -72,6 +86,12 @@ def _vehicle_sensor_keys(source: str | None = None) -> set[str]:
             assert node.value is not None
             keys.update(values(node.value))
         elif isinstance(node, ast.Call):
+            func = node.func
+            call_name = (
+                func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            )
+            if call_name in _EXCEPTION_CALL_NAMES:
+                continue
             for keyword in node.keywords:
                 if keyword.arg == "translation_key":
                     keys.update(values(keyword.value))
@@ -305,6 +325,8 @@ def test_vehicle_energy_names_match_across_files() -> None:
         'self._attr_translation_key: str = "new_key"',
         'self._attr_translation_key = "new_key"',
         'SensorEntityDescription(key="energy", translation_key="new_key")',
+        'self._attr_translation_key = "new_key"\n'
+        'raise UpdateFailed(translation_key="not_a_sensor_key")',
     ],
 )
 def test_vehicle_translation_discovery_shapes(source):

@@ -104,6 +104,8 @@ from .entity import (
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 OPTIMISTIC_LOCK_S = 5.0
 
 # The two kinds a STREAM AC 5000 task list entry carries (#681).

@@ -523,7 +523,10 @@ async def _async_setup_local_entry(
     """
     devices = entry.data.get(CONF_DEVICES, [])
     if len(devices) != 1:
-        raise ConfigEntryError("A local Modbus entry needs exactly one device")
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="local_entry_needs_single_device",
+        )
 
     try:
         coordinator = EcoFlowLocalModbusCoordinator(hass, entry, devices[0])
@@ -539,8 +542,8 @@ async def _async_setup_local_entry(
             "The shared Modbus connection refused the device: %s", type(err).__name__
         )
         raise ConfigEntryError(
-            "The shared Modbus connection already holds this device with other "
-            "link settings (host string or port differ from the other integration)"
+            translation_domain=DOMAIN,
+            translation_key="local_shared_modbus_conflict",
         ) from None
     # A device that does not answer raises ConfigEntryNotReady here, and Home
     # Assistant retries with its own backoff.

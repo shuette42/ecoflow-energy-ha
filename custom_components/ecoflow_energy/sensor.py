@@ -84,6 +84,8 @@ from .fault_codes import FAULT_CODES_KEY, async_load_fault_names
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 TASK_LIST_KEYS = (TASK_LIST_KEY, EV_TASK_LIST_KEY)
 
 # Map string → HA enum

@@ -856,6 +856,7 @@ class TestWave3ClimateEntitySet:
         entity = entities[0]
         assert entity.unique_id.endswith("_climate")
         assert entity.name is None
+        assert entity.translation_key == "wave3"
 
     async def test_the_climate_platform_skips_a_delta_3_device(
         self, hass: HomeAssistant

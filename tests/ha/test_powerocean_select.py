@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.const import (
@@ -121,17 +121,43 @@ class TestEcoFlowSelect:
 
         coordinator.async_set_powerocean_work_mode.assert_called_once_with(12)
 
-    async def test_async_select_option_invalid_ignored(
+    async def test_async_select_option_invalid_raises_validation_error(
         self,
         hass: HomeAssistant,
         enhanced_config_entry: MockConfigEntry,
     ) -> None:
-        """Options not in the exposed list are rejected without calling SET."""
+        """Options not in the exposed list raise ServiceValidationError without SET."""
         entity, coordinator = self._make_entity(hass, enhanced_config_entry)
         coordinator.async_set_powerocean_work_mode = AsyncMock()
 
-        await entity.async_select_option("backup")
+        with pytest.raises(ServiceValidationError) as excinfo:
+            await entity.async_select_option("backup")
 
+        assert excinfo.value.translation_key == "invalid_select_option"
+        assert excinfo.value.translation_placeholders == {
+            "option": "backup",
+            "entity": "work_mode",
+        }
+        coordinator.async_set_powerocean_work_mode.assert_not_called()
+
+    async def test_async_select_option_invalid_uses_entity_id_when_set(
+        self,
+        hass: HomeAssistant,
+        enhanced_config_entry: MockConfigEntry,
+    ) -> None:
+        """When entity_id is assigned, invalid_select_option uses it as placeholder."""
+        entity, coordinator = self._make_entity(hass, enhanced_config_entry)
+        entity.entity_id = "select.powerocean_work_mode"
+        coordinator.async_set_powerocean_work_mode = AsyncMock()
+
+        with pytest.raises(ServiceValidationError) as excinfo:
+            await entity.async_select_option("backup")
+
+        assert excinfo.value.translation_key == "invalid_select_option"
+        assert excinfo.value.translation_placeholders == {
+            "option": "backup",
+            "entity": "select.powerocean_work_mode",
+        }
         coordinator.async_set_powerocean_work_mode.assert_not_called()
 
     async def test_set_failed_no_optimistic_update(

@@ -26,6 +26,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorMode
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ecoflow_energy.config_flow import EcoFlowEnergyConfigFlow
@@ -918,8 +919,17 @@ async def test_the_mode_choice_says_local_is_for_the_three_phase_powerocean(
     data_schema = result["data_schema"]
     assert data_schema is not None
     schema = data_schema.schema
-    choices = next(v for k, v in schema.items() if k == CONF_MODE).container
-    assert "three-phase PowerOcean" in choices[MODE_LOCAL]
+    validator = next(v for k, v in schema.items() if k == CONF_MODE)
+    assert isinstance(validator, SelectSelector)
+    assert validator.config["options"] == [MODE_STANDARD, MODE_ENHANCED, MODE_LOCAL]
+    assert validator.config["translation_key"] == "connection_mode"
+    assert validator.config["mode"] == SelectSelectorMode.DROPDOWN
+
+    for rel in ("strings.json", "translations/en.json"):
+        selector = json.loads((_PACKAGE / rel).read_text())["selector"]
+        local_label = selector["connection_mode"]["options"][MODE_LOCAL]
+        assert "three-phase PowerOcean" in local_label
+        assert "Modbus/TCP" in local_label
 
 
 async def test_the_options_button_is_offered_to_cloud_entries_only(

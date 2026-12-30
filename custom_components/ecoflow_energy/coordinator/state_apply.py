@@ -939,6 +939,13 @@ class StateApplyMixin(_Base):
         if own_connection:
             self._last_mqtt_ts = now
             self._device_available = True
+            if not was_available and self._http_client is not None:
+                _LOGGER.info(
+                    "Device %s [%s] is available again (MQTT data received)",
+                    self.device_name,
+                    self.device_tag,
+                )
+                self._log_event("http_recovered", "mqtt_data")
             # MQTT data proves the device is reachable and the credentials
             # valid: clear both the availability count and the refusal count
             # (#2, #437). The prompt is also gated on `_last_mqtt_ts` itself.

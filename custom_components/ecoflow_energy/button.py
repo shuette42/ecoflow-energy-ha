@@ -35,6 +35,8 @@ from .entity import reading_reported, wallbox_control_withheld
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 
 def _gate_key(definition: EcoFlowButtonDef, route: Literal["sibling", "own"]) -> str:
     """Return the reading that must be reported before this button is created.

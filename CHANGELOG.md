@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Local mode (three-phase PowerOcean): existing outage and held-counter Repair notices (`local_device_not_answering` and `local_counter_held`) are now linked to their config entry on Home Assistant 2026.11+ (with matching removal of ignored held-counter notices on entry deletion for earlier versions), and initial connection or timeout failures now raise `UpdateFailedUnreachable` on Home Assistant 2026.12+ so Home Assistant logs them at `INFO` level instead of `ERROR` (falling back to `UpdateFailed` on Home Assistant 2025.6 through 2026.11, while serial mismatch, Modbus exception, and protocol errors stay visible as `UpdateFailed`). Existing entities, readings, and controls are unchanged.
+- Translations and validation: all remaining Local Modbus, cloud setup, charging history, and invalid select option errors now use translated messages across all six languages, and invalid control inputs raise `ServiceValidationError` instead of generic errors or silent warnings. WAVE 3 climate `preset_mode` states and the setup/options connection mode dropdown are now localized in all six languages, with field help descriptions across all setup, options, re-authentication, and reconfigure dialogs.
+- Standard Mode logging and platform metadata: Standard Mode now logs a single `INFO` message when a device becomes unavailable over HTTP and when it recovers over HTTP or MQTT, and all seven entity platforms declare `PARALLEL_UPDATES = 0`. Added concise integration options, known limitations, and removal instructions to `README.md` and the How It Works guide. Existing entities, readings, and controls are unchanged.
 
 ### Fixed
 

@@ -53,6 +53,6 @@ Counts are the device-specific entity definitions. Every account entry additiona
 - [Connection modes](guides/connection-modes.md) - Standard, Enhanced and Local compared, with the serial prefixes that need the account sign-in
 - [Energy Dashboard](guides/energy-dashboard.md) - which sensor goes into which slot, per device
 - [Automation examples](guides/automation-examples.md) - ready-made automations for the battery, the backup reserve and the work mode
-- [How it works](guides/how-it-works.md) - the design decisions, and how the connection recovers on its own
+- [How it works](guides/how-it-works.md) - the design decisions, connection recovery, integration options, known limitations and removal
 - [Troubleshooting](guides/troubleshooting.md) - no entities, no data updates, the local connection, credentials, diagnostics
 - [Upgrading](guides/upgrading.md) - notes for owners who upgrade

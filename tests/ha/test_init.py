@@ -1966,3 +1966,51 @@ class TestRawCaptureWithoutASkippedDevice:
 
         assert entry.data[CONF_RAW_CAPTURE] is False
         assert CONF_RAW_CAPTURE_UNTIL not in entry.data
+
+
+class TestQualityScalePlatforms:
+    """Platforms declare PARALLEL_UPDATES = 0 and local setup errors translate."""
+
+    def test_all_seven_platforms_declare_parallel_updates_zero(self) -> None:
+        from custom_components.ecoflow_energy import (
+            binary_sensor,
+            button,
+            climate,
+            number,
+            select,
+            sensor,
+            switch,
+        )
+
+        for mod in (
+            sensor,
+            binary_sensor,
+            number,
+            switch,
+            select,
+            button,
+            climate,
+        ):
+            assert mod.PARALLEL_UPDATES == 0, f"{mod.__name__} missing PARALLEL_UPDATES"
+
+    async def test_local_entry_with_wrong_device_count_is_translated_setup_error(
+        self, hass: HomeAssistant
+    ) -> None:
+        from homeassistant.config_entries import ConfigEntryState
+
+        from custom_components.ecoflow_energy.const import MODE_LOCAL
+
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="EcoFlow Energy Local (HJ31)",
+            data={CONF_MODE: MODE_LOCAL, CONF_DEVICES: []},
+            unique_id="local_empty_test",
+            version=3,
+        )
+        entry.add_to_hass(hass)
+
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.SETUP_ERROR
+        assert entry.error_reason_translation_key == "local_entry_needs_single_device"

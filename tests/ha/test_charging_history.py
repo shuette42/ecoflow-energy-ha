@@ -1102,3 +1102,30 @@ async def test_index_silent_write_failure_is_detected(hass):
         pytest.raises(OSError, match="index write could not be verified"),
     ):
         await async_register_history_stores(hass, config, [SERIAL])
+
+
+async def test_load_and_save_failures_raise_translated_update_failed(hass):
+    """charging_history.py:97 and :130 raise translated UpdateFailed exceptions."""
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
+    coord = ChargingHistoryCoordinator(hass, entry(hass), SERIAL, api(hass))
+    coord._restore_failed = True
+    with (
+        patch.object(coord.store, "async_load", side_effect=OSError("disk error")),
+        pytest.raises(UpdateFailed) as load_exc,
+    ):
+        await coord._async_update_data()
+    assert load_exc.value.translation_key == "charging_history_load_failed"
+    assert load_exc.value.translation_domain == DOMAIN
+
+    coord._restore_failed = False
+    coord.api.get_powerpulse_orders = AsyncMock(return_value=[record()])
+    with (
+        patch.object(coord.store, "async_save", side_effect=OSError("disk full")),
+        pytest.raises(UpdateFailed) as save_exc,
+    ):
+        await coord._async_update_data()
+    assert save_exc.value.translation_key == "charging_history_save_failed"
+    assert save_exc.value.translation_domain == DOMAIN
+    assert isinstance(save_exc.value.__cause__, OSError)
+    await coord.async_shutdown()

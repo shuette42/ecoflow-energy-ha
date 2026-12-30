@@ -47,6 +47,8 @@ from .entity import (
 
 _LOGGER = logging.getLogger(__name__)
 
+PARALLEL_UPDATES = 0
+
 # How long a bundled gesture waits for the device to report a mode switch
 # before it sends the value that switch was bundled with, and how often it
 # looks. Measured on hardware 2026-09-07: the device reports a new mode 1.0
@@ -127,6 +129,8 @@ class EcoFlowWave3Climate(
 
     _attr_has_entity_name = True
     _attr_name = None
+    # Keeps ADR-021 D-C2 device-named identity while translating preset_mode states.
+    _attr_translation_key = "wave3"
     # Home Assistant 2026.11 deprecates the non-native names (gone in 2027.11) and
     # declares them final: once the type-check environment moves to 2026.11 or
     # newer, the legacy branch below needs a `# type: ignore[misc]`, and it goes

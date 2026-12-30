@@ -38,7 +38,7 @@ import homeassistant.util.dt as dt_util
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import update_coordinator as uc
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -492,7 +492,9 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._link.write_register(HEARTBEAT_OFFSET, 1)
             except ModbusLocalError as err:
                 raise HomeAssistantError(
-                    f"The device did not acknowledge the control heartbeat: {err}"
+                    translation_domain=DOMAIN,
+                    translation_key="local_heartbeat_not_acknowledged",
+                    translation_placeholders={"error": str(err)},
                 ) from err
             # The first beat was awaited: a turn-off or an unload may have
             # arrived meanwhile. The unit then returns control by itself
@@ -720,19 +722,35 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raw = await self._link.read_blocks([(offset, 1)])
         except ModbusLocalError as err:
             raise HomeAssistantError(
-                f"The device did not take {key} = {value}: {err}"
+                translation_domain=DOMAIN,
+                translation_key="local_register_write_failed",
+                translation_placeholders={
+                    "key": key,
+                    "value": str(value),
+                    "error": str(err),
+                },
             ) from err
         # The register is decoded by the poll's own parser, so a read-back can
         # never publish what a poll would not.
         held = parse_registers({offset: raw[offset]}).get(key)
         if held is None:
-            raise HomeAssistantError(f"The device returned no usable value for {key}")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="local_register_unusable_readback",
+                translation_placeholders={"key": key},
+            )
         # What the device holds is shown whether or not it is what was asked for.
         self._device_data[key] = held
         self.async_set_updated_data(dict(self._device_data))
         if held != value:
             raise HomeAssistantError(
-                f"The device holds {key} = {held} after writing {value}"
+                translation_domain=DOMAIN,
+                translation_key="local_register_mismatch",
+                translation_placeholders={
+                    "key": key,
+                    "held": str(held),
+                    "value": str(value),
+                },
             )
 
     # ------------------------------------------------------------------
@@ -773,7 +791,7 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or abs(watts) < _SETPOINT_MIN_W
             or abs(watts) > BATTERY_SETPOINT_CAP_W
         ):
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="battery_setpoint_out_of_range",
                 translation_placeholders={
@@ -1069,13 +1087,17 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self._device_data:
             # Never delivered anything: HA turns this into ConfigEntryNotReady
             # on the first refresh and retries with its own backoff.
-            exc_cls = (
-                _UpdateFailedUnreachable
-                if isinstance(err, (ModbusConnectError, ModbusTimeoutError))
-                else UpdateFailed
-            )
-            raise exc_cls(
-                f"Local Modbus device {self.device_tag} not reachable: {err}"
+            placeholders = {"device": self.device_tag, "error": str(err)}
+            if isinstance(err, (ModbusConnectError, ModbusTimeoutError)):
+                raise _UpdateFailedUnreachable(
+                    translation_domain=DOMAIN,
+                    translation_key="local_device_not_reachable",
+                    translation_placeholders=placeholders,
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="local_device_not_reachable",
+                translation_placeholders=placeholders,
             ) from err
 
         if isinstance(err, _SerialMismatchError):

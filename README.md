@@ -1,6 +1,6 @@
 ![EcoFlow Energy. Your solar, battery and home. In Home Assistant, in your hands. A house at dusk with solar panels on the roof, a home battery on the wall by the front door and an electric car in the driveway. A glowing line of light runs from the roof panels down to the battery.](./images/hero.webp)
 
-Your EcoFlow solar, battery and power stations, right on your Home Assistant dashboard. See where your power goes, change settings on supported devices, and build automations that fit your day.
+Your [EcoFlow](https://www.ecoflow.com) solar, battery and power stations, right on your Home Assistant dashboard. See where your power goes, change settings on supported devices, and build automations that fit your day.
 
 ![Four illustrated tiles: a home battery on a house wall, solar panels on a balcony, a power station with a lamp, and a car at a charging post. The captions read Home battery, Balcony solar, Power station and EV charging.](./images/devices.webp)
 
@@ -85,6 +85,8 @@ Standard and Enhanced use the EcoFlow cloud. **PowerOcean: use Enhanced.** Detai
 3. **Pick your connection** and sign in. Your devices appear on their own.
 
 Coming from another EcoFlow integration? Both can run side by side while you switch, see [moving from another integration](documentation/migration-from-another-integration.md).
+
+**Remove.** Open **Settings > Devices & services > EcoFlow Energy**, select the three dots on the entry and choose **Delete** (this also clears any local PowerPulse charging history). Then remove **EcoFlow Energy** in the Home Assistant Marketplace or HACS and restart Home Assistant.
 
 ## Help
 

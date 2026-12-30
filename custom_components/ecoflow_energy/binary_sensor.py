@@ -51,6 +51,8 @@ from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
 from .entity import EcoFlowWriteGateMixin, accessory_ready, label_placeholders
 
+PARALLEL_UPDATES = 0
+
 _ENTITY_CATEGORY_MAP = {
     "diagnostic": EntityCategory.DIAGNOSTIC,
     "config": EntityCategory.CONFIG,

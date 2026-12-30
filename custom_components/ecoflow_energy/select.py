@@ -30,6 +30,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -75,6 +76,8 @@ from .entity import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 OPTIMISTIC_LOCK_S = 5.0
 
@@ -334,13 +337,14 @@ class EcoFlowSelect(CoordinatorEntity[EcoFlowDeviceCoordinator], SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Send a SET command to change the selected option."""
         if option not in self._definition.options:
-            _LOGGER.warning(
-                "Select option %s not in allowed options %s for %s",
-                option,
-                self._definition.options,
-                self._definition.key,
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_select_option",
+                translation_placeholders={
+                    "option": option,
+                    "entity": self.entity_id or self._definition.key,
+                },
             )
-            return
 
         if self.coordinator.device_type == DEVICE_TYPE_POWERPULSE2:
             # No optimistic apply: the coordinator returns only once the
@@ -575,6 +579,15 @@ class EcoFlowLocalBatteryModeSelect(
 
     async def async_select_option(self, option: str) -> None:
         """Run the mode change; the coordinator confirms it before returning."""
+        if option not in self._definition.options:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_select_option",
+                translation_placeholders={
+                    "option": option,
+                    "entity": self.entity_id or self._definition.key,
+                },
+            )
         await self.coordinator.async_set_battery_mode(option)
 
     @callback
