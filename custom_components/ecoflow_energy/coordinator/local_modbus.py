@@ -222,6 +222,15 @@ def _last_error_text(err: ModbusLocalError) -> str:
     return f"{type(err).__name__}: {err}"
 
 
+def _cause_for_raise(err: ModbusLocalError) -> ModbusLocalError | None:
+    """Return ``err`` for exception chaining unless it carries endpoint details."""
+    if isinstance(err, ModbusConnectError) or (
+        isinstance(err, ModbusProtocolError) and err.__cause__ is not None
+    ):
+        return None
+    return err
+
+
 class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll one PowerOcean over Modbus/TCP and publish the decoded readings."""
 
@@ -494,8 +503,8 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="local_heartbeat_not_acknowledged",
-                    translation_placeholders={"error": str(err)},
-                ) from err
+                    translation_placeholders={"error": _last_error_text(err)},
+                ) from _cause_for_raise(err)
             # The first beat was awaited: a turn-off or an unload may have
             # arrived meanwhile. The unit then returns control by itself
             # within the lapse time, and no heartbeat starts.
@@ -727,9 +736,9 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_placeholders={
                     "key": key,
                     "value": str(value),
-                    "error": str(err),
+                    "error": _last_error_text(err),
                 },
-            ) from err
+            ) from _cause_for_raise(err)
         # The register is decoded by the poll's own parser, so a read-back can
         # never publish what a poll would not.
         held = parse_registers({offset: raw[offset]}).get(key)
@@ -1087,18 +1096,19 @@ class EcoFlowLocalModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self._device_data:
             # Never delivered anything: HA turns this into ConfigEntryNotReady
             # on the first refresh and retries with its own backoff.
-            placeholders = {"device": self.device_tag, "error": str(err)}
+            placeholders = {"device": self.device_tag, "error": self.last_error}
+            cause = _cause_for_raise(err)
             if isinstance(err, (ModbusConnectError, ModbusTimeoutError)):
                 raise _UpdateFailedUnreachable(
                     translation_domain=DOMAIN,
                     translation_key="local_device_not_reachable",
                     translation_placeholders=placeholders,
-                ) from err
+                ) from cause
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="local_device_not_reachable",
                 translation_placeholders=placeholders,
-            ) from err
+            ) from cause
 
         if isinstance(err, _SerialMismatchError):
             if not self._mismatch_warned:

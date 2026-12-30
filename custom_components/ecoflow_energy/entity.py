@@ -273,6 +273,15 @@ def raise_set_rejected(entity_id: str, reason: str) -> NoReturn:
     )
 
 
+def raise_set_device_refused(entity_id: str, reason: str) -> NoReturn:
+    """Report a valid write that the device refused at runtime."""
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="set_value_rejected",
+        translation_placeholders={"entity": entity_id, "reason": reason},
+    )
+
+
 @callback
 def accessory_ready(
     coordinator: EcoFlowDeviceCoordinator,

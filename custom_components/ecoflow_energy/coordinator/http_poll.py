@@ -105,8 +105,7 @@ class HttpPollMixin(_Base):
                 if self._device_available:
                     self._device_available = False
                     _LOGGER.info(
-                        "Device %s [%s] is unavailable (no HTTP response)",
-                        self.device_name,
+                        "Device %s is unavailable (no usable quota data)",
                         self.device_tag,
                     )
                     self._log_event(
@@ -179,8 +178,7 @@ class HttpPollMixin(_Base):
         self._device_available = True
         if not was_available:
             _LOGGER.info(
-                "Device %s [%s] is available again",
-                self.device_name,
+                "Device %s is available again",
                 self.device_tag,
             )
             self._log_event("http_recovered", "http_poll")

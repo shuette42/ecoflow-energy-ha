@@ -1543,7 +1543,7 @@ async def test_a_write_that_fails_on_the_wire_is_an_error_and_changes_nothing(
     assert excinfo.value.translation_placeholders == {
         "key": "ems_backup_ratio_pct",
         "value": str(before + 1),
-        "error": "no answer",
+        "error": "ModbusTimeoutError: no answer",
     }
 
     assert coordinator.data["ems_backup_ratio_pct"] == before
@@ -3265,7 +3265,9 @@ async def test_heartbeat_not_acknowledged_raises_translated_home_assistant_error
 
     assert not isinstance(excinfo.value, ServiceValidationError)
     assert excinfo.value.translation_key == "local_heartbeat_not_acknowledged"
-    assert excinfo.value.translation_placeholders == {"error": "heartbeat timed out"}
+    assert excinfo.value.translation_placeholders == {
+        "error": "ModbusTimeoutError: heartbeat timed out"
+    }
     assert isinstance(excinfo.value.__cause__, ModbusTimeoutError)
 
 
@@ -3287,8 +3289,9 @@ async def test_first_poll_failure_raises_translated_update_failed_branches(
     assert exc_conn.value.translation_key == "local_device_not_reachable"
     assert exc_conn.value.translation_placeholders == {
         "device": coordinator_conn.device_tag,
-        "error": "refused",
+        "error": "ModbusConnectError",
     }
+    assert exc_conn.value.__cause__ is None
     assert coordinator_conn.device_sn not in str(
         exc_conn.value.translation_placeholders
     )
@@ -3301,5 +3304,49 @@ async def test_first_poll_failure_raises_translated_update_failed_branches(
     assert exc_proto.value.translation_key == "local_device_not_reachable"
     assert exc_proto.value.translation_placeholders == {
         "device": coordinator_proto.device_tag,
-        "error": "bad crc",
+        "error": "ModbusProtocolError: bad crc",
     }
+
+
+async def test_local_modbus_translated_errors_never_leak_endpoint_details(
+    hass: HomeAssistant,
+) -> None:
+    """Connect errors scrub host/port from placeholders and suppress raw __cause__."""
+    raw_os = OSError(61, "Connect call failed ('192.0.2.55', 502)")
+    expected_error = f"ModbusConnectError: {type(raw_os).__name__}, errno 61"
+    connect_err = ModbusConnectError("192.0.2.55:502 refused")
+    connect_err.__cause__ = raw_os
+
+    # 1. Initial unreachable poll
+    coordinator_init, _stub = _with_stub(hass, _local_entry(), [connect_err])
+    with pytest.raises(local_modbus._UpdateFailedUnreachable) as exc_init:
+        await coordinator_init._async_update_data()
+    assert exc_init.value.__cause__ is None
+    assert exc_init.value.translation_placeholders == {
+        "device": coordinator_init.device_tag,
+        "error": expected_error,
+    }
+    assert "192.0.2.55" not in str(exc_init.value.translation_placeholders)
+    assert "502" not in str(exc_init.value.translation_placeholders)
+
+    # 2. Control heartbeat write
+    coordinator_hb, stub_hb = await _polled(hass, _local_entry())
+    stub_hb.write_errors = [connect_err]
+    with pytest.raises(HomeAssistantError) as exc_hb:
+        await coordinator_hb.async_set_control(True)
+    assert exc_hb.value.__cause__ is None
+    assert exc_hb.value.translation_placeholders == {"error": expected_error}
+    assert "192.0.2.55" not in str(exc_hb.value.translation_placeholders)
+
+    # 3. Register write
+    coordinator_wr, stub_wr = await _polled(hass, _local_entry())
+    stub_wr.write_errors = [connect_err]
+    with pytest.raises(HomeAssistantError) as exc_wr:
+        await coordinator_wr.async_write_register("ems_backup_ratio_pct", 30)
+    assert exc_wr.value.__cause__ is None
+    assert exc_wr.value.translation_placeholders == {
+        "key": "ems_backup_ratio_pct",
+        "value": "30",
+        "error": expected_error,
+    }
+    assert "192.0.2.55" not in str(exc_wr.value.translation_placeholders)

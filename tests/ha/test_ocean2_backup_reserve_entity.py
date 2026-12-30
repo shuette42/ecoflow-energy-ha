@@ -331,10 +331,13 @@ class TestRefusalShown:
         # coroutine that is awaiting the publish.
         mqtt.send_proto_set = _publish_and_refuse
 
+        from homeassistant.exceptions import ServiceValidationError
+
         with pytest.raises(HomeAssistantError) as refused:
             await entity.async_set_native_value(23.0)
         await hass.async_block_till_done()
 
+        assert not isinstance(refused.value, ServiceValidationError)
         assert refused.value.translation_key == "set_value_rejected"
         assert coordinator.data["backup_reserve_pct"] == 5
         assert shown == []

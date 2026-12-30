@@ -278,6 +278,14 @@ class DeviceValueNotReported(Exception):
     """
 
 
+class DeviceWriteRefused(Exception):
+    """The device refused a write that passed local input validation.
+
+    Platforms translate this into ``raise_set_device_refused`` (a runtime
+    ``HomeAssistantError`` rather than a ``ServiceValidationError``).
+    """
+
+
 class StreamNotMainUnit(Exception):
     """A Stream system setting was written on a unit that is not the main.
 
@@ -1731,7 +1739,7 @@ class SetCommandsMixin(_Base):
             # back. Seeding now would overwrite that with the refused value.
             # The record goes too, so later frames are not matched to it.
             self._ocean2_writes.pop(write.state_key, None)
-            raise ValueError(refusal)
+            raise DeviceWriteRefused(refusal)
         self._seed_device_values(**{write.state_key: write.written})
         # The seed replaces whatever a frame during the publish put in the
         # store, so the store holds this write's value again, not the unit's.
@@ -4113,14 +4121,16 @@ class SetCommandsMixin(_Base):
         def validate(rod_sn: str) -> None:
             if setting == "target_temp":
                 low, high = POWERGLOW_TARGET_TEMP_C_MIN, POWERGLOW_TARGET_TEMP_C_MAX
-                key = "powerglow_target_temp_range"
             else:
                 low, high = 0, powerglow_max_power_w(rod_sn)
-                key = "powerglow_target_power_range"
             if type(value) is not int or not low <= value <= high:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
-                    translation_key=key,
+                    translation_key=(
+                        "powerglow_target_temp_range"
+                        if setting == "target_temp"
+                        else "powerglow_target_power_range"
+                    ),
                     translation_placeholders={"min": str(low), "max": str(high)},
                 )
 

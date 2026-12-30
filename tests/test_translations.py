@@ -620,9 +620,11 @@ def _helper_translation_keys_in(path: Path) -> set[str]:
     return _helper_calls_in_source(path.read_text())[0]
 
 
-def _raised_translation_keys_in(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text())
+def _exception_calls_in_source(source: str) -> tuple[set[str], list[int]]:
+    """Return literal translation keys and untranslated HA exception call lines."""
+    tree = ast.parse(source)
     keys: set[str] = set()
+    untranslated_lines: list[int] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -630,12 +632,18 @@ def _raised_translation_keys_in(path: Path) -> set[str]:
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
         if name not in TRANSLATED_EXCEPTION_CLASSES:
             continue
-        for kw in node.keywords:
-            if kw.arg == "translation_key":
-                value = _get_string_value(kw.value)
-                if value:
-                    keys.add(value)
-    return keys
+        tk_kw = next((kw for kw in node.keywords if kw.arg == "translation_key"), None)
+        if node.args or tk_kw is None:
+            untranslated_lines.append(node.lineno)
+            continue
+        literal = _literal_strings(tk_kw.value)
+        if literal:
+            keys |= literal
+    return keys, untranslated_lines
+
+
+def _raised_translation_keys_in(path: Path) -> set[str]:
+    return _exception_calls_in_source(path.read_text())[0]
 
 
 class TestExceptionTranslations:
@@ -675,7 +683,36 @@ class TestExceptionTranslations:
             "powerpulse_sibling_offline",
             "powerpulse_max_current_range",
             "powerpulse_charge_mode_unknown",
+            "powerglow_target_power_range",
+            "powerglow_target_temp_range",
         } <= wallbox_keys
+
+    def test_every_ha_exception_call_is_translated(self):
+        """Every HA exception call uses translation_key= and no positional text."""
+        untranslated: dict[str, list[int]] = {}
+        for path in _integration_sources():
+            _, bad = _exception_calls_in_source(path.read_text())
+            if bad:
+                untranslated[path.name] = bad
+        assert not untranslated, (
+            f"Untranslated HA exception calls (positional arg or missing "
+            f"translation_key): {untranslated}"
+        )
+
+    def test_exception_call_gate_catches_plain_text_and_missing_key(self):
+        """Negative control: plain-text and missing-key exception calls must fail."""
+        keys, untranslated = _exception_calls_in_source(
+            "HomeAssistantError('plain text')\n"
+            "ServiceValidationError('raw', translation_domain=DOMAIN,\n"
+            "    translation_key='x')\n"
+            "UpdateFailed('raw error')\n"
+            "ConfigEntryError()\n"
+            "ServiceValidationError(\n"
+            "    translation_domain=DOMAIN, translation_key='a' if x else 'b'\n"
+            ")\n"
+        )
+        assert untranslated == [1, 2, 4, 5]
+        assert keys == {"a", "b"}
 
     def test_the_gate_reads_keys_passed_through_the_partner_helper(self):
         """Positive control: the two keys #631 added reach the helper as a

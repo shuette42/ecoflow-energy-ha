@@ -10794,6 +10794,45 @@ class TestStandardModeAvailabilityLogging:
             assert coordinator.device_tag in recov_logs[0].getMessage()
             assert coordinator.device_sn not in recov_logs[0].getMessage()
 
+    async def test_http_outage_and_recovery_never_leak_serial_tail_from_device_name(
+        self,
+        hass: HomeAssistant,
+        standard_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Empty product_name adds serial tail; logs must use device_tag only."""
+        standard_config_entry.add_to_hass(hass)
+        bk11_dev = {
+            "sn": "BK11TEST00009876",
+            "device_type": "stream_ultra",
+            "product_name": "",
+        }
+        coordinator = EcoFlowDeviceCoordinator(hass, standard_config_entry, bk11_dev)
+        assert "9876" in coordinator.device_name
+        coordinator._http_client = MagicMock()
+        coordinator._http_client.get_quota_all = AsyncMock(return_value={})
+        coordinator._http_client.last_error_code = None
+        coordinator._last_mqtt_ts = 0.0
+
+        with caplog.at_level(logging.INFO):
+            for _ in range(3):
+                await coordinator._async_update_data()
+            coordinator._http_client.get_quota_all = AsyncMock(return_value={"soc": 80})
+            await coordinator._async_update_data()
+
+        messages = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.INFO
+            and ("unavailable" in r.getMessage() or "available again" in r.getMessage())
+        ]
+        assert len(messages) == 2
+        assert "no usable quota data" in messages[0]
+        for msg in messages:
+            assert coordinator.device_tag in msg
+            assert "9876" not in msg
+            assert coordinator.device_sn not in msg
+
     async def test_enhanced_mode_mqtt_recovery_does_not_emit_http_recovery_log(
         self,
         hass: HomeAssistant,
@@ -10890,6 +10929,7 @@ class TestServiceValidationErrorBoundary:
         from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
         from custom_components.ecoflow_energy.entity import (
+            raise_set_device_refused,
             raise_set_failed,
             raise_set_rejected,
         )
@@ -10897,6 +10937,11 @@ class TestServiceValidationErrorBoundary:
         with pytest.raises(ServiceValidationError) as rejected:
             raise_set_rejected("number.test_entity", "must be below max")
         assert rejected.value.translation_key == "set_value_rejected"
+
+        with pytest.raises(HomeAssistantError) as refused:
+            raise_set_device_refused("number.test_entity", "device refused write")
+        assert not isinstance(refused.value, ServiceValidationError)
+        assert refused.value.translation_key == "set_value_rejected"
 
         with pytest.raises(HomeAssistantError) as failed:
             raise_set_failed("number.test_entity")
