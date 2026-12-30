@@ -235,9 +235,13 @@ class TestWrite:
     async def test_an_option_outside_the_list_sends_nothing(
         self, hass: HomeAssistant, key: str
     ) -> None:
+        from homeassistant.exceptions import ServiceValidationError
+
         coordinator, _ = _coordinator(hass)
 
-        await _select(coordinator, key).async_select_option("5_minutes")
+        with pytest.raises(ServiceValidationError) as excinfo:
+            await _select(coordinator, key).async_select_option("5_minutes")
+        assert excinfo.value.translation_key == "invalid_select_option"
 
         assert isinstance(coordinator.async_send_delta3_set, AsyncMock)
         coordinator.async_send_delta3_set.assert_not_called()
