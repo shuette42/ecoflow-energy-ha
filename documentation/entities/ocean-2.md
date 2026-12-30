@@ -2,15 +2,15 @@
 
 Full list of all entities created for the EcoFlow Ocean 2.
 
-**Totals:** 54 system sensors (55 on the `RE17` and `RE42`, which add a read-only Backup Reserve), plus 12 per battery module. 1 number and 1 switch on the `RE11` and `RE41`, 1 number on the `RE43`
+**Totals:** 54 system sensors (55 on the `RE17` and `RE42`, which add a read-only Backup Reserve, and 40 on the `RE16`, which adds the read-only Backup Reserve and has no Inverter Phase sensors), plus 12 per battery module. 1 number and 1 switch on the `RE11` and `RE41`, 1 number on the `RE43`
 
 The Ocean 2 reports through the account connection only, so it needs **Enhanced Mode**. The Developer API answers error 1006 for this device, the same position the `J32D`/`J32E` PowerOcean variants are in, so Standard Mode creates no usable entities.
 
-Five serial prefixes, one device: `RE11` for the 10 kW unit, `RE17` for the 12 kW one, `RE41` for the 8 kW single-phase Ocean 2 Plus, `RE43` for the 12 kW single-phase Ocean 2 Plus and `RE42`, a single-phase unit whose power rating is not established here. They differ in power rating and phase count. The inverter and grid phase sensors below read whatever phases a unit actually reports, so a single-phase `RE41`, `RE42` or `RE43` simply leaves Phase B and C empty rather than needing a separate entity set.
+Six serial prefixes, one device: `RE11` for the 10 kW unit, `RE16` for the 8 kW three-phase one, `RE17` for the 12 kW one, `RE41` for the 8 kW single-phase Ocean 2 Plus, `RE43` for the 12 kW single-phase Ocean 2 Plus and `RE42`, a single-phase unit whose power rating is not established here. They differ in power rating and phase count. The inverter and grid phase sensors below read whatever phases a unit actually reports, so a single-phase `RE41`, `RE42` or `RE43` simply leaves Phase B and C empty rather than needing a separate entity set.
 
-`RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone, and is confirmed on one installation through an owner's diagnostics recording (discussion #892), which showed the Backup Reserve being reported and following the app.
+`RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone, and is confirmed on one installation through an owner's diagnostics recording (discussion #892), which showed the Backup Reserve being reported and following the app. `RE16` is confirmed on one installation through an owner's two diagnostics downloads (discussion #910).
 
-Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE17` and `RE42` have no controls at all; they show the Backup Reserve as a read-only sensor.
+Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE16`, `RE17` and `RE42` have no controls at all; they show the Backup Reserve as a read-only sensor.
 
 Battery modules are read as well: 12 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
 
@@ -38,7 +38,7 @@ Work Mode, System State and Control Mode come mostly with the unit's full status
 | Grid Export Power | W | - | enabled | The negative half of Grid Power, as a positive number |
 | Battery Charge Power | W | - | enabled | The positive half of Battery Power |
 | Battery Discharge Power | W | - | enabled | The negative half of Battery Power, as a positive number |
-| AC Power | W | - | enabled | Total AC output of the inverter. Positive while the unit supplies the house on `RE11` and `RE41`; the `RE42` and `RE43` read it the other way round, see the note below |
+| AC Power | W | - | enabled | Total AC output of the inverter. Positive while the unit supplies the house on `RE11` and `RE41`; the `RE16`, `RE42` and `RE43` read it the other way round, see the note below |
 | Grid Frequency | Hz | - | enabled | AC frequency the inverter is synced to |
 | Inverter Phase A Voltage | V | diagnostic | disabled | Per-phase AC voltage at the inverter |
 | Inverter Phase B Voltage | V | diagnostic | disabled | Per-phase AC voltage at the inverter |
@@ -78,7 +78,7 @@ Work Mode, System State and Control Mode come mostly with the unit's full status
 | Power Saving Mode | - | diagnostic | enabled | `Deep`, `Standard` or `Off`, as set in the app. Read-only, appears once the unit reports it |
 | Power Saving Entry Threshold | W | diagnostic | enabled | The entry power of the power saving setting. Read-only, appears once the unit reports it |
 | Power Saving Exit Threshold | W | diagnostic | enabled | The exit power of the power saving setting. Read-only, appears once the unit reports it |
-| Backup Reserve | % | - | enabled | `RE17` and `RE42` only: the charge level the battery keeps back, as set in the app, read-only. The `RE11`, `RE41` and `RE43` have the Backup Reserve number instead. Appears once the unit reports it |
+| Backup Reserve | % | - | enabled | `RE16`, `RE17` and `RE42` only: the charge level the battery keeps back, as set in the app, read-only. The `RE11`, `RE41` and `RE43` have the Backup Reserve number instead. Appears once the unit reports it |
 
 ---
 
@@ -156,9 +156,15 @@ A unit populates as many strings as its MPPT inputs are wired. An entity that ne
 
 The device carries a value that reads like grid power and is the configured feed-in limit: constant `10000` on a unit capped at 10 kW, constant `0` on a zero-export unit. On the latter it is indistinguishable from a real meter reading at rest, which is how it survives casual checking. In the app the same value is resolved per serial and used to bound a slider, so it is the owner's own setting rather than a measurement, and no sensor is built on it. Grid Power comes from the inverter block instead.
 
-### The RE42 and RE43 report AC power with the opposite sign
+### The RE16, RE42 and RE43 report AC power with the opposite sign
 
 On the one `RE42` and the one `RE43` measured, total AC power and the inverter phase active power read negative while the unit supplies the house (down to -4,267 W against a 4,570 W house load on the `RE42`, -7,340 W against 7,800 W on the `RE43`), where an `RE11` and an `RE41` read positive in the same state. Battery, grid, home load and apparent power have the same sign on all four units. So does solar on the three that produced any (the `RE43` download was taken at night). AC Power and Inverter Phase A/B/C Active Power are therefore corrected per serial prefix for the `RE42` and `RE43` and read positive there too. Each rests on a single unit: if your `RE42` or `RE43` shows AC Power negative, please say so on #145.
+
+The one `RE16` measured reads total AC power the same way: +643 W while charging from the grid and -2,148 W while supplying a 3,550 W house load. AC Power is corrected for the `RE16` as well. This also rests on a single unit: if your `RE16` shows AC Power negative while it supplies the house, please say so on discussion #910.
+
+### The RE16 has no Inverter Phase sensors
+
+On the `RE16` the block that carries the inverter phase readings on the other prefixes follows the grid connection instead: its active power summed to the grid power in every recorded frame (8,010 W against a grid reading of 8,010 W, 3 W against 0 W), not to the inverter's own AC Power. Showing it as inverter output would be wrong, so the 15 Inverter Phase A/B/C sensors are not created on the `RE16`. Grid Phase A/B/C Voltage and Grid Frequency read as on the other prefixes.
 
 ### Home Power is reported, not calculated
 

@@ -31,7 +31,7 @@ from ..const import (
     RAW_FRAME_MAX_BYTES,
     supports_powerheat,
 )
-from ..ecoflow.const import ocean2_ac_sign_inverted
+from ..ecoflow.const import ocean2_ac_sign_inverted, ocean2_include_inv_phases
 from ..ecoflow.frame_capture import (
     build_frame_entry,
     decode_cmd_headers,
@@ -247,6 +247,18 @@ class MqttIngestMixin(_Base):
             for key in STREAM_STANDARD_JSON_ONLY_KEYS:
                 parsed.pop(key, None)
         return parsed or None
+
+    def _parse_ocean2_proto(self, payload: bytes) -> dict[str, Any] | None:
+        """Parse an Ocean 2 frame with this serial's per-prefix handling.
+
+        One helper for the get_reply and the property push so the AC sign and
+        the inverter phase omission cannot drift between the two paths.
+        """
+        return parse_ocean2_proto_message(
+            payload,
+            invert_ac_sign=ocean2_ac_sign_inverted(self.device_sn),
+            include_inv_phases=ocean2_include_inv_phases(self.device_sn),
+        )
 
     def _enforce_monotonic(self, parsed: dict[str, Any]) -> dict[str, Any]:
         """Drop values that would decrease a total_increasing sensor.
@@ -754,10 +766,7 @@ class MqttIngestMixin(_Base):
                 # the parser decodes every header itself, the same shape as
                 # the WAVE 3 and PowerPulse 2 above.
                 if self.device_type == DEVICE_TYPE_OCEAN2:
-                    return parse_ocean2_proto_message(
-                        payload,
-                        invert_ac_sign=ocean2_ac_sign_inverted(self.device_sn),
-                    )
+                    return self._parse_ocean2_proto(payload)
                 # Smart Panel 40 (#434, #814): full-state get_reply carries
                 # module mask and access_dev equipment slots.
                 if self.device_type == DEVICE_TYPE_SMART_PANEL_40:
@@ -937,10 +946,7 @@ class MqttIngestMixin(_Base):
                 # the parser decodes every header itself, the same shape as
                 # the WAVE 3 and PowerPulse 2 above.
                 if self.device_type == DEVICE_TYPE_OCEAN2:
-                    return parse_ocean2_proto_message(
-                        payload,
-                        invert_ac_sign=ocean2_ac_sign_inverted(self.device_sn),
-                    )
+                    return self._parse_ocean2_proto(payload)
                 # Smart Panel 40 (#434, #814): incremental (254, 21) push -
                 # omitted fields are unchanged, never zero or empty.
                 if self.device_type == DEVICE_TYPE_SMART_PANEL_40:

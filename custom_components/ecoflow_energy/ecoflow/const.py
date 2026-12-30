@@ -137,13 +137,13 @@ def powerpulse2_display_value_valid(key: str, value: Any) -> bool:
     return type(value) is int and value in POWERPULSE2_DISPLAY_BRIGHTNESS_STEPS
 
 
-# Ocean 2 home battery (`RE11`, `RE17`, `RE41`, `RE42`, `RE43`). Enhanced-only
-# and reached through the serial prefix alone: the Developer API refuses every
-# quota read for it with error 1006, and neither channel carries a product name
-# that any keyword list here would match. Despite sharing five letters with the
-# PowerOcean line it is a different protocol - `cmd_func` 254 with nested
-# submessages, where the PowerOcean uses the 96 family - so it gets its own
-# parser rather than a routing entry (#145).
+# Ocean 2 home battery (`RE11`, `RE16`, `RE17`, `RE41`, `RE42`, `RE43`).
+# Enhanced-only and reached through the serial prefix alone: the Developer API
+# refuses every quota read for it with error 1006, and neither channel carries
+# a product name that any keyword list here would match. Despite sharing five
+# letters with the PowerOcean line it is a different protocol - `cmd_func` 254
+# with nested submessages, where the PowerOcean uses the 96 family - so it gets
+# its own parser rather than a routing entry (#145).
 DEVICE_TYPE_OCEAN2 = "ocean2"
 # OCEAN Smart Electrical Panel 40 (`HR61`, #434). Enhanced-only: the one
 # capture on record came over the app broker, and what the Developer API
@@ -446,6 +446,12 @@ _SN_PREFIX_MAP = {
     # device, so `RE17` is routed to the same parser rather than waiting for
     # a capture that would only show the same frames again.
     "RE17": DEVICE_TYPE_OCEAN2,
+    # Ocean 2, 8 kW, three-phase, one module (Discussion #910). Two owner
+    # diagnostics downloads carry 18 telemetry frames with the `RE11`'s field
+    # numbers on every field the integration reads, except block 4.3 (see
+    # `OCEAN2_INV_PHASES_UNMAPPED`). Its AC power reading carries the opposite
+    # sign, see `OCEAN2_AC_SIGN_INVERTED`. Read-only.
+    "RE16": DEVICE_TYPE_OCEAN2,
     # Ocean 2 Plus, 8 kW, single-phase (#145). An owner's diagnostics
     # download carries 459 telemetry frames and 15 module frames over about
     # fifteen minutes with the `RE11`'s field numbers throughout. Single
@@ -530,6 +536,7 @@ _SN_PREFIX_DISPLAY_NAMES: dict[str, str] = {
     "BK21": "Smart Meter",
     "ES81": "Smart Meter Dual CT",
     "RE11": "Ocean 2",
+    "RE16": "Ocean 2",
     "RE17": "Ocean 2",
     "RE41": "Ocean 2 Plus",
     "RE42": "Ocean 2",
@@ -721,12 +728,29 @@ def schedule_power_min_w(online_battery_packs: int | None) -> int:
 #: An `RE43` unit (#145) reads the same way: -7,340 W raw while the battery
 #: supplied a 7,800 W house load. With the battery idle and the grid carrying
 #: the house it reads about +55 W raw, about -55 W once corrected.
-OCEAN2_AC_SIGN_INVERTED: frozenset[str] = frozenset({"RE42", "RE43"})
+#: An `RE16` unit (Discussion #910) reads 4.1 the same way: +643 W raw while
+#: charging from the grid, -2,148 W raw while supplying the house. Its 4.3 is
+#: not inverter output and is omitted (`OCEAN2_INV_PHASES_UNMAPPED`), so only
+#: 4.1 is flipped there.
+OCEAN2_AC_SIGN_INVERTED: frozenset[str] = frozenset({"RE16", "RE42", "RE43"})
 
 
 def ocean2_ac_sign_inverted(sn: str) -> bool:
     """Return True when this Ocean 2 serial reports AC power inverted."""
     return (sn or "")[:4].upper() in OCEAN2_AC_SIGN_INVERTED
+
+
+#: Ocean 2 prefixes whose block 4.3 does not carry the inverter output, so the
+#: 15 `inv_phase_*` readings are neither parsed nor created. On one `RE16` unit
+#: (Discussion #910) the 4.3 active power summed to the grid power in all 18
+#: telemetry frames (+8,010 W against a grid reading of 8,010 W, +3 W at 0 W)
+#: rather than to the total AC power in 4.1, which every other prefix shows.
+OCEAN2_INV_PHASES_UNMAPPED: frozenset[str] = frozenset({"RE16"})
+
+
+def ocean2_include_inv_phases(sn: str) -> bool:
+    """Return True when this Ocean 2 serial reports inverter phases in 4.3."""
+    return (sn or "")[:4].upper() not in OCEAN2_INV_PHASES_UNMAPPED
 
 
 def get_device_name(product_name: str, sn: str = "") -> str:
