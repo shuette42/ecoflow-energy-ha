@@ -89,8 +89,8 @@ jobs:
           cache-dependency-path: requirements-dev.txt
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          python -m pip install --quiet "uv==0.13.11"
+          uv pip install --system -r requirements-dev.txt
       - name: Run ruff
         run: ruff check custom_components/ tests/
       # The formatter is a gate too. Without this step the reflow that made the
@@ -133,8 +133,7 @@ jobs:
       - name: Install dependencies
         if: steps.scope.outputs.scope != 'docs'
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          python -m pip install --quiet "uv==0.13.11"
           # mypy checks our classes against Home Assistant's own annotations
           # (DataUpdateCoordinator, ConfigFlow and the rest), not only against
           # ignore_missing_imports. Measured 2026-09-08: without the real
@@ -143,7 +142,7 @@ jobs:
           # real attribute checking. The version comes from requirements_test.txt,
           # the same source the test job uses, so both gates read the same
           # Home Assistant rather than two that drift apart.
-          pip install -r requirements_test.txt
+          uv pip install --system -r requirements-dev.txt -r requirements_test.txt
       # Two steps, not one invocation over both paths. The suite imports the
       # integration under two module names (with and without the
       # custom_components prefix), and mypy refuses a single run in which one
