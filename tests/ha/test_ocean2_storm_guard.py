@@ -203,8 +203,12 @@ class TestStormGuardWrite:
     async def test_the_wire_form_follows_the_models_row(
         self, hass: HomeAssistant, timers: _Timers
     ) -> None:
-        """RE41 publishes all three StormParam fields, RE11 only its short form."""
-        for serial, full in (("RE11TEST00000001", False), ("RE41TEST00000001", True)):
+        """RE41 sends all three StormParam fields; RE11 and RE16 use short form."""
+        for serial, full in (
+            ("RE11TEST00000001", False),
+            ("RE16TEST00000001", False),
+            ("RE41TEST00000001", True),
+        ):
             coordinator, mqtt, _ = _coordinator(hass, serial=serial)
             coordinator._apply_data({"storm_guard_enabled": False})
 
@@ -221,8 +225,12 @@ class TestStormGuardWrite:
             assert expected != other
             assert mqtt.send_proto_set.call_args[0][0] == expected, serial
 
-    async def test_the_switch_exists_on_the_re11_and_re41_only(self) -> None:
-        for serial in ("RE11TEST00000001", "RE41TEST00000001"):
+    async def test_the_switch_exists_on_the_re11_re16_and_re41_only(self) -> None:
+        for serial in (
+            "RE11TEST00000001",
+            "RE16TEST00000001",
+            "RE41TEST00000001",
+        ):
             assert _get_switch_defs(DEVICE_TYPE_OCEAN2, serial) == OCEAN2_SWITCHES
         for serial in ("RE17TEST00000001", "RE42TEST00000001", "RE43TEST00000001"):
             assert _get_switch_defs(DEVICE_TYPE_OCEAN2, serial) == [], serial

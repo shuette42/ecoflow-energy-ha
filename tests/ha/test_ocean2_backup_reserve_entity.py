@@ -351,9 +351,11 @@ class TestBounds:
             # f92 known: the floor is the model's own row. The RE41 ceiling
             # follows its reserve, so f92 does not cap it.
             ("RE11TEST00000001", 80, (1, 80)),
+            ("RE16TEST00000001", 80, (0, 80)),
             ("RE41TEST00000001", 80, (0, 100)),
-            # f92 unknown: the RE11 keeps the declared 1..100, the RE41 starts at 0.
+            # f92 unknown: the RE11 keeps the declared 1..100, RE16 and RE41 start at 0.
             ("RE11TEST00000001", None, (1, 100)),
+            ("RE16TEST00000001", None, (0, 100)),
             ("RE41TEST00000001", None, (0, 100)),
             # The RE43 floor is borrowed from the RE11, its own row says 1.
             ("RE43TEST00000001", 80, (1, 80)),
@@ -530,13 +532,17 @@ class TestDispatch:
 
 
 class TestGating:
-    def test_only_the_re11_re41_and_re43_get_the_number(self) -> None:
-        """B2.5: the write is confirmed on three variants, not on the family.
+    def test_only_the_re11_re16_re41_and_re43_get_the_number(self) -> None:
+        """B2.5: the write is confirmed on four variants, not on the family.
 
-        The RE43's rests on the app's own write alone; a model with
-        no write on record, RE17 and RE42, gets nothing.
+        Models with no write on record, RE17 and RE42, get nothing.
         """
-        for confirmed in ("RE11TEST00000001", "RE41TEST00000001", "RE43TEST00000001"):
+        for confirmed in (
+            "RE11TEST00000001",
+            "RE16TEST00000001",
+            "RE41TEST00000001",
+            "RE43TEST00000001",
+        ):
             reserve = [
                 d.key
                 for d in _get_number_defs(DEVICE_TYPE_OCEAN2, confirmed)
@@ -552,12 +558,12 @@ class TestGating:
             assert _get_number_defs(DEVICE_TYPE_OCEAN2, serial) == [], serial
 
     def test_only_the_re41_row_raises_field_92_with_the_reserve(self) -> None:
-        """One flag, one model: the RE11 and RE43 keep the reserve under f92."""
+        """One flag, one model: RE11, RE16 and RE43 keep the reserve under f92."""
         flags = {
             prefix: row.reserve_ceiling_follows
             for prefix, row in const_module.OCEAN2_CONTROLS.items()
         }
-        assert flags == {"RE11": False, "RE41": True, "RE43": False}
+        assert flags == {"RE11": False, "RE16": False, "RE41": True, "RE43": False}
 
     def test_the_empty_serial_guard_holds_on_its_own(
         self, monkeypatch: pytest.MonkeyPatch
