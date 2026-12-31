@@ -2032,6 +2032,15 @@
       "ct2_solar_w": {
         "name": "Vermogen zonneklem"
       },
+      "ct2_l1_w": {
+        "name": "Vermogen CT2 fase A"
+      },
+      "ct2_l2_w": {
+        "name": "Vermogen CT2 fase B"
+      },
+      "ct2_l3_w": {
+        "name": "Vermogen CT2 fase C"
+      },
       "grid_l1_voltage_v": {
         "name": "Spanning fase A"
       },

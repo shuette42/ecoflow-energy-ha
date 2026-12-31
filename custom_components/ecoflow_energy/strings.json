@@ -2032,6 +2032,15 @@
       "ct2_solar_w": {
         "name": "Solar Clamp Power"
       },
+      "ct2_l1_w": {
+        "name": "CT2 Phase A Power"
+      },
+      "ct2_l2_w": {
+        "name": "CT2 Phase B Power"
+      },
+      "ct2_l3_w": {
+        "name": "CT2 Phase C Power"
+      },
       "grid_l1_voltage_v": {
         "name": "Phase A Voltage"
       },

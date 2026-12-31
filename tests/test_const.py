@@ -434,7 +434,12 @@ class TestDeviceTypeRouting:
         assert "ct2_solar_w" not in keys("BK21TEST00000001")
         assert keys("ES81TEST00000001") == (
             keys("BK21TEST00000001") - {"grid_power_factor"}
-        ) | {"ct2_solar_w"}
+        ) | {
+            "ct2_solar_w",
+            "ct2_l1_w",
+            "ct2_l2_w",
+            "ct2_l3_w",
+        }
 
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:
         # The BK prefixes are enumerated one by one on purpose: a family

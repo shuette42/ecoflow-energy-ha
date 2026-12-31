@@ -2032,6 +2032,15 @@
       "ct2_solar_w": {
         "name": "Moc cęgów solarnych"
       },
+      "ct2_l1_w": {
+        "name": "Moc CT2 fazy A"
+      },
+      "ct2_l2_w": {
+        "name": "Moc CT2 fazy B"
+      },
+      "ct2_l3_w": {
+        "name": "Moc CT2 fazy C"
+      },
       "grid_l1_voltage_v": {
         "name": "Napięcie fazy A"
       },

@@ -36,6 +36,7 @@ from custom_components.ecoflow_energy.const import (
     CONF_MODE,
     CONF_PASSWORD,
     CONF_USER_ID,
+    CONNECTION_BOUND_KEYS,
     DEVICE_TYPE_SMART_METER,
     DEVICE_TYPE_STREAM,
     DEVICE_TYPE_UNKNOWN,
@@ -123,6 +124,15 @@ METER_ONLY_KEYS = {
 }
 
 
+# Second CT readings, created only once a clamp reads non-zero.
+CT2_KEYS = {
+    "ct2_solar_w",
+    "ct2_l1_w",
+    "ct2_l2_w",
+    "ct2_l3_w",
+}
+
+
 def _entry(device: dict[str, Any]) -> MockConfigEntry:
     """Build an Enhanced-mode entry for one device."""
     return MockConfigEntry(
@@ -182,7 +192,7 @@ class TestSmartMeterEntitySet:
 
         keys = {entity._definition.key for entity in entities}
         assert len(entities) == 18
-        assert keys == {sensor.key for sensor in SMARTMETER_SENSORS} - {"ct2_solar_w"}
+        assert keys == {sensor.key for sensor in SMARTMETER_SENSORS} - CT2_KEYS
 
     async def test_the_meter_gets_its_three_binary_sensors(
         self, hass: HomeAssistant
@@ -589,10 +599,12 @@ class TestES81SharedSmartMeter:
         }
         assert len(sensors) == 19  # 17 meter sensors and the two common diagnostics.
         # The full report sends the second clamp as 0.0: no entity for it.
-        assert set(values) == {definition.key for definition in SMARTMETER_SENSORS} - {
-            "grid_power_factor",
-            "ct2_solar_w",
-        }
+        assert (
+            set(values)
+            == {definition.key for definition in SMARTMETER_SENSORS}
+            - {"grid_power_factor"}
+            - CT2_KEYS
+        )
         assert {entity._key for entity in sensors if hasattr(entity, "_key")} == {
             "mqtt_status",
             "connection_mode",
@@ -732,24 +744,88 @@ class TestES81SharedSmartMeter:
         assert "ct2_solar_w" not in excluded_keys_for_serial("ES81TEST00000001")
 
     async def test_a_bk21_never_gets_the_solar_clamp(self, hass: HomeAssistant) -> None:
+        """Nor any single phase of the second CT, even with a reading for each."""
         entities = await _setup_entities(
-            hass, sensor_setup, BK21_DEVICE, {"ct2_solar_w": 100.0}
+            hass, sensor_setup, BK21_DEVICE, dict.fromkeys(CT2_KEYS, 100.0)
         )
 
-        assert "ct2_solar_w" not in {entity._definition.key for entity in entities}
+        assert not CT2_KEYS & {entity._definition.key for entity in entities}
 
-    async def test_the_solar_clamp_shows_no_old_wattage(
-        self, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("key", "name"),
+        [
+            ("ct2_l1_w", "CT2 Phase A Power"),
+            ("ct2_l2_w", "CT2 Phase B Power"),
+            ("ct2_l3_w", "CT2 Phase C Power"),
+        ],
+    )
+    def test_the_second_ct_phase_definitions(self, key: str, name: str) -> None:
+        definition = next(d for d in SMARTMETER_SENSORS if d.key == key)
+
+        assert definition.name == name
+        assert definition.unit == "W"
+        assert definition.device_class == "power"
+        assert definition.state_class == "measurement"
+        assert definition.suggested_display_precision == 0
+        assert definition.accessory and definition.accessory_needs_nonzero
+        assert definition.restore is False
+        assert key in CONNECTION_BOUND_KEYS
+        assert key in excluded_keys_for_serial("BK21TEST00000001")
+        assert key not in excluded_keys_for_serial("ES81TEST00000001")
+
+    async def test_each_second_ct_phase_appears_with_its_first_reading(
+        self, hass: HomeAssistant
     ) -> None:
-        """After a restart and after a disconnect the clamp reads unknown until
-        field 998 arrives; the entity itself stays.
+        """The recorded solar frame has power on phases B and C only."""
+        entry, coordinator = self._coordinator(hass)
+        topic = f"/app/device/property/{coordinator.device_sn}"
+        await self._feed(hass, coordinator, "full_report", topic)
+        sensors: list[Any] = []
+        await sensor_setup(hass, entry, add_entities_collector(sensors))
+
+        def phases() -> dict[str, Any]:
+            return {
+                entity._definition.key: entity.native_value
+                for entity in sensors
+                if hasattr(entity, "_definition")
+                and entity._definition.key in CT2_KEYS - {"ct2_solar_w"}
+            }
+
+        assert coordinator.data["ct2_l2_w"] == 0.0
+        assert phases() == {}
+
+        frames = json.loads(ES81_CT2_CAPTURE.read_text())["frames"]
+        coordinator._on_mqtt_message(topic, bytes.fromhex(frames[0]["hex"]))
+        await hass.async_block_till_done()
+
+        assert phases() == {"ct2_l2_w": -2030, "ct2_l3_w": -2228}
+
+    @pytest.mark.parametrize(
+        ("key", "shown"),
+        [
+            ("ct2_solar_w", 4258),
+            ("ct2_l1_w", 0),
+            ("ct2_l2_w", -2030),
+            ("ct2_l3_w", -2228),
+        ],
+    )
+    async def test_the_solar_clamp_shows_no_old_wattage(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        key: str,
+        shown: int,
+    ) -> None:
+        """After a restart and after a disconnect the clamp and each phase of
+        the second CT read unknown until their field arrives; the entity
+        itself stays.
 
         Mutation probes: `restore=True` on the definition shows the restored
-        4258 W; dropping `ct2_solar_w` from `CONNECTION_BOUND_KEYS` keeps the
+        wattage; dropping the key from `CONNECTION_BOUND_KEYS` keeps the
         last connection's wattage.
         """
         entry, coordinator = self._coordinator(hass)
-        definition = next(d for d in SMARTMETER_SENSORS if d.key == "ct2_solar_w")
+        definition = next(d for d in SMARTMETER_SENSORS if d.key == key)
         entity = EcoFlowSensor(coordinator, definition)
         entity.hass = hass
         # The entity is wired by hand and has no platform, so a state write
@@ -761,7 +837,7 @@ class TestES81SharedSmartMeter:
             entity,
             "async_get_last_sensor_data",
             new_callable=AsyncMock,
-            return_value=SensorExtraStoredData(4258, "W"),
+            return_value=SensorExtraStoredData(100, "W"),
         ):
             await entity.async_added_to_hass()
         assert entity.native_value is None
@@ -770,7 +846,7 @@ class TestES81SharedSmartMeter:
         frames = json.loads(ES81_CT2_CAPTURE.read_text())["frames"]
         coordinator._on_mqtt_message(topic, bytes.fromhex(frames[0]["hex"]))
         await hass.async_block_till_done()
-        assert entity.native_value == 4258
+        assert entity.native_value == shown
 
         coordinator._drop_connection_bound_values()
         assert entity.native_value is None

@@ -2032,6 +2032,15 @@
       "ct2_solar_w": {
         "name": "Potenza pinza solare"
       },
+      "ct2_l1_w": {
+        "name": "Potenza CT2 fase A"
+      },
+      "ct2_l2_w": {
+        "name": "Potenza CT2 fase B"
+      },
+      "ct2_l3_w": {
+        "name": "Potenza CT2 fase C"
+      },
       "grid_l1_voltage_v": {
         "name": "Tensione fase A"
       },

@@ -781,6 +781,9 @@ _ES81_EXPECTED: dict[str, dict[str, Any]] = {
         "grid_l2_connected": True,
         "grid_l3_connected": True,
         "ct2_solar_w": 0.0,
+        "ct2_l1_w": 0.0,
+        "ct2_l2_w": 0.0,
+        "ct2_l3_w": 0.0,
     },
     "power_only": {
         "grid_w": 3.2872917652130127,
@@ -861,7 +864,7 @@ class TestES81SolarClamp:
 
         assert any(results)
         for result in results:
-            assert not {"ct2_solar_w", "_ct2_raw_w"} & set(result or {})
+            assert not {k for k in result or {} if "ct2" in k}
 
     @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
     def test_a_non_finite_clamp_reading_is_unknown(self, value: float) -> None:
@@ -872,3 +875,69 @@ class TestES81SolarClamp:
         result = parse_smart_meter_message(_build_frame(254, 21, inner))
 
         assert result == {"ct2_solar_w": None}
+
+
+class TestES81SecondCtPhases:
+    """The phases behind the second CT's aggregate, sign as on the wire."""
+
+    def test_each_phase_keeps_its_own_reading_and_sign(self) -> None:
+        """Clamps on house circuits: the phases are positive, the solar figure
+        for the same reading is negative."""
+        inner = (
+            _encode_fixed32_field(991, 257.0)
+            + _encode_fixed32_field(992, 196.0)
+            + _encode_fixed32_field(993, 0.0)
+            + _encode_fixed32_field(998, 453.0)
+        )
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result == {
+            "ct2_l1_w": 257.0,
+            "ct2_l2_w": 196.0,
+            "ct2_l3_w": 0.0,
+            "ct2_solar_w": -453.0,
+        }
+
+    def test_recorded_solar_production_reads_negative(self) -> None:
+        result = parse_smart_meter_message(_ct2_payload("13:12:45"))
+
+        assert result is not None
+        assert result["ct2_l2_w"] == pytest.approx(-2030, abs=1)
+        assert result["ct2_l3_w"] == pytest.approx(-2228, abs=1)
+        assert result["ct2_l2_w"] + result["ct2_l3_w"] == pytest.approx(
+            -result["ct2_solar_w"], abs=0.1
+        )
+
+    def test_the_phases_arrive_without_the_aggregate(self) -> None:
+        inner = _encode_fixed32_field(991, 233.0)
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result == {"ct2_l1_w": 233.0}
+
+    @pytest.mark.parametrize(
+        ("field", "key"), [(991, "ct2_l1_w"), (992, "ct2_l2_w"), (993, "ct2_l3_w")]
+    )
+    def test_noise_around_zero_reads_a_positive_zero(
+        self, field: int, key: str
+    ) -> None:
+        inner = _encode_fixed32_field(field, -1e-9)
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result == {key: 0.0}
+        assert math.copysign(1, result[key]) == 1
+
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+    @pytest.mark.parametrize(
+        ("field", "key"), [(991, "ct2_l1_w"), (992, "ct2_l2_w"), (993, "ct2_l3_w")]
+    )
+    def test_a_non_finite_phase_reading_is_unknown(
+        self, field: int, key: str, value: float
+    ) -> None:
+        inner = _encode_fixed32_field(field, value)
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result == {key: None}

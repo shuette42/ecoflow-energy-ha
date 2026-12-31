@@ -39,8 +39,10 @@ Field notes:
 - `998` is the aggregate of the Dual CT's second clamp (ES81, #596), negative
   on the wire while solar panels produce; `_finalize` publishes it negated.
   Some incremental frames omit it, and nothing is published then: `991` to
-  `993` carry the per-phase values, are not summed and stay unmapped. A unit
-  with nothing on that clamp sends an explicit 0.0. No BK21 frame carries it.
+  `993` carry the per-phase values, which are not summed. They are published
+  on their own with the sign of the wire, positive while the clamped circuit
+  consumes. A unit with nothing on that clamp sends an explicit 0.0. No BK21
+  frame carries any of the four.
 - The per-phase power, voltage and current fields do not multiply out to
   each other: 240 V and 2.107 A against 318 W on L2. That is the meter
   reporting apparent and active power separately, not a scaling error;
@@ -123,6 +125,11 @@ _SMART_METER_FIELD_MAP: dict[tuple[int, int], dict[int, tuple[str, str]]] = {
         772: ("grid_l3_w", _TYPE_FLOAT),
         # Second clamp aggregate (ES81), sign inverted in `_finalize`.
         998: ("_ct2_raw_w", _TYPE_FLOAT),
+        # The phases behind that aggregate, one per clamp, sign as on the
+        # wire: positive while the clamped circuit consumes.
+        991: ("ct2_l1_w", _TYPE_FLOAT),
+        992: ("ct2_l2_w", _TYPE_FLOAT),
+        993: ("ct2_l3_w", _TYPE_FLOAT),
         # Per-phase voltage and current, full uploads only.
         956: ("grid_l1_voltage_v", _TYPE_FLOAT),
         957: ("grid_l2_voltage_v", _TYPE_FLOAT),
@@ -167,6 +174,10 @@ _ENERGY_EXPORT_FIELD = 6
 # (total or per phase) is a reading a net exporter passes through, so
 # neither belongs on this list.
 _LIFETIME_KEYS = frozenset({"grid_import_energy_wh"})
+
+# The second CT's per-phase readings. A non-finite one publishes unknown, like
+# the aggregate they belong to.
+_CT2_PHASE_KEYS = ("ct2_l1_w", "ct2_l2_w", "ct2_l3_w")
 
 _BOOL_KEYS = {
     "_grid_l1_connected_raw": "grid_l1_connected",
@@ -234,6 +245,10 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
     ct2_raw = result.pop("_ct2_raw_w", None)
     if isinstance(ct2_raw, float):
         result["ct2_solar_w"] = -ct2_raw if isfinite(ct2_raw) else None
+    for key in _CT2_PHASE_KEYS:
+        value = result.get(key)
+        if isinstance(value, float) and not isfinite(value):
+            result[key] = None
 
     for key, value in list(result.items()):
         if (
