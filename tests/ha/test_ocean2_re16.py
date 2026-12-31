@@ -23,9 +23,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.ecoflow_energy import _async_remove_retired_platform_entities
 from custom_components.ecoflow_energy.const import (
     AUTH_METHOD_APP,
     CONF_AUTH_METHOD,
@@ -64,6 +67,12 @@ FIXTURE = (
     / "fixtures"
     / "ocean2"
     / "re16_telemetry_frames.json"
+)
+CONTROL_FIXTURE = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "ocean2"
+    / "re16_control_frames.json"
 )
 
 GET_REPLY_TOPIC = f"/app/user123/{RE16_SERIAL}/thing/property/get_reply"
@@ -109,12 +118,29 @@ def _inv_keys(parsed: dict[str, Any]) -> set[str]:
 
 
 def test_the_fixture_carries_no_serial_but_the_mask() -> None:
-    raw = FIXTURE.read_text(encoding="utf-8")
-    assert "RE16" in raw  # the note names the model, the frames do not
-    for frame in _frames().values():
-        payload = bytes.fromhex(frame["hex"])
-        assert b"RE16" not in payload
-        assert len(payload) == frame["size"]
+    for path in (FIXTURE, CONTROL_FIXTURE):
+        raw = path.read_text(encoding="utf-8")
+        assert "RE16" in raw  # the note names the model, the frames do not
+        doc = json.loads(raw)
+        for frame in doc["frames"]:
+            payload = bytes.fromhex(frame["hex"])
+            assert b"RE16" not in payload
+            assert len(payload) == frame["size"]
+
+
+def test_the_control_fixture_snapshot_parses_reserve_ceiling_and_storm_guard() -> None:
+    doc = json.loads(CONTROL_FIXTURE.read_text(encoding="utf-8"))
+    snapshot = next(
+        f for f in doc["frames"] if f["kind"] == "snapshot_reserve_20_ceiling_100"
+    )
+    parsed = _Ocean2Host(RE16_SERIAL)._parse_message(
+        GET_REPLY_TOPIC, bytes.fromhex(snapshot["hex"])
+    )
+    assert parsed is not None
+    assert parsed["backup_reserve_pct"] == 20
+    assert parsed["edev_soc_ratio_pct"] == 100
+    assert parsed["storm_guard_enabled"] is True
+    assert _inv_keys(parsed) == set()
 
 
 def test_re16_routes_to_the_ocean_2_read_path() -> None:
@@ -155,6 +181,7 @@ def test_the_charge_bundle_reads_the_rest_unchanged() -> None:
     assert parsed is not None
     assert parsed["grid_w"] == 2740.0
     assert parsed["backup_reserve_pct"] == 35
+    assert parsed["storm_guard_enabled"] is False
     assert parsed["grid_phase_a_voltage_v"] == pytest.approx(231.38, abs=0.01)
     assert parsed["pcs_ac_freq_hz"] == pytest.approx(50.01, abs=0.01)
     assert "module1_soc_pct" in parsed
@@ -168,6 +195,7 @@ def test_the_discharge_bundle_reads_ac_power_positive() -> None:
     assert parsed["pcs_ac_power_w"] == pytest.approx(2147.95, abs=0.01)
     assert parsed["grid_w"] == 0.0
     assert parsed["backup_reserve_pct"] == 33
+    assert parsed["storm_guard_enabled"] is True
 
 
 @pytest.mark.parametrize(
@@ -247,7 +275,7 @@ def _keys(entities: list[Any]) -> set[str]:
     }
 
 
-async def test_re16_creates_40_system_sensors_and_no_inverter_phases(
+async def test_re16_creates_39_system_sensors_and_two_controls(
     hass: HomeAssistant,
 ) -> None:
     sensors, numbers, switches = await _setup(hass)
@@ -255,7 +283,7 @@ async def test_re16_creates_40_system_sensors_and_no_inverter_phases(
 
     system = {key for key in keys if not key.startswith("module")}
     module1 = {key for key in keys if key.startswith("module1_")}
-    assert len(system) == 40
+    assert len(system) == 39
     assert len(module1) == 12
     assert keys == system | module1
 
@@ -265,13 +293,56 @@ async def test_re16_creates_40_system_sensors_and_no_inverter_phases(
         "grid_phase_b_voltage_v",
         "grid_phase_c_voltage_v",
         "pcs_ac_freq_hz",
-        "backup_reserve_pct",
     } <= keys
+    assert "backup_reserve_pct" not in keys
     assert not keys & OCEAN2_INV_PHASE_KEYS
-    # Every declared system sensor but the inverter phases, plus the read-only
-    # Backup Reserve that sensor.py adds per serial.
     declared = {d.key for d in OCEAN2_SENSORS if not d.key.startswith("module")}
-    assert system == (declared - OCEAN2_INV_PHASE_KEYS) | {"backup_reserve_pct"}
+    assert system == declared - OCEAN2_INV_PHASE_KEYS
 
-    assert numbers == []
-    assert switches == []
+    assert _keys(numbers) == {"backup_reserve"}
+    (reserve_number,) = numbers
+    assert reserve_number.native_min_value == 0
+    assert reserve_number.native_max_value == 100
+    assert reserve_number.native_value == 35
+
+    assert _keys(switches) == {"storm_guard"}
+    (storm_switch,) = switches
+    assert storm_switch.entity_category == EntityCategory.CONFIG
+    assert storm_switch.is_on is False
+
+
+async def test_retiring_beta3_backup_reserve_sensor_keeps_number_and_readonly_models(
+    hass: HomeAssistant,
+) -> None:
+    """Promoting RE16 from read-only to controls drops its old beta.3 sensor."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+
+    re16_old_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{RE16_SERIAL}_backup_reserve_pct", config_entry=entry
+    ).entity_id
+    re16_soc_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{RE16_SERIAL}_soc_pct", config_entry=entry
+    ).entity_id
+    re16_number = registry.async_get_or_create(
+        "number", DOMAIN, f"{RE16_SERIAL}_backup_reserve", config_entry=entry
+    ).entity_id
+    re17_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, "RE17TEST00000001_backup_reserve_pct", config_entry=entry
+    ).entity_id
+    re42_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, "RE42TEST00000001_backup_reserve_pct", config_entry=entry
+    ).entity_id
+    stream_sensor = registry.async_get_or_create(
+        "sensor", DOMAIN, "BK31TEST00000001_backup_reserve_pct", config_entry=entry
+    ).entity_id
+
+    _async_remove_retired_platform_entities(hass, entry)
+
+    assert registry.async_get(re16_old_sensor) is None
+    assert registry.async_get(re16_soc_sensor) is not None
+    assert registry.async_get(re16_number) is not None
+    assert registry.async_get(re17_sensor) is not None
+    assert registry.async_get(re42_sensor) is not None
+    assert registry.async_get(stream_sensor) is not None

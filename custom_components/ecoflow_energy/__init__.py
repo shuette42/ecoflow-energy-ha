@@ -47,6 +47,7 @@ from .const import (
     requires_enhanced_mode,
     requires_standard_mode,
     stream_reserve_floor_offset,
+    supports_ocean2_reserve,
 )
 from .coordinator import EcoFlowDeviceCoordinator
 from .coordinator.local_modbus import EcoFlowLocalModbusCoordinator
@@ -358,6 +359,26 @@ def _is_ocean2(serial: str) -> bool:
     return get_device_type("", serial) == DEVICE_TYPE_OCEAN2
 
 
+# The read-only Backup Reserve sensor offered for Ocean 2 variants without the
+# Backup Reserve number (`ocean2_reserve_readback_defs`). When a variant gains
+# the writable number in `OCEAN2_CONTROLS` (starting with `RE16` between
+# `1.34.0-beta.3` and `1.34.0-beta.4`, Discussion #910), the old sensor entry
+# must leave the registry before platforms load so it does not stay behind as
+# unavailable alongside `number.<device>_backup_reserve`. Domain AND key must
+# both match, and the predicate follows `supports_ocean2_reserve` so there is
+# no second prefix list.
+_OCEAN2_RESERVE_SENSOR_KEYS_BY_DOMAIN: dict[str, frozenset[str]] = {
+    "sensor": frozenset({"backup_reserve_pct"}),
+}
+
+
+def _is_ocean2_with_reserve_control(serial: str) -> bool:
+    """Return True for an Ocean 2 serial that exposes the Backup Reserve number."""
+    return get_device_type("", serial) == DEVICE_TYPE_OCEAN2 and (
+        supports_ocean2_reserve(serial)
+    )
+
+
 # One row per retired-entity generation: a serial matcher paired with the
 # platform/key pairs that generation's retirement removes. Table-driven so the
 # next retirement is one more row rather than a near-duplicate helper.
@@ -369,6 +390,7 @@ _RETIRED_KEYS_BY_SERIAL: tuple[
     (_is_stream_outside_control_gate, _STREAM_UNGATED_RESERVE_KEYS_BY_DOMAIN),
     (_is_stream_micro_bk02, _BK02_RETIRED_KEYS_BY_DOMAIN),
     (_is_ocean2, _OCEAN2_POWER_SAVING_CONTROL_KEYS_BY_DOMAIN),
+    (_is_ocean2_with_reserve_control, _OCEAN2_RESERVE_SENSOR_KEYS_BY_DOMAIN),
 )
 
 
@@ -398,8 +420,9 @@ def _async_remove_retired_platform_entities(
     the WAVE 3 (AC71) sensors and running flag replaced by controls under the
     same keys, the Backup Reserve number of the Streams outside the write
     gate, the battery, outlet and house-flow entities a Stream Micro `BK02`
-    once got and the Ocean 2 power saving controls of the 1.30.0 pre-releases
-    (see `_RETIRED_KEYS_BY_SERIAL`).
+    once got, the Ocean 2 power saving controls of the 1.30.0 pre-releases and
+    the read-only Backup Reserve sensor of an Ocean 2 variant that graduated to
+    the writable Backup Reserve number (see `_RETIRED_KEYS_BY_SERIAL`).
     """
     registry = er.async_get(hass)
     for existing in er.async_entries_for_config_entry(registry, entry.entry_id):

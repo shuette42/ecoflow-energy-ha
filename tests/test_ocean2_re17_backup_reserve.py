@@ -1,7 +1,7 @@
 """The Ocean 2 Backup Reserve as a read-only sensor on the RE17 and RE42.
 
 The Backup Reserve number exists only where a write is on record
-(`OCEAN2_CONTROLS`: RE11, RE41, RE43). The unit reports the reserve on every
+(`OCEAN2_CONTROLS`: RE11, RE16, RE41, RE43). The unit reports the reserve on every
 variant (field 10 of 254/39), so the variants without the number show it as a
 read-only sensor. The recorded frames are the two 254/39 pushes of an RE17
 that followed an app change of the reserve (`fixtures/ocean2/
@@ -25,7 +25,7 @@ from ecoflow_energy.ecoflow.parsers.ocean2_proto import parse_ocean2_proto_messa
 # Placeholder serials: only the first four characters decide the variant.
 RE17_SN = "RE17TEST0001"
 RE42_SN = "RE42TEST0001"
-WITH_NUMBER = ("RE11TEST0001", "RE41TEST0001", "RE43TEST0001")
+WITH_NUMBER = ("RE11TEST0001", "RE16TEST0001", "RE41TEST0001", "RE43TEST0001")
 
 
 def _recorded() -> dict[str, bytes]:
