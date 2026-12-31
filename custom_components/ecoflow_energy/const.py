@@ -7022,29 +7022,33 @@ class Ocean2Controls:
 
 
 # Ocean 2 variants that may be written to, and the write facts of each. Only
-# the RE11, the RE41 and the RE43 have writes on record, so only they get
+# the RE11, RE16, RE41 and RE43 have writes on record, so only they get
 # controls. The RE11 has both (the Backup Reserve and the Storm Guard switch,
-# each with its acknowledgement and read-back). The RE41 has Backup Reserve
-# writes from Home Assistant with acknowledgement and read-back, and its Storm
-# Guard switched on and off from Home Assistant with the unit reporting each
-# state (2026-10-18); the long form is the one the RE41 app was recorded
-# sending. The RE43 has a Backup Reserve change from Home Assistant confirmed
-# against the app (one unit, 2026-10-18); no Storm Guard recording exists, so
-# its Storm Guard column stays empty. RE17 is routed with the RE11 for reading,
-# and RE42 and RE16 differ on the read side already; a read-only routing does
-# not carry over to a write.
+# each with its acknowledgement and read-back). The RE16 has app writes on
+# record for Backup Reserve (0 %, 100 % and 20 %, with acknowledgement and
+# read-back, discussion #910) and Storm Guard off/on in the short form (with
+# acknowledgements, and both states read back in its telemetry captures). The
+# RE41 has Backup Reserve writes from Home Assistant with acknowledgement and
+# read-back, and its Storm Guard switched on and off from Home Assistant with
+# the unit reporting each state (2026-10-18); the long form is the one the RE41
+# app was recorded sending. The RE43 has a Backup Reserve change from Home
+# Assistant confirmed against the app (one unit, 2026-10-18); no Storm Guard
+# recording exists, so its Storm Guard column stays empty. RE17 is routed with
+# the RE11 for reading, and RE42 differs on the read side already; a read-only
+# routing does not carry over to a write.
 # The RE41 also raises the unit's upper limit (field 92) together with the
 # reserve: the app's own writes on one RE41 were {10: 5, 92: 5},
 # {10: 100, 92: 100} and {10: 0, 92: 100}, and it never lowers 92. Three
 # writes on one unit are a strong indication, not proof, so only the RE41 row
-# sets `reserve_ceiling_follows`; the RE11 and the RE43 keep the reserve at or
-# below the reading of field 92.
+# sets `reserve_ceiling_follows`; the RE11, RE16 and RE43 keep the reserve at
+# or below the reading of field 92.
 # This table says what is confirmed on the model, the accessory gate on the
 # number and the switch says this unit reports the value: two facts, not two
 # names for one. The two columns part where a model has one control confirmed
 # and not the other.
 OCEAN2_CONTROLS: dict[str, Ocean2Controls] = {
     "RE11": Ocean2Controls(reserve_floor=1, storm_param_full=False),
+    "RE16": Ocean2Controls(reserve_floor=0, storm_param_full=False),
     "RE41": Ocean2Controls(
         reserve_floor=0, storm_param_full=True, reserve_ceiling_follows=True
     ),
@@ -7070,7 +7074,7 @@ def ocean2_reserve_readback_defs(device_sn: str) -> list[EcoFlowSensorDef]:
 
     The unit reports the Backup Reserve (field 10 of 254/39) whatever the
     model, but the number is only created where a write is on record
-    (`OCEAN2_CONTROLS`). Elsewhere (the RE16, RE17, RE42) the setting shows as a
+    (`OCEAN2_CONTROLS`). Elsewhere (the RE17, RE42) the setting shows as a
     sensor: nothing is written, and the value can be checked against the app.
     No state class: a setting, not a measurement. An accessory like the
     number, so it is created once the unit has reported the value.
@@ -10191,13 +10195,13 @@ for _module_num in range(1, OCEAN2_MAX_MODULES + 1):
 
 # Ocean 2 controls (PLAN-151). One number: the Backup Reserve, the same setting
 # the app offers as a percentage slider. The declared floor of 1 is the RE11's:
-# the lowest value that unit acknowledged. The RE41 has held 0, so its floor
-# comes from its `OCEAN2_CONTROLS` row at runtime (`reserve_floor`), as does
-# the ceiling: on the RE11 and RE43 the device's own SoC ratio
-# (`edev_soc_ratio_pct`), on the RE41 a fixed 100 (`reserve_ceiling_follows`),
-# see `EcoFlowNumber._is_ocean2_backup_reserve`. Created per variant by
-# `supports_ocean2_reserve` and, because it is an accessory, only once the unit
-# has reported the value.
+# the lowest value that unit acknowledged. The RE16 and RE41 have held 0, so
+# each model's floor comes from its `OCEAN2_CONTROLS` row at runtime
+# (`reserve_floor`), as does the ceiling: on the RE11, RE16 and RE43 the
+# device's own SoC ratio (`edev_soc_ratio_pct`), on the RE41 a fixed 100
+# (`reserve_ceiling_follows`), see `EcoFlowNumber._is_ocean2_backup_reserve`.
+# Created per variant by `supports_ocean2_reserve` and, because it is an
+# accessory, only once the unit has reported the value.
 OCEAN2_NUMBERS: list[EcoFlowNumberDef] = [
     EcoFlowNumberDef(
         "backup_reserve",

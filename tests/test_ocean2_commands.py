@@ -371,3 +371,79 @@ class TestRe43RecordedReserveWrite:
         # The app request names a payload version the builder leaves out.
         assert app["payload_ver"] == 1
         assert "payload_ver" not in built
+
+
+_RE16_FIXTURE_PATH = (
+    Path(__file__).parent / "fixtures" / "ocean2" / "re16_control_frames.json"
+)
+_RE16_FIXTURE = json.loads(_RE16_FIXTURE_PATH.read_text())
+RE16_FRAMES: list[dict[str, Any]] = _RE16_FIXTURE["frames"]
+
+
+def _re16_frame(kind: str) -> bytes:
+    return bytes.fromhex(next(f["hex"] for f in RE16_FRAMES if f["kind"] == kind))
+
+
+class TestRe16RecordedControls:
+    """The RE16 app's recorded Backup Reserve and Storm Guard writes and acks."""
+
+    @pytest.mark.parametrize(
+        ("set_kind", "reply_kind", "reserve_pct"),
+        [
+            ("reserve_0_ceiling_100", "reserve_0_ack", 0),
+            ("reserve_100_ceiling_100", "reserve_100_ack", 100),
+            ("reserve_20_ceiling_100", "reserve_20_ack", 20),
+        ],
+    )
+    def test_every_re16_reserve_write_and_reply(
+        self, set_kind: str, reply_kind: str, reserve_pct: int
+    ) -> None:
+        sent = _re16_frame(set_kind)
+        reply = _re16_frame(reply_kind)
+        sent_hdr = _header(sent)
+        reply_hdr = _header(reply)
+        assert reply_hdr["seq"] == sent_hdr["seq"]
+        assert parse_ocean2_property_ack(reply, seq=int(sent_hdr["seq"])) is True
+        assert parse_ocean2_property_ack(sent) is None
+
+        # As on RE43, the iOS app encodes explicit field 1 = 0 (`0800`) and
+        # header payload_ver = 1; our builder omits both (proto3-equivalent
+        # for implicit-presence action_id = 0).
+        built = _header(
+            build_ocean2_backup_reserve_payload(
+                reserve_pct,
+                100,
+                _RE16_FIXTURE["serial_mask"],
+                seq=int(sent_hdr["seq"]),
+            )
+        )
+        assert sent_hdr["pdata"] == "0800" + built["pdata"]
+        assert sent_hdr["payload_ver"] == 1
+        assert "payload_ver" not in built
+
+    @pytest.mark.parametrize(
+        ("set_kind", "reply_kind", "enable"),
+        [
+            ("storm_off", "storm_off_ack", False),
+            ("storm_on", "storm_on_ack", True),
+        ],
+    )
+    def test_re16_storm_guard_matches_short_form_byte_for_byte(
+        self, set_kind: str, reply_kind: str, enable: bool
+    ) -> None:
+        sent = _re16_frame(set_kind)
+        reply = _re16_frame(reply_kind)
+        sent_hdr = _header(sent)
+        built = build_ocean2_storm_guard_payload(
+            enable,
+            _RE16_FIXTURE["serial_mask"],
+            seq=int(sent_hdr["seq"]),
+            full_param=False,
+        )
+        assert _header(built)["pdata"] == sent_hdr["pdata"]
+        assert built == sent
+        assert _header(reply)["seq"] == sent_hdr["seq"]
+        assert (
+            parse_ocean2_action_ack(reply, ACTION_STORM, seq=int(sent_hdr["seq"]))
+            is True
+        )

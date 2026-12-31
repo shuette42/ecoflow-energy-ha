@@ -505,11 +505,24 @@ class TestWritePath:
 
         mqtt.send_proto_set.assert_not_called()
 
-    @pytest.mark.parametrize("serial", ["RE11TEST00000001", "RE43TEST00000001"])
+    async def test_the_re16_floor_is_zero_and_keeps_ceiling_at_field_92(
+        self, hass: HomeAssistant, timers: _Timers
+    ) -> None:
+        """RE16 accepts 0 (recorded app write) and keeps the reserve <= f92."""
+        re16, mqtt = _coordinator(hass, "RE16TEST00000001")
+        re16._apply_data(dict(SNAPSHOT_5_80))
+
+        assert await _write(hass, re16, mqtt, 0, SNAPSHOT_5_80) is True
+        assert _sent_pdata(mqtt) == _pdata(0, 80)
+        assert re16.data["backup_reserve_pct"] == 0
+
+    @pytest.mark.parametrize(
+        "serial", ["RE11TEST00000001", "RE16TEST00000001", "RE43TEST00000001"]
+    )
     async def test_other_models_keep_the_reserve_at_or_below_field_92(
         self, hass: HomeAssistant, timers: _Timers, serial: str
     ) -> None:
-        """RE11 and RE43 reporting 92 = 5 refuse reserve 60 and publish nothing."""
+        """RE11, RE16 and RE43 reporting 92 = 5 refuse reserve 60."""
         coordinator, mqtt = _coordinator(hass, serial)
         snapshot = {"backup_reserve_pct": 3, "edev_soc_ratio_pct": 5}
         coordinator._apply_data(dict(snapshot))
