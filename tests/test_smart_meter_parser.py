@@ -61,6 +61,11 @@ def _encode_fixed32_field(field_number: int, value: float) -> bytes:
     return encode_varint(tag) + struct.pack("<f", value)
 
 
+def _encode_length_delimited(field_number: int, value: bytes) -> bytes:
+    """Encode a nested record."""
+    return encode_varint((field_number << 3) | 2) + encode_varint(len(value)) + value
+
+
 def _build_frame(cmd_func: int, cmd_id: int, inner: bytes) -> bytes:
     """Build a minimal unmasked EcoFlow header frame."""
     header = bytearray()
@@ -941,3 +946,60 @@ class TestES81SecondCtPhases:
         result = parse_smart_meter_message(_build_frame(254, 21, inner))
 
         assert result == {key: None}
+
+
+class TestES81SecondCtEnergy:
+    """Field 997: six counters, consumed and generated per phase."""
+
+    KEYS = (
+        "ct2_l1_consumed_energy_wh",
+        "ct2_l2_consumed_energy_wh",
+        "ct2_l3_consumed_energy_wh",
+        "ct2_l1_generated_energy_wh",
+        "ct2_l2_generated_energy_wh",
+        "ct2_l3_generated_energy_wh",
+    )
+
+    def _parse(self, record: bytes) -> dict[str, Any]:
+        # A phase power beside the record, so the message is never empty.
+        inner = _encode_fixed32_field(991, 257.0) + _encode_length_delimited(
+            997, record
+        )
+        return parse_smart_meter_message(_build_frame(254, 21, inner)) or {}
+
+    def test_the_recorded_solar_installation(self) -> None:
+        """Values read directly off the wire of the capture."""
+        result = parse_smart_meter_message(_ct2_payload("13:12:45"))
+
+        assert result is not None
+        assert {k: v for k, v in result.items() if k in self.KEYS} == {
+            "ct2_l2_consumed_energy_wh": 45.0,
+            "ct2_l3_consumed_energy_wh": 79.0,
+            "ct2_l2_generated_energy_wh": 129147.0,
+            "ct2_l3_generated_energy_wh": 137882.0,
+        }
+
+    def test_each_subfield_lands_on_its_own_counter(self) -> None:
+        record = b"".join(_encode_fixed32_field(n, n * 100.0) for n in range(1, 7))
+
+        result = self._parse(record)
+
+        assert {k: result[k] for k in self.KEYS} == {
+            key: n * 100.0 for n, key in enumerate(self.KEYS, 1)
+        }
+
+    def test_a_missing_counter_is_not_filled(self) -> None:
+        result = self._parse(_encode_fixed32_field(1, 4053.0))
+
+        assert result == {"ct2_l1_w": 257.0, "ct2_l1_consumed_energy_wh": 4053.0}
+
+    @pytest.mark.parametrize("value", [0.0, -0.0, math.nan, math.inf, -math.inf])
+    @pytest.mark.parametrize("subfield", range(1, 7))
+    def test_an_explicit_zero_or_non_finite_counter_is_dropped(
+        self, subfield: int, value: float
+    ) -> None:
+        """Home Assistant reads a zero on a rising counter as a meter change
+        and adds the whole total again with the next reading."""
+        result = self._parse(_encode_fixed32_field(subfield, value))
+
+        assert result == {"ct2_l1_w": 257.0}

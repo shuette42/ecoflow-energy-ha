@@ -439,6 +439,12 @@ class TestDeviceTypeRouting:
             "ct2_l1_w",
             "ct2_l2_w",
             "ct2_l3_w",
+            "ct2_l1_consumed_energy_wh",
+            "ct2_l2_consumed_energy_wh",
+            "ct2_l3_consumed_energy_wh",
+            "ct2_l1_generated_energy_wh",
+            "ct2_l2_generated_energy_wh",
+            "ct2_l3_generated_energy_wh",
         }
 
     def test_an_unmapped_bk_prefix_still_stays_unknown(self) -> None:

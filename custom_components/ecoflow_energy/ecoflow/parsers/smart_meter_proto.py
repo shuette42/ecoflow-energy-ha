@@ -43,11 +43,20 @@ Field notes:
   on their own with the sign of the wire, positive while the clamped circuit
   consumes. A unit with nothing on that clamp sends an explicit 0.0. No BK21
   frame carries any of the four.
+- `997` nests the second clamp's own energy record (ES81, Discussion #908):
+  six positive lifetime counters in watt-hours, `.1/.2/.3` consumed and
+  `.4/.5/.6` generated per phase, not the signed nets of `773`. In the solar
+  capture of 2026-11-16 `.2/.3` hold 45 and 79 Wh of standby draw beside
+  129147 and 137882 Wh of production in `.5/.6`. `.1/.2/.3` were followed
+  across local midnight on 2026-12-30/31 with a clamp on a house circuit on
+  every phase, and none of them reset. `.4` has not been seen with a value;
+  it is mapped from the order of the other five. A subfield missing from the
+  record is left missing, never filled with a zero.
 - The per-phase power, voltage and current fields do not multiply out to
   each other: 240 V and 2.107 A against 318 W on L2. That is the meter
   reporting apparent and active power separately, not a scaling error;
   no factor is applied to any of them. The app shows the same numbers.
-- `773` is the only nested field, and it holds six lifetime counters, not a
+- `773` is the grid's nested record, and it holds six lifetime counters, not a
   lifetime pair and four daily ones - direction decides which counter a
   subfield is, not a reset period. `.4` is cumulative import, `.6`
   cumulative export, `.7` cumulative net import (`.4 - .6`), `.1/.2/.3`
@@ -107,9 +116,10 @@ from .stream_proto import (
     _pdata_candidates,
 )
 
-# The nested record holding the energy counters. It is the only
-# length-delimited field this parser descends into: everything else the
-# message carries in a length-delimited field is a string or an error list.
+# The nested record holding the grid's energy counters. It and the second CT's
+# record below are the only length-delimited fields this parser descends into:
+# everything else the message carries in a length-delimited field is a string
+# or an error list.
 _ENERGY_RECORD_FIELD = 773
 
 # cmd_func/cmd_id -> field_number -> (sensor_key, scalar_type)
@@ -160,6 +170,18 @@ _ENERGY_RECORD_MAP: dict[int, tuple[str, str]] = {
     7: ("grid_net_energy_wh", _TYPE_FLOAT),
 }
 
+# The second CT's own energy record, all watt-hours, all lifetime: consumed and
+# generated per phase, each counting in one direction only.
+_CT2_ENERGY_RECORD_FIELD = 997
+_CT2_ENERGY_RECORD_MAP: dict[int, tuple[str, str]] = {
+    1: ("ct2_l1_consumed_energy_wh", _TYPE_FLOAT),
+    2: ("ct2_l2_consumed_energy_wh", _TYPE_FLOAT),
+    3: ("ct2_l3_consumed_energy_wh", _TYPE_FLOAT),
+    4: ("ct2_l1_generated_energy_wh", _TYPE_FLOAT),
+    5: ("ct2_l2_generated_energy_wh", _TYPE_FLOAT),
+    6: ("ct2_l3_generated_energy_wh", _TYPE_FLOAT),
+}
+
 # The one subfield whose absence inside a present record is filled rather
 # than left missing (see the module docstring, "encoder behaviour"): its
 # zero is the only steady state among the six.
@@ -173,7 +195,11 @@ _ENERGY_EXPORT_FIELD = 6
 # Export's explicit zero is the fill above, and a zero on a net figure
 # (total or per phase) is a reading a net exporter passes through, so
 # neither belongs on this list.
-_LIFETIME_KEYS = frozenset({"grid_import_energy_wh"})
+# The second CT's six counters follow the same rule: each counts in one
+# direction, and the encoder omits the ones that never moved.
+_LIFETIME_KEYS = frozenset(
+    {"grid_import_energy_wh"} | {key for key, _ in _CT2_ENERGY_RECORD_MAP.values()}
+)
 
 # The second CT's per-phase readings. A non-finite one publishes unknown, like
 # the aggregate they belong to.
@@ -220,6 +246,17 @@ def _decode_mapped_fields(
             if not export_present and counters_decoded:
                 export_key, _ = _ENERGY_RECORD_MAP[_ENERGY_EXPORT_FIELD]
                 result[export_key] = 0.0
+            continue
+
+        if field_num == _CT2_ENERGY_RECORD_FIELD and wire_type == 2:
+            for sub_num, sub_wire, sub_raw in _iter_fields(raw):
+                mapping = _CT2_ENERGY_RECORD_MAP.get(sub_num)
+                if mapping is None:
+                    continue
+                value = _decode_scalar(sub_wire, sub_raw, mapping[1])
+                # A non-finite counter is not a reading: the last one stays.
+                if isinstance(value, float) and isfinite(value):
+                    result[mapping[0]] = value
             continue
 
         mapping = field_map.get(field_num)

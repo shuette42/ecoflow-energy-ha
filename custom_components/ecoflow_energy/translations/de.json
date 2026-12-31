@@ -2041,6 +2041,24 @@
       "ct2_l3_w": {
         "name": "CT2 Phase C Leistung"
       },
+      "ct2_l1_consumed_energy_wh": {
+        "name": "CT2 Phase A Verbrauchte Energie"
+      },
+      "ct2_l2_consumed_energy_wh": {
+        "name": "CT2 Phase B Verbrauchte Energie"
+      },
+      "ct2_l3_consumed_energy_wh": {
+        "name": "CT2 Phase C Verbrauchte Energie"
+      },
+      "ct2_l1_generated_energy_wh": {
+        "name": "CT2 Phase A Erzeugte Energie"
+      },
+      "ct2_l2_generated_energy_wh": {
+        "name": "CT2 Phase B Erzeugte Energie"
+      },
+      "ct2_l3_generated_energy_wh": {
+        "name": "CT2 Phase C Erzeugte Energie"
+      },
       "grid_l1_voltage_v": {
         "name": "Phase A Spannung"
       },

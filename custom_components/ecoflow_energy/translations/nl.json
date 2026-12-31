@@ -2041,6 +2041,24 @@
       "ct2_l3_w": {
         "name": "Vermogen CT2 fase C"
       },
+      "ct2_l1_consumed_energy_wh": {
+        "name": "Verbruikte energie CT2 fase A"
+      },
+      "ct2_l2_consumed_energy_wh": {
+        "name": "Verbruikte energie CT2 fase B"
+      },
+      "ct2_l3_consumed_energy_wh": {
+        "name": "Verbruikte energie CT2 fase C"
+      },
+      "ct2_l1_generated_energy_wh": {
+        "name": "Opgewekte energie CT2 fase A"
+      },
+      "ct2_l2_generated_energy_wh": {
+        "name": "Opgewekte energie CT2 fase B"
+      },
+      "ct2_l3_generated_energy_wh": {
+        "name": "Opgewekte energie CT2 fase C"
+      },
       "grid_l1_voltage_v": {
         "name": "Spanning fase A"
       },

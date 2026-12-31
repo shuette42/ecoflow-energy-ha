@@ -131,6 +131,15 @@ CT2_KEYS = {
     "ct2_l2_w",
     "ct2_l3_w",
 }
+CT2_ENERGY_KEYS = {
+    "ct2_l1_consumed_energy_wh",
+    "ct2_l2_consumed_energy_wh",
+    "ct2_l3_consumed_energy_wh",
+    "ct2_l1_generated_energy_wh",
+    "ct2_l2_generated_energy_wh",
+    "ct2_l3_generated_energy_wh",
+}
+CT2_KEYS |= CT2_ENERGY_KEYS
 
 
 def _entry(device: dict[str, Any]) -> MockConfigEntry:
@@ -223,12 +232,13 @@ class TestSmartMeterEntitySet:
 
 
 class TestSmartMeterDefinitions:
-    def test_import_and_export_are_the_only_monotonic_counters(self) -> None:
+    def test_only_one_directional_counters_are_monotonic(self) -> None:
         """Direction, not a reset period, decides `total_increasing` now
         (ADR-018, PLAN-123): the meter has no daily reset at all, so import
         and export are monotonic because they only ever stand still or rise,
         and net and the three phase nets are excluded because a net exporter
-        makes them fall.
+        makes them fall. The second CT's six counters each count in one
+        direction, so they are monotonic too.
 
         Before the rename this test held the four keys with a midnight
         reset (`_today_wh`) and excluded the single lifetime key; both the
@@ -240,10 +250,10 @@ class TestSmartMeterDefinitions:
             if sensor.state_class == "total_increasing"
         ]
 
-        assert sorted(monotonic) == [
+        assert set(monotonic) == CT2_ENERGY_KEYS | {
             "grid_export_energy_wh",
             "grid_import_energy_wh",
-        ]
+        }
 
     def test_the_net_counters_are_plain_totals(self) -> None:
         """There is no longer one lifetime sensor to single out - four
@@ -276,6 +286,12 @@ class TestSmartMeterDefinitions:
         )
 
         assert energy_keys == [
+            "ct2_l1_consumed_energy_wh",
+            "ct2_l1_generated_energy_wh",
+            "ct2_l2_consumed_energy_wh",
+            "ct2_l2_generated_energy_wh",
+            "ct2_l3_consumed_energy_wh",
+            "ct2_l3_generated_energy_wh",
             "grid_export_energy_wh",
             "grid_import_energy_wh",
             "grid_l1_net_energy_wh",
@@ -287,12 +303,12 @@ class TestSmartMeterDefinitions:
     def test_every_energy_counter_reports_watt_hours(self) -> None:
         """Same property as before the rename, one more sensor to check:
         the split added `grid_export_energy_wh`, six energy counters now
-        instead of five."""
+        instead of five, plus six for the second CT."""
         energy = [
             sensor for sensor in SMARTMETER_SENSORS if sensor.device_class == "energy"
         ]
 
-        assert len(energy) == 6
+        assert len(energy) == 12
         assert all(sensor.unit == "Wh" for sensor in energy)
 
     def test_the_enum_offers_exactly_the_states_the_parser_produces(self) -> None:
@@ -773,6 +789,95 @@ class TestES81SharedSmartMeter:
         assert key in excluded_keys_for_serial("BK21TEST00000001")
         assert key not in excluded_keys_for_serial("ES81TEST00000001")
 
+    @pytest.mark.parametrize(
+        ("key", "name"),
+        [
+            ("ct2_l1_consumed_energy_wh", "CT2 Phase A Consumed Energy"),
+            ("ct2_l2_consumed_energy_wh", "CT2 Phase B Consumed Energy"),
+            ("ct2_l3_consumed_energy_wh", "CT2 Phase C Consumed Energy"),
+            ("ct2_l1_generated_energy_wh", "CT2 Phase A Generated Energy"),
+            ("ct2_l2_generated_energy_wh", "CT2 Phase B Generated Energy"),
+            ("ct2_l3_generated_energy_wh", "CT2 Phase C Generated Energy"),
+        ],
+    )
+    def test_the_second_ct_energy_definitions(self, key: str, name: str) -> None:
+        definition = next(d for d in SMARTMETER_SENSORS if d.key == key)
+
+        assert definition.name == name
+        assert definition.unit == "Wh"
+        assert definition.device_class == "energy"
+        assert definition.state_class == "total_increasing"
+        assert definition.suggested_display_precision == 0
+        assert definition.accessory and definition.accessory_needs_nonzero
+        assert definition.restore is True
+        assert key not in CONNECTION_BOUND_KEYS
+        assert key in excluded_keys_for_serial("BK21TEST00000001")
+        assert key not in excluded_keys_for_serial("ES81TEST00000001")
+
+    async def test_only_the_second_ct_counters_that_moved_appear(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The recorded solar installation consumed and generated on phases B
+        and C. Phase A never moved, so it gets no counter."""
+        entry, coordinator = self._coordinator(hass)
+        topic = f"/app/device/property/{coordinator.device_sn}"
+        await self._feed(hass, coordinator, "full_report", topic)
+        sensors: list[Any] = []
+        await sensor_setup(hass, entry, add_entities_collector(sensors))
+
+        def counters() -> dict[str, Any]:
+            return {
+                entity._definition.key: entity.native_value
+                for entity in sensors
+                if hasattr(entity, "_definition")
+                and entity._definition.key in CT2_ENERGY_KEYS
+            }
+
+        assert counters() == {}
+
+        frames = json.loads(ES81_CT2_CAPTURE.read_text())["frames"]
+        coordinator._on_mqtt_message(topic, bytes.fromhex(frames[0]["hex"]))
+        await hass.async_block_till_done()
+        recorded = {
+            "ct2_l2_consumed_energy_wh": 45,
+            "ct2_l3_consumed_energy_wh": 79,
+            "ct2_l2_generated_energy_wh": 129147,
+            "ct2_l3_generated_energy_wh": 137882,
+        }
+        assert counters() == recorded
+
+        # The second frame carries no record, and a disconnect does not clear
+        # a counter: both leave the last reading in place.
+        coordinator._on_mqtt_message(topic, bytes.fromhex(frames[1]["hex"]))
+        await hass.async_block_till_done()
+        coordinator._drop_connection_bound_values()
+        assert counters() == recorded
+
+    @pytest.mark.parametrize("key", sorted(CT2_ENERGY_KEYS))
+    async def test_a_second_ct_counter_is_restored_after_a_restart(
+        self, hass: HomeAssistant, key: str
+    ) -> None:
+        """Mutation probe: `restore=False` leaves the counter unknown until the
+        meter sends its next full report."""
+        _, coordinator = self._coordinator(hass)
+        definition = next(d for d in SMARTMETER_SENSORS if d.key == key)
+        entity = EcoFlowSensor(coordinator, definition)
+        entity.hass = hass
+        with (
+            patch.object(
+                CoordinatorEntity, "async_added_to_hass", new_callable=AsyncMock
+            ),
+            patch.object(
+                entity,
+                "async_get_last_sensor_data",
+                new_callable=AsyncMock,
+                return_value=SensorExtraStoredData(4053, "Wh"),
+            ),
+        ):
+            await entity.async_added_to_hass()
+
+        assert entity.native_value == 4053
+
     async def test_each_second_ct_phase_appears_with_its_first_reading(
         self, hass: HomeAssistant
     ) -> None:
@@ -788,7 +893,8 @@ class TestES81SharedSmartMeter:
                 entity._definition.key: entity.native_value
                 for entity in sensors
                 if hasattr(entity, "_definition")
-                and entity._definition.key in CT2_KEYS - {"ct2_solar_w"}
+                and entity._definition.key
+                in CT2_KEYS - CT2_ENERGY_KEYS - {"ct2_solar_w"}
             }
 
         assert coordinator.data["ct2_l2_w"] == 0.0
