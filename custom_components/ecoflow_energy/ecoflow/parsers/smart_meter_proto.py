@@ -196,7 +196,8 @@ _ENERGY_EXPORT_FIELD = 6
 # (total or per phase) is a reading a net exporter passes through, so
 # neither belongs on this list.
 # The second CT's six counters follow the same rule: each counts in one
-# direction, and the encoder omits the ones that never moved.
+# direction, and the encoder omits the ones that never moved. A negative value
+# is no reading on any of these keys either, and is dropped the same way.
 _LIFETIME_KEYS = frozenset(
     {"grid_import_energy_wh"} | {key for key, _ in _CT2_ENERGY_RECORD_MAP.values()}
 )
@@ -306,7 +307,7 @@ def _finalize(parsed: dict[str, Any]) -> dict[str, Any]:
 
     for key in _LIFETIME_KEYS:
         value = result.get(key)
-        if isinstance(value, (int, float)) and not value:
+        if isinstance(value, (int, float)) and value <= 0:
             del result[key]
 
     # The meter sends the power factor on every complete upload and reads

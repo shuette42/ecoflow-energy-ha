@@ -993,13 +993,30 @@ class TestES81SecondCtEnergy:
 
         assert result == {"ct2_l1_w": 257.0, "ct2_l1_consumed_energy_wh": 4053.0}
 
-    @pytest.mark.parametrize("value", [0.0, -0.0, math.nan, math.inf, -math.inf])
+    def test_an_empty_record_publishes_no_counter(self) -> None:
+        assert self._parse(b"") == {"ct2_l1_w": 257.0}
+
+    @pytest.mark.parametrize("value", [-1.0, 0.0, 1e-9])
+    def test_the_grid_import_counter_follows_the_same_rule(self, value: float) -> None:
+        inner = _encode_fixed32_field(991, 257.0) + _encode_length_delimited(
+            773, _encode_fixed32_field(4, value)
+        )
+
+        result = parse_smart_meter_message(_build_frame(254, 21, inner))
+
+        assert result is not None
+        assert "grid_import_energy_wh" not in result
+
+    @pytest.mark.parametrize(
+        "value", [0.0, -0.0, 1e-9, -1e-9, -1.0, math.nan, math.inf, -math.inf]
+    )
     @pytest.mark.parametrize("subfield", range(1, 7))
     def test_an_explicit_zero_or_non_finite_counter_is_dropped(
         self, subfield: int, value: float
     ) -> None:
-        """Home Assistant reads a zero on a rising counter as a meter change
-        and adds the whole total again with the next reading."""
+        """Home Assistant reads a fall on a rising counter as a meter change
+        and adds the whole total again with the next reading. Noise around
+        zero and a negative value are no counter reading either."""
         result = self._parse(_encode_fixed32_field(subfield, value))
 
         assert result == {"ct2_l1_w": 257.0}
