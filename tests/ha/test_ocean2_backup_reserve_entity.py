@@ -348,14 +348,17 @@ class TestBounds:
     @pytest.mark.parametrize(
         ("serial", "ratio", "expected"),
         [
-            # f92 known: the floor is the model's own row. The RE41 ceiling
-            # follows its reserve, so f92 does not cap it.
+            # f92 known: the floor is the model's own row. The RE17 and RE41
+            # ceilings follow their reserve, so f92 does not cap them.
             ("RE11TEST00000001", 80, (1, 80)),
             ("RE16TEST00000001", 80, (0, 80)),
+            ("RE17TEST00000001", 80, (0, 100)),
+            ("RE17TEST00000001", 13, (0, 100)),
             ("RE41TEST00000001", 80, (0, 100)),
-            # f92 unknown: the RE11 keeps the declared 1..100, RE16 and RE41 start at 0.
+            # f92 unknown: RE11 keeps the declared 1..100, RE16/RE17/RE41 start at 0.
             ("RE11TEST00000001", None, (1, 100)),
             ("RE16TEST00000001", None, (0, 100)),
+            ("RE17TEST00000001", None, (0, 100)),
             ("RE41TEST00000001", None, (0, 100)),
             # The RE43 floor is borrowed from the RE11, its own row says 1.
             ("RE43TEST00000001", 80, (1, 80)),
@@ -403,12 +406,13 @@ class TestBounds:
         assert entity.native_min_value == 1
         assert entity.native_max_value == expected_max
 
+    @pytest.mark.parametrize("serial", ["RE17TEST00000001", "RE41TEST00000001"])
     @pytest.mark.parametrize("ratio", [5, 0, None])
-    async def test_the_re41_slider_runs_to_100_whatever_field_92_reads(
-        self, hass: HomeAssistant, ratio: int | None
+    async def test_the_ceiling_follow_sliders_run_to_100_whatever_field_92_reads(
+        self, hass: HomeAssistant, serial: str, ratio: int | None
     ) -> None:
-        """RE41: the write raises 92 with the reserve, so no reading of 92 caps it."""
-        coordinator, entry, _ = _setup_coordinator(hass, "RE41TEST00000001")
+        """RE17 and RE41 raise 92 with the reserve, so no reading of 92 caps them."""
+        coordinator, entry, _ = _setup_coordinator(hass, serial)
         _push(coordinator, reserve=5, ratio=ratio)
         await hass.async_block_till_done()
         created = await _create_numbers(hass, coordinator, entry)
@@ -532,14 +536,15 @@ class TestDispatch:
 
 
 class TestGating:
-    def test_only_the_re11_re16_re41_and_re43_get_the_number(self) -> None:
-        """B2.5: the write is confirmed on four variants, not on the family.
+    def test_only_the_confirmed_variants_get_the_number(self) -> None:
+        """B2.5: the write is confirmed on five variants, not on the family.
 
-        Models with no write on record, RE17 and RE42, get nothing.
+        Models with no write on record (RE42) get nothing.
         """
         for confirmed in (
             "RE11TEST00000001",
             "RE16TEST00000001",
+            "RE17TEST00000001",
             "RE41TEST00000001",
             "RE43TEST00000001",
         ):
@@ -551,19 +556,24 @@ class TestGating:
             assert reserve == ["backup_reserve"], confirmed
         assert OCEAN2_NUMBERS[0].key == "backup_reserve"
         for serial in (
-            "RE17TEST00000001",
             "RE42TEST00000001",
             "",
         ):
             assert _get_number_defs(DEVICE_TYPE_OCEAN2, serial) == [], serial
 
-    def test_only_the_re41_row_raises_field_92_with_the_reserve(self) -> None:
-        """One flag, one model: RE11, RE16 and RE43 keep the reserve under f92."""
+    def test_only_the_re17_and_re41_rows_raise_field_92_with_the_reserve(self) -> None:
+        """RE17 and RE41 raise f92; RE11, RE16 and RE43 keep the reserve under f92."""
         flags = {
             prefix: row.reserve_ceiling_follows
             for prefix, row in const_module.OCEAN2_CONTROLS.items()
         }
-        assert flags == {"RE11": False, "RE16": False, "RE41": True, "RE43": False}
+        assert flags == {
+            "RE11": False,
+            "RE16": False,
+            "RE17": True,
+            "RE41": True,
+            "RE43": False,
+        }
 
     def test_the_empty_serial_guard_holds_on_its_own(
         self, monkeypatch: pytest.MonkeyPatch
@@ -585,7 +595,7 @@ class TestGating:
         self, hass: HomeAssistant
     ) -> None:
         """The accessory gate is not a substitute for the prefix gate."""
-        coordinator, entry, _ = _setup_coordinator(hass, "RE17TEST00000001")
+        coordinator, entry, _ = _setup_coordinator(hass, "RE42TEST00000001")
         _push(coordinator, reserve=5, ratio=80)
         await hass.async_block_till_done()
         # The frame was ingested: the reading is in the store, the number is not.
