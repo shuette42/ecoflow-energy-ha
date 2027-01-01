@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Ocean 2.
 
-**Totals:** 54 system sensors (55 on the `RE17` and `RE42`, which add a read-only Backup Reserve, and 39 on the `RE16`, which has no Inverter Phase sensors), plus 12 per battery module. 1 number and 1 switch on the `RE11`, `RE16` and `RE41`, 1 number on the `RE43`
+**Totals:** 54 system sensors (55 on the `RE42`, which adds a read-only Backup Reserve, and 39 on the `RE16`, which has no Inverter Phase sensors), plus 12 per battery module. 1 number and 1 switch on the `RE11`, `RE16` and `RE41`, 1 number on the `RE17` and `RE43`
 
 The Ocean 2 reports through the account connection only, so it needs **Enhanced Mode**. The Developer API answers error 1006 for this device, the same position the `J32D`/`J32E` PowerOcean variants are in, so Standard Mode creates no usable entities.
 
@@ -10,7 +10,7 @@ Six serial prefixes, one device: `RE11` for the 10 kW unit, `RE16` for the 8 kW 
 
 `RE11` is confirmed on two installations, `RE41`, `RE42` and `RE43` on one each through owners' diagnostics downloads on #145. `RE17` is routed on EcoFlow's own device list, which separates it from the `RE11` by power rating alone, and is confirmed on one installation through an owner's diagnostics recording (discussion #892), which showed the Backup Reserve being reported and following the app. `RE16` is confirmed on one installation through an owner's three diagnostics downloads (discussion #910).
 
-Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE16`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11`, `RE16` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE17` and `RE42` have no controls at all; they show the Backup Reserve as a read-only sensor.
+Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE16`, `RE17`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11`, `RE16` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE42` has no controls at all; it shows the Backup Reserve as a read-only sensor.
 
 Battery modules are read as well: 12 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
 
@@ -78,7 +78,7 @@ Work Mode, System State and Control Mode come mostly with the unit's full status
 | Power Saving Mode | - | diagnostic | enabled | `Deep`, `Standard` or `Off`, as set in the app. Read-only, appears once the unit reports it |
 | Power Saving Entry Threshold | W | diagnostic | enabled | The entry power of the power saving setting. Read-only, appears once the unit reports it |
 | Power Saving Exit Threshold | W | diagnostic | enabled | The exit power of the power saving setting. Read-only, appears once the unit reports it |
-| Backup Reserve | % | - | enabled | `RE17` and `RE42` only: the charge level the battery keeps back, as set in the app, read-only. The `RE11`, `RE16`, `RE41` and `RE43` have the Backup Reserve number instead. Appears once the unit reports it |
+| Backup Reserve | % | - | enabled | `RE42` only: the charge level the battery keeps back, as set in the app, read-only. The `RE11`, `RE16`, `RE17`, `RE41` and `RE43` have the Backup Reserve number instead. Appears once the unit reports it |
 
 ---
 
@@ -114,21 +114,21 @@ Each module creates 12 sensors (5 enabled by default, 7 disabled). They are crea
 
 ## Numbers
 
-`RE11`, `RE16`, `RE41` and `RE43` only. The number appears once the unit has reported its Backup Reserve, so a unit that never sends it gets no control.
+`RE11`, `RE16`, `RE17`, `RE41` and `RE43` only. The number appears once the unit has reported its Backup Reserve, so a unit that never sends it gets no control.
 
 | Entity | Unit | Range | Description |
 |:---|:---:|:---:|:---|
-| Backup Reserve | % | 1 (`RE11`, `RE43`) or 0 (`RE16`) up to the unit's own charge reading, at most 100; 0 to 100 (`RE41`) | The charge level the battery keeps back instead of discharging into the house. A slider, in steps of 1 |
+| Backup Reserve | % | 1 (`RE11`, `RE43`) or 0 (`RE16`) up to the unit's own charge reading, at most 100; 0 to 100 (`RE17`, `RE41`) | The charge level the battery keeps back instead of discharging into the house. A slider, in steps of 1 |
 
-On the `RE11`, `RE16` and `RE43` the upper end of the slider is not a fixed 100. It follows a charge reading the unit sends itself: on a unit that reports 80 the slider stops at 80, and a request above that is refused before anything is sent. On the `RE41` the slider always runs to 100. A setting above that charge reading raises the reading together with the reserve, and a lower setting leaves it where it is. That is what the `RE41` app was recorded doing. Until the unit has sent that reading the slider shows its full range, 1 to 100 on the `RE11` and `RE43` and 0 to 100 on the `RE16` and `RE41`, and a write is refused with a "cannot be set yet" message. The lowest value on the `RE11` is 1: it is the lowest that unit was seen acknowledging, and 0 was never sent. The `RE16` and `RE41` accepted 0 when their apps wrote it and kept it on the next report, so their sliders start at 0. The `RE43` takes its floor of 1 from the `RE11`. The lowest value seen on an `RE43` is 10, so its own floor is not established. A value the unit refuses goes back to the previous one. On the `RE43` the app's own write was recorded (10 % to 30 %): the unit acknowledged it and showed 30 % on its next report. A change from Home Assistant was confirmed on one `RE43` on 2026-10-18, in both directions, with the app following each time. On the `RE16`, app writes from 0 to 100 % were recorded with acknowledgements and read-back on one unit (discussion #910).
+On the `RE11`, `RE16` and `RE43` the upper end of the slider is not a fixed 100. It follows a charge reading the unit sends itself: on a unit that reports 80 the slider stops at 80, and a request above that is refused before anything is sent. On the `RE17` and `RE41` the slider always runs to 100. A setting above that charge reading raises the reading together with the reserve, and a lower setting leaves it where it is. That is what both apps were recorded doing (discussion #892 on the `RE17`). Until the unit has sent that reading the slider shows its full range, 1 to 100 on the `RE11` and `RE43` and 0 to 100 on the `RE16`, `RE17` and `RE41`, and a write is refused with a "cannot be set yet" message. The lowest value on the `RE11` is 1: it is the lowest that unit was seen acknowledging, and 0 was never sent. The `RE16`, `RE17` and `RE41` accepted 0 when their apps wrote it and kept it on the next report, so their sliders start at 0. The `RE43` takes its floor of 1 from the `RE11`. The lowest value seen on an `RE43` is 10, so its own floor is not established. A value the unit refuses goes back to the previous one. On the `RE43` the app's own write was recorded (10 % to 30 %): the unit acknowledged it and showed 30 % on its next report. A change from Home Assistant was confirmed on one `RE43` on 2026-10-18, in both directions, with the app following each time. On the `RE16`, app writes from 0 to 100 % and Home Assistant writes in both directions (including 0 %) were confirmed on one unit (discussion #910). On the `RE17`, eight app writes across 0 to 100 % were recorded with acknowledgements and read-back on one unit (discussion #892).
 
-Each write first asks the unit for its current state, waiting up to 5 seconds, and sends the new reserve together with the unit's own current reading of that charge value (on the `RE41` the higher of that reading and the new reserve). If the unit does not answer in time, the write is refused with a "cannot be set yet" message and nothing is sent. After a write the integration asks the unit again to confirm the value. If the unit refuses the write, or nothing confirms it within about 35 seconds, the control goes back to the value it had before. If the unit reports a different value, that value is shown.
+Each write first asks the unit for its current state, waiting up to 5 seconds, and sends the new reserve together with the unit's own current reading of that charge value (on the `RE17` and `RE41` the higher of that reading and the new reserve). If the unit does not answer in time, the write is refused with a "cannot be set yet" message and nothing is sent. After a write the integration asks the unit again to confirm the value. If the unit refuses the write, or nothing confirms it within about 35 seconds, the control goes back to the value it had before. If the unit reports a different value, that value is shown.
 
 ---
 
 ## Switches
 
-`RE11`, `RE16` and `RE41` only. The switch appears once the unit has reported its storm guard setting, which it does in its full status report. The `RE43` has none: no recording of its Storm Guard exists.
+`RE11`, `RE16` and `RE41` only. The switch appears once the unit has reported its storm guard setting, which it does in its full status report. The `RE17` and `RE43` have none: no recording of their Storm Guard exists.
 
 | Entity | Category | Description |
 |:---|:---:|:---|

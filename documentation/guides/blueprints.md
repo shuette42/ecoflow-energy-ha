@@ -95,7 +95,7 @@ File for importing by URL: [ready_before_the_storm.yaml](https://github.com/shue
 
 **Fits**
 
-- The backup reserve, in Enhanced Mode: PowerOcean, Ocean 2 (RE11, RE16, RE41, RE43) and Stream AC Pro (BK31). Also a three-phase PowerOcean on the Local connection.
+- The backup reserve, in Enhanced Mode: PowerOcean, Ocean 2 (RE11, RE16, RE17, RE41, RE43) and Stream AC Pro (BK31). Also a three-phase PowerOcean on the Local connection.
 - Storm Guard, in Enhanced Mode: Ocean 2 (RE11, RE16 and RE41) only.
 
 It does not fit DELTA 3 and DELTA 3 Max Plus, STREAM AC 5000, the other Stream models, or a device in Standard Mode.

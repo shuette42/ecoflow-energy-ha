@@ -533,7 +533,47 @@ class TestWritePath:
         mqtt.send_proto_set.assert_not_called()
         assert coordinator.data["backup_reserve_pct"] == 3
 
-    @pytest.mark.parametrize("serial", ["RE17TEST00000001", "RE42TEST00000001"])
+    async def test_the_re17_raises_and_holds_field_92_across_zero_to_hundred(
+        self, hass: HomeAssistant, timers: _Timers
+    ) -> None:
+        """RE17 accepts 0..100 %, raises f92 with the reserve, and never lowers f92."""
+        re17, mqtt = _coordinator(hass, "RE17TEST00000001")
+        snap_14 = {"backup_reserve_pct": 7, "edev_soc_ratio_pct": 14}
+        re17._apply_data(dict(snap_14))
+
+        assert await _write(hass, re17, mqtt, 50, snap_14) is True
+        assert _sent_pdata(mqtt) == _pdata(50, 50)
+        assert re17.data["backup_reserve_pct"] == 50
+
+        snap_50 = {"backup_reserve_pct": 50, "edev_soc_ratio_pct": 50}
+        re17._apply_data(dict(snap_50))
+        assert await _write(hass, re17, mqtt, 7, snap_50) is True
+        assert _sent_pdata(mqtt) == _pdata(7, 50)
+        assert re17.data["backup_reserve_pct"] == 7
+
+        snap_100 = {"backup_reserve_pct": 7, "edev_soc_ratio_pct": 100}
+        re17._apply_data(dict(snap_100))
+        assert await _write(hass, re17, mqtt, 0, snap_100) is True
+        assert _sent_pdata(mqtt) == _pdata(0, 100)
+        assert re17.data["backup_reserve_pct"] == 0
+
+        assert await _write(hass, re17, mqtt, 100, snap_100) is True
+        assert _sent_pdata(mqtt) == _pdata(100, 100)
+        assert re17.data["backup_reserve_pct"] == 100
+
+    async def test_the_re17_still_needs_a_reported_field_92(
+        self, hass: HomeAssistant, timers: _Timers
+    ) -> None:
+        """No reading of 92 means no write: the unit's current value is unknown."""
+        re17, mqtt = _coordinator(hass, "RE17TEST00000001")
+        re17._apply_data({"backup_reserve_pct": 7, "edev_soc_ratio_pct": 50})
+
+        with patch(_SNAPSHOT_TIMEOUT, 0.05), pytest.raises(DeviceValueNotReported):
+            await _write(hass, re17, mqtt, 60, {"edev_soc_ratio_pct": None})
+
+        mqtt.send_proto_set.assert_not_called()
+
+    @pytest.mark.parametrize("serial", ["RE42TEST00000001"])
     async def test_a_model_without_a_row_is_refused_before_anything_is_asked(
         self, hass: HomeAssistant, timers: _Timers, serial: str
     ) -> None:

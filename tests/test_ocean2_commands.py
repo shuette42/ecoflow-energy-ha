@@ -447,3 +447,54 @@ class TestRe16RecordedControls:
             parse_ocean2_action_ack(reply, ACTION_STORM, seq=int(sent_hdr["seq"]))
             is True
         )
+
+
+_RE17_FIXTURE_PATH = (
+    Path(__file__).parent / "fixtures" / "ocean2" / "re17_control_frames.json"
+)
+_RE17_FIXTURE = json.loads(_RE17_FIXTURE_PATH.read_text())
+RE17_FRAMES: list[dict[str, Any]] = _RE17_FIXTURE["frames"]
+
+
+def _re17_frame(kind: str) -> bytes:
+    return bytes.fromhex(next(f["hex"] for f in RE17_FRAMES if f["kind"] == kind))
+
+
+class TestRe17RecordedControls:
+    """The RE17 app's recorded Backup Reserve writes and acks across two sessions."""
+
+    @pytest.mark.parametrize(
+        ("set_kind", "reply_kind", "reserve_pct", "ratio_pct"),
+        [
+            ("reserve_14_ceiling_14", "reserve_14_ack", 14, 14),
+            ("reserve_7_ceiling_14", "reserve_7_ceiling_14_ack", 7, 14),
+            ("reserve_50_ceiling_50", "reserve_50_ack", 50, 50),
+            ("reserve_7_ceiling_50", "reserve_7_ceiling_50_ack", 7, 50),
+            ("reserve_0_ceiling_100", "reserve_0_ack", 0, 100),
+            ("reserve_100_ceiling_100", "reserve_100_ack", 100, 100),
+            ("reserve_55_ceiling_100", "reserve_55_ack", 55, 100),
+            ("reserve_7_ceiling_100", "reserve_7_ceiling_100_ack", 7, 100),
+        ],
+    )
+    def test_every_re17_reserve_write_and_reply(
+        self, set_kind: str, reply_kind: str, reserve_pct: int, ratio_pct: int
+    ) -> None:
+        sent = _re17_frame(set_kind)
+        reply = _re17_frame(reply_kind)
+        sent_hdr = _header(sent)
+        reply_hdr = _header(reply)
+        assert reply_hdr["seq"] == sent_hdr["seq"]
+        assert parse_ocean2_property_ack(reply, seq=int(sent_hdr["seq"])) is True
+        assert parse_ocean2_property_ack(sent) is None
+
+        # The Android app encodes explicit field 1 = 0 (`0800`); our builder
+        # omits it (proto3-equivalent for implicit-presence action_id = 0).
+        built = _header(
+            build_ocean2_backup_reserve_payload(
+                reserve_pct,
+                ratio_pct,
+                _RE17_FIXTURE["serial_mask"],
+                seq=int(sent_hdr["seq"]),
+            )
+        )
+        assert sent_hdr["pdata"] == "0800" + built["pdata"]

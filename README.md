@@ -39,7 +39,7 @@ Switch an outlet or set your backup reserve, depending on your device. The table
 | Stream Ultra X (`BK61`) | Standard, Enhanced | Standard: Feed-in Control switch. Enhanced: AC outlets 1 and 2, LED brightness, max charge and min discharge limits (main unit only), backup reserve (main unit only, not beside a STREAM 5000 or STREAM AC 5000) |
 | STREAM AC 5000, STREAM 5000 | Enhanced | Work mode, scheduled charge and discharge power, charge limits, backup reserve, backup socket, grid power limits, a switch for each task the unit reports |
 | WAVE 3 | Enhanced | Power, mode, target temperature, fan, humidity, display, light, switch-off timer and Do Not Disturb, also as a Home Assistant climate entity |
-| Ocean 2 (`RE11`, `RE16`) | Enhanced | Backup reserve, Storm Guard |
+| Ocean 2 (`RE11`, `RE16`, `RE17`) | Enhanced | Backup reserve, and Storm Guard on the `RE11` and `RE16` |
 | Ocean 2 (`RE41`, `RE43`) | Enhanced | Backup reserve, and Storm Guard on the `RE41` |
 | OCEAN Smart Electrical Panel 40 (`HR61`) | Enhanced | Switch controllable 1-pole and 2-pole circuits on or off (connected equipment circuits stay read-only) |
 

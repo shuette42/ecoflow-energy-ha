@@ -343,6 +343,6 @@ async def test_retiring_beta3_backup_reserve_sensor_keeps_number_and_readonly_mo
     assert registry.async_get(re16_old_sensor) is None
     assert registry.async_get(re16_soc_sensor) is not None
     assert registry.async_get(re16_number) is not None
-    assert registry.async_get(re17_sensor) is not None
+    assert registry.async_get(re17_sensor) is None
     assert registry.async_get(re42_sensor) is not None
     assert registry.async_get(stream_sensor) is not None
