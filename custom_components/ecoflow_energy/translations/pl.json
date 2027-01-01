@@ -2041,6 +2041,24 @@
       "ct2_l3_w": {
         "name": "Moc CT2 fazy C"
       },
+      "ct2_l1_consumed_energy_wh": {
+        "name": "Energia zużyta CT2 fazy A"
+      },
+      "ct2_l2_consumed_energy_wh": {
+        "name": "Energia zużyta CT2 fazy B"
+      },
+      "ct2_l3_consumed_energy_wh": {
+        "name": "Energia zużyta CT2 fazy C"
+      },
+      "ct2_l1_generated_energy_wh": {
+        "name": "Energia wytworzona CT2 fazy A"
+      },
+      "ct2_l2_generated_energy_wh": {
+        "name": "Energia wytworzona CT2 fazy B"
+      },
+      "ct2_l3_generated_energy_wh": {
+        "name": "Energia wytworzona CT2 fazy C"
+      },
       "grid_l1_voltage_v": {
         "name": "Napięcie fazy A"
       },
