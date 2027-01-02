@@ -241,14 +241,14 @@ _MODULE_FIELD_MAP: dict[str, tuple[str, str, float]] = {
     # 17.19 V against 17.11 V in field 9, which is the 5S wiring and the
     # cross-check that the field is a cell rather than the pack.
     "5.6": ("cell_voltage_mv", _TYPE_FLOAT, 1),
-    # Temperatures, separated on 2026-08-01 by a load test rather than by
-    # their averages: 45 minutes of wallbox charging, up to 3.6 kW per
-    # module. What tells them apart is how they move, not how warm they are.
-    # 21, 30 and 31 hold the order 31 <= 21 <= 30 in every frame and rise
-    # together and slowly - cell minimum, average and maximum. 23/24/32/33
-    # follow the load within a minute, swinging 11 to 17 K at up to 7 K per
-    # minute, which is power electronics rather than cells.
-    "5.21": ("cell_temp_c", _TYPE_FLOAT, 1),
+    # Temperatures: field 5.5 carries the module's per-cell temperature array
+    # (decoded in `_module_cell_temps` as the arithmetic mean for `cell_temp_c`),
+    # alongside the reported cell minimum (5.31) and maximum (5.30). Field 5.21
+    # is the module's PTC heater temperature, which sits near the cells during
+    # warm operation and rises well above them during cold-weather preheating.
+    # 23/24/32/33 follow the load within a minute, swinging 11 to 17 K at up to
+    # 7 K per minute, which is power electronics rather than cells.
+    "5.21": ("ptc_temp_c", _TYPE_FLOAT, 1),
     "5.30": ("cell_temp_max_c", _TYPE_FLOAT, 1),
     "5.31": ("cell_temp_min_c", _TYPE_FLOAT, 1),
     "5.23": ("_mos_a_c", _TYPE_FLOAT, 1),
@@ -268,6 +268,39 @@ MAX_MODULES = 16
 #: on different parts of the same board and the hottest is what matters; four
 #: near-identical entities per module would be noise at fourteen modules.
 _MOS_KEYS = ("_mos_a_c", "_mos_b_c", "_mos_c_c", "_mos_d_c")
+
+
+def _module_cell_temps(pdata: bytes) -> list[float]:
+    """Decode repeated float field `5.5` (per-cell temperatures) from a module frame.
+
+    Supports both packed (`wire_type == 2`) and unpacked (`wire_type == 5`)
+    protobuf repeated float encodings. Returns an empty list (fail-closed) when
+    field `5.5` is absent, empty, carries an unexpected wire type, has a
+    malformed packed byte length, or contains only non-finite floats.
+    """
+    temps: list[float] = []
+    for field_num, wire_type, raw in _iter_fields(pdata):
+        if field_num != 5 or wire_type != 2 or not isinstance(raw, bytes):
+            continue
+        for sub_num, sub_wire, sub_raw in _iter_fields(raw):
+            if sub_num != 5:
+                continue
+            if sub_wire == 2 and isinstance(sub_raw, bytes):
+                if len(sub_raw) == 0:
+                    continue
+                if len(sub_raw) % 4 != 0:
+                    return []
+                count = len(sub_raw) // 4
+                for val in struct.unpack(f"<{count}f", sub_raw):
+                    if isfinite(val):
+                        temps.append(val)
+            elif sub_wire == 5 and isinstance(sub_raw, bytes) and len(sub_raw) == 4:
+                val = struct.unpack("<f", sub_raw)[0]
+                if isfinite(val):
+                    temps.append(val)
+            else:
+                return []
+    return temps
 
 
 def _parse_module(pdata: bytes) -> dict[str, Any]:
@@ -297,6 +330,12 @@ def _parse_module(pdata: bytes) -> dict[str, Any]:
         or not 1 <= int(index) <= MAX_MODULES
     ):
         return {}
+
+    cell_temps = _module_cell_temps(pdata)
+    if cell_temps:
+        mean_temp = sum(cell_temps) / len(cell_temps)
+        if isfinite(mean_temp):
+            walked["cell_temp_c"] = mean_temp
 
     mos = [walked.pop(key) for key in _MOS_KEYS if key in walked]
     if mos:

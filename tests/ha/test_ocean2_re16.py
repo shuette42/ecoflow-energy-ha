@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -284,7 +285,8 @@ async def test_re16_creates_39_system_sensors_and_two_controls(
     system = {key for key in keys if not key.startswith("module")}
     module1 = {key for key in keys if key.startswith("module1_")}
     assert len(system) == 39
-    assert len(module1) == 12
+    assert len(module1) == 13
+    assert {"module1_cell_temp_c", "module1_ptc_temp_c"} <= module1
     assert keys == system | module1
 
     assert {
@@ -346,3 +348,25 @@ async def test_retiring_beta3_backup_reserve_sensor_keeps_number_and_readonly_mo
     assert registry.async_get(re17_sensor) is None
     assert registry.async_get(re42_sensor) is not None
     assert registry.async_get(stream_sensor) is not None
+
+
+async def test_module_ptc_heater_and_cell_temp_sensor_metadata_and_rounding(
+    hass: HomeAssistant,
+) -> None:
+    """Module PTC heater and cell average sensors expose metadata and rounding."""
+    sensors, _, _ = await _setup(hass)
+    by_key = {s._definition.key: s for s in sensors if hasattr(s, "_definition")}
+
+    ptc = by_key["module1_ptc_temp_c"]
+    assert ptc.entity_registry_enabled_default is False
+    assert ptc.entity_category == EntityCategory.DIAGNOSTIC
+    assert ptc.device_class == SensorDeviceClass.TEMPERATURE
+    assert ptc.icon == "mdi:thermometer"
+    assert ptc.suggested_display_precision == 1
+
+    cell = by_key["module1_cell_temp_c"]
+    assert cell.entity_registry_enabled_default is False
+    assert cell.suggested_display_precision == 1
+    # Verify EcoFlowSensor._round_value rounds an unrounded 9-cell mean cleanly.
+    cell.coordinator.data["module1_cell_temp_c"] = 145.0 / 9.0
+    assert cell.native_value == pytest.approx(16.1)

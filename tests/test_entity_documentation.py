@@ -1387,7 +1387,8 @@ def test_readme_delta3_primary_and_footnote_counts_match_const_py():
 _OCEAN2_ENTITY_DOC_PATH = DOCS_DIR / "ocean-2.md"
 _OCEAN2_TOTALS_RE = re.compile(r"\*\*Totals:\*\*\s*(\d+) system sensors")
 _OCEAN2_README_TABLE_RE = re.compile(
-    r"\|\s*\*\*Ocean 2\*\*\s*\|.*?\|\s*(\d+)\s*\+\s*12 per module(?:\s*\([^)]*\))?\s*\|"
+    r"\|\s*\*\*Ocean 2\*\*\s*\|.*?\|\s*(\d+)\s*\+\s*(\d+) per module"
+    r"(?:\s*\([^)]*\))?\s*\|"
 )
 
 
@@ -1420,12 +1421,20 @@ def test_ocean2_sensor_count_matches_documentation():
         )
     )
     assert readme_match, (
-        "could not find the Ocean 2 device table row ('N + 12 per module') "
+        "could not find the Ocean 2 device table row ('N + M per module') "
         "in documentation/supported-devices.md"
     )
+    actual_per_module = len(
+        [s for s in const.OCEAN2_SENSORS if s.key.startswith("module1_")]
+    )
     assert int(readme_match.group(1)) == actual, (
-        f"supported-devices.md's Ocean 2 table row states {readme_match.group(1)} + 12 "
-        f"per module, but OCEAN2_SENSORS has {actual} non-module sensors"
+        f"supported-devices.md's Ocean 2 table row states {readme_match.group(1)} "
+        f"+ {readme_match.group(2)} per module, but OCEAN2_SENSORS has {actual} "
+        "non-module sensors"
+    )
+    assert int(readme_match.group(2)) == actual_per_module, (
+        f"supported-devices.md's Ocean 2 table row states {readme_match.group(2)} "
+        f"per module, but OCEAN2_SENSORS has {actual_per_module} module1_ sensors"
     )
 
     bullet_segment, _footnote = _primary_and_footnote(

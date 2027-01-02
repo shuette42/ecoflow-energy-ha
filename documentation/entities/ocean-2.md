@@ -2,7 +2,7 @@
 
 Full list of all entities created for the EcoFlow Ocean 2.
 
-**Totals:** 54 system sensors (55 on the `RE42`, which adds a read-only Backup Reserve, and 39 on the `RE16`, which has no Inverter Phase sensors), plus 12 per battery module. 1 number and 1 switch on the `RE11`, `RE16` and `RE41`, 1 number on the `RE17` and `RE43`
+**Totals:** 54 system sensors (55 on the `RE42`, which adds a read-only Backup Reserve, and 39 on the `RE16`, which has no Inverter Phase sensors), plus 13 per battery module. 1 number and 1 switch on the `RE11`, `RE16` and `RE41`, 1 number on the `RE17` and `RE43`
 
 The Ocean 2 reports through the account connection only, so it needs **Enhanced Mode**. The Developer API answers error 1006 for this device, the same position the `J32D`/`J32E` PowerOcean variants are in, so Standard Mode creates no usable entities.
 
@@ -12,7 +12,7 @@ Six serial prefixes, one device: `RE11` for the 10 kW unit, `RE16` for the 8 kW 
 
 Read-only apart from the controls described below: the Backup Reserve number on the `RE11`, `RE16`, `RE17`, `RE41` and `RE43`, and the Storm Guard switch on the `RE11`, `RE16` and `RE41`. Every other Ocean 2 setting is read-only, and the `RE42` has no controls at all; it shows the Backup Reserve as a read-only sensor.
 
-Battery modules are read as well: 12 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
+Battery modules are read as well: 13 readings each, created once a module actually reports. The count is an installation choice - two on the unit this was mapped on - so nothing is declared for modules you do not have. Captures from other systems show bundles of up to fourteen per-module headers in one frame, a heartbeat backlog rather than fourteen distinct modules.
 
 **Despite the name, this is not a PowerOcean.** It carries its own telemetry frame on `cmd_func` 254 and shares no field layout with the `HJ31`/`J32x` line, which is why it has its own parser and its own entity set.
 
@@ -84,7 +84,7 @@ Work Mode, System State and Control Mode come mostly with the unit's full status
 
 ## Sensors - Battery Modules (up to 16)
 
-Each module creates 12 sensors (5 enabled by default, 7 disabled). They are created once a module actually reports, so a system with two modules gets two sets and nothing else - the count is an installation choice, not a model difference.
+Each module creates 13 sensors (5 enabled by default, 8 disabled). They are created once a module actually reports, so a system with two modules gets two sets and nothing else - the count is an installation choice, not a model difference.
 
 **Enabled by default:**
 
@@ -103,6 +103,7 @@ Each module creates 12 sensors (5 enabled by default, 7 disabled). They are crea
 | Module N Cell Temperature | °C |
 | Module N Min Cell Temperature | °C |
 | Module N Max Cell Temperature | °C |
+| Module N PTC Heater Temperature | °C |
 | Module N Power Electronics Temperature | °C |
 | Module N Voltage | V |
 | Module N Current | A |
@@ -184,9 +185,9 @@ The field read as **capacity is the energy remaining**: measured 4114 Wh at 81.5
 
 That is low for a home battery, which is why the field was overlooked at first. The modules are wired 5S: 16.46 V over 3.311 V per cell is exactly five cells in series. Confirmed through the power balance - pack voltage times current hits the reported module power within 1 %, on two modules independently.
 
-### The temperatures were separated by a load test, not by their averages
+### Module cell, PTC heater and power electronics temperatures
 
-45 minutes of wallbox charging at up to 3.6 kW per module. What tells the readings apart is how they move. Three of them hold the order min ≤ average ≤ max in every frame and rise together and slowly - those are the cells. Four others follow the load within a minute, swinging 11 to 17 K at up to 7 K per minute, which is power electronics rather than cells. Those four sit on different parts of the same board; the integration publishes the hottest as one reading, because four near-identical entities per module would be noise at sixteen modules.
+Each module sends an array of per-cell temperatures alongside the reported minimum and maximum cell temperatures; **Module N Cell Temperature** averages that per-cell array so it always sits between the minimum and maximum. A separate scalar reading that tracked close to the cells during warm-weather load tests rises well above cell temperature during cold-weather battery preheating and is exposed as **Module N PTC Heater Temperature**. Four further readings follow the load within a minute, swinging 11 to 17 K at up to 7 K per minute, which is power electronics rather than cells; the integration publishes the hottest as **Module N Power Electronics Temperature**, because four near-identical entities per module would be noise at sixteen modules.
 
 ### Grid phase current and power are deliberately not read
 

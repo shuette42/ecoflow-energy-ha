@@ -204,6 +204,8 @@ def test_the_real_frame_reads_ac_power_positive_once_corrected() -> None:
     # The module of the bundle decodes on the same field numbers.
     assert parsed["module1_soc_pct"] == pytest.approx(62.78, abs=0.01)
     assert parsed["module1_soh_pct"] == 100.0
+    assert parsed["module1_cell_temp_c"] == pytest.approx(15.8)
+    assert parsed["module1_ptc_temp_c"] == pytest.approx(16.0)
 
 
 def test_without_the_flag_the_device_sign_is_kept() -> None:

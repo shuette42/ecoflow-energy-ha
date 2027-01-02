@@ -2393,6 +2393,9 @@
       "module1_cell_temp_max_c": {
         "name": "Temperatura cella modulo 1 (max)"
       },
+      "module1_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 1"
+      },
       "module1_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 1"
       },
@@ -2425,6 +2428,9 @@
       },
       "module2_cell_temp_max_c": {
         "name": "Temperatura cella modulo 2 (max)"
+      },
+      "module2_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 2"
       },
       "module2_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 2"
@@ -2459,6 +2465,9 @@
       "module3_cell_temp_max_c": {
         "name": "Temperatura cella modulo 3 (max)"
       },
+      "module3_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 3"
+      },
       "module3_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 3"
       },
@@ -2491,6 +2500,9 @@
       },
       "module4_cell_temp_max_c": {
         "name": "Temperatura cella modulo 4 (max)"
+      },
+      "module4_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 4"
       },
       "module4_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 4"
@@ -2525,6 +2537,9 @@
       "module5_cell_temp_max_c": {
         "name": "Temperatura cella modulo 5 (max)"
       },
+      "module5_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 5"
+      },
       "module5_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 5"
       },
@@ -2557,6 +2572,9 @@
       },
       "module6_cell_temp_max_c": {
         "name": "Temperatura cella modulo 6 (max)"
+      },
+      "module6_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 6"
       },
       "module6_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 6"
@@ -2591,6 +2609,9 @@
       "module7_cell_temp_max_c": {
         "name": "Temperatura cella modulo 7 (max)"
       },
+      "module7_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 7"
+      },
       "module7_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 7"
       },
@@ -2623,6 +2644,9 @@
       },
       "module8_cell_temp_max_c": {
         "name": "Temperatura cella modulo 8 (max)"
+      },
+      "module8_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 8"
       },
       "module8_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 8"
@@ -2657,6 +2681,9 @@
       "module9_cell_temp_max_c": {
         "name": "Temperatura cella modulo 9 (max)"
       },
+      "module9_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 9"
+      },
       "module9_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 9"
       },
@@ -2689,6 +2716,9 @@
       },
       "module10_cell_temp_max_c": {
         "name": "Temperatura cella modulo 10 (max)"
+      },
+      "module10_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 10"
       },
       "module10_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 10"
@@ -2723,6 +2753,9 @@
       "module11_cell_temp_max_c": {
         "name": "Temperatura cella modulo 11 (max)"
       },
+      "module11_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 11"
+      },
       "module11_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 11"
       },
@@ -2755,6 +2788,9 @@
       },
       "module12_cell_temp_max_c": {
         "name": "Temperatura cella modulo 12 (max)"
+      },
+      "module12_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 12"
       },
       "module12_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 12"
@@ -2789,6 +2825,9 @@
       "module13_cell_temp_max_c": {
         "name": "Temperatura cella modulo 13 (max)"
       },
+      "module13_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 13"
+      },
       "module13_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 13"
       },
@@ -2821,6 +2860,9 @@
       },
       "module14_cell_temp_max_c": {
         "name": "Temperatura cella modulo 14 (max)"
+      },
+      "module14_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 14"
       },
       "module14_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 14"
@@ -2855,6 +2897,9 @@
       "module15_cell_temp_max_c": {
         "name": "Temperatura cella modulo 15 (max)"
       },
+      "module15_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 15"
+      },
       "module15_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 15"
       },
@@ -2887,6 +2932,9 @@
       },
       "module16_cell_temp_max_c": {
         "name": "Temperatura cella modulo 16 (max)"
+      },
+      "module16_ptc_temp_c": {
+        "name": "Temperatura riscaldatore PTC modulo 16"
       },
       "module16_mos_temp_c": {
         "name": "Temperatura elettronica di potenza modulo 16"

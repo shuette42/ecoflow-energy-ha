@@ -2393,6 +2393,9 @@
       "module1_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 1 (maks.)"
       },
+      "module1_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 1"
+      },
       "module1_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 1"
       },
@@ -2425,6 +2428,9 @@
       },
       "module2_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 2 (maks.)"
+      },
+      "module2_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 2"
       },
       "module2_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 2"
@@ -2459,6 +2465,9 @@
       "module3_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 3 (maks.)"
       },
+      "module3_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 3"
+      },
       "module3_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 3"
       },
@@ -2491,6 +2500,9 @@
       },
       "module4_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 4 (maks.)"
+      },
+      "module4_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 4"
       },
       "module4_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 4"
@@ -2525,6 +2537,9 @@
       "module5_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 5 (maks.)"
       },
+      "module5_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 5"
+      },
       "module5_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 5"
       },
@@ -2557,6 +2572,9 @@
       },
       "module6_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 6 (maks.)"
+      },
+      "module6_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 6"
       },
       "module6_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 6"
@@ -2591,6 +2609,9 @@
       "module7_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 7 (maks.)"
       },
+      "module7_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 7"
+      },
       "module7_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 7"
       },
@@ -2623,6 +2644,9 @@
       },
       "module8_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 8 (maks.)"
+      },
+      "module8_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 8"
       },
       "module8_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 8"
@@ -2657,6 +2681,9 @@
       "module9_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 9 (maks.)"
       },
+      "module9_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 9"
+      },
       "module9_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 9"
       },
@@ -2689,6 +2716,9 @@
       },
       "module10_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 10 (maks.)"
+      },
+      "module10_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 10"
       },
       "module10_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 10"
@@ -2723,6 +2753,9 @@
       "module11_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 11 (maks.)"
       },
+      "module11_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 11"
+      },
       "module11_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 11"
       },
@@ -2755,6 +2788,9 @@
       },
       "module12_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 12 (maks.)"
+      },
+      "module12_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 12"
       },
       "module12_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 12"
@@ -2789,6 +2825,9 @@
       "module13_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 13 (maks.)"
       },
+      "module13_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 13"
+      },
       "module13_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 13"
       },
@@ -2821,6 +2860,9 @@
       },
       "module14_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 14 (maks.)"
+      },
+      "module14_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 14"
       },
       "module14_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 14"
@@ -2855,6 +2897,9 @@
       "module15_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 15 (maks.)"
       },
+      "module15_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 15"
+      },
       "module15_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 15"
       },
@@ -2887,6 +2932,9 @@
       },
       "module16_cell_temp_max_c": {
         "name": "Temp. ogniw modułu 16 (maks.)"
+      },
+      "module16_ptc_temp_c": {
+        "name": "Temp. grzałki PTC modułu 16"
       },
       "module16_mos_temp_c": {
         "name": "Temp. elektroniki mocy modułu 16"
