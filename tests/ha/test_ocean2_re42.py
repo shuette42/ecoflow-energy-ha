@@ -162,6 +162,12 @@ def test_the_real_frame_reads_ac_power_positive_once_corrected() -> None:
     assert parsed["inv_phase_a_reactive_power_var"] == pytest.approx(265.2, abs=0.1)
     # A module discharging keeps its own negative power.
     assert parsed["module3_power_w"] == pytest.approx(-505.07, abs=0.01)
+    # Cell average comes from 5.5 ([19, 19, 19, 18, 18] -> 18.6), separate from
+    # field 5.21 (20.0, PTC heater temperature above max cell temp 19.0).
+    assert parsed["module3_cell_temp_c"] == pytest.approx(18.6)
+    assert parsed["module3_cell_temp_min_c"] == pytest.approx(18.0)
+    assert parsed["module3_cell_temp_max_c"] == pytest.approx(19.0)
+    assert parsed["module3_ptc_temp_c"] == pytest.approx(20.0)
     # An unused phase stays a plain zero, not -0.0.
     assert str(parsed["inv_phase_b_active_power_w"]) == "0.0"
 

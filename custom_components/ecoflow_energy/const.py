@@ -10225,8 +10225,8 @@ def _build_ocean2_module_sensors(module_num: int) -> list[EcoFlowSensorDef]:
     ]
 
     diagnostic = [
-        # Cell temperatures. The three hold the order min <= average <= max in
-        # every frame and move together and slowly.
+        # Cell temperatures: arithmetic mean of the module's per-cell
+        # temperatures alongside the reported minimum and maximum.
         EcoFlowSensorDef(
             f"{m}_cell_temp_c",
             f"Module {n} Cell Temperature",
@@ -10260,6 +10260,19 @@ def _build_ocean2_module_sensors(module_num: int) -> list[EcoFlowSensorDef]:
             "temperature",
             "measurement",
             "mdi:thermometer-high",
+            "diagnostic",
+            suggested_display_precision=1,
+            disabled_by_default=True,
+            accessory=True,
+            enhanced_only=True,
+        ),
+        EcoFlowSensorDef(
+            f"{m}_ptc_temp_c",
+            f"Module {n} PTC Heater Temperature",
+            "°C",
+            "temperature",
+            "measurement",
+            "mdi:thermometer",
             "diagnostic",
             suggested_display_precision=1,
             disabled_by_default=True,

@@ -40,6 +40,11 @@ def _f32(field: int, value: float) -> bytes:
     return _varint((field << 3) | 5) + struct.pack("<f", value)
 
 
+def _packed_f32(field: int, values: list[float]) -> bytes:
+    """A packed repeated 32-bit float field (wire type 2)."""
+    return _msg(field, b"".join(struct.pack("<f", v) for v in values))
+
+
 def _vint(field: int, value: int) -> bytes:
     return _varint((field << 3) | 0) + _varint(value)
 
@@ -632,14 +637,105 @@ class TestModuleFrame:
         assert parsed["module1_mos_temp_c"] == pytest.approx(47.5)
 
     def test_keeps_the_cell_temperatures_apart(self) -> None:
-        # min <= average <= max holds in every frame; they are separate
-        # readings, not one value rounded three ways.
-        body = _f32(21, 24.0) + _f32(30, 26.0) + _f32(31, 22.0)
+        # Cell average comes from repeated field 5.5, strictly separate from
+        # field 5.21 (PTC heater temperature, which can reach 61-76 C during
+        # preheating while cells remain cold).
+        body = (
+            _packed_f32(5, [22.0, 24.0, 26.0])
+            + _f32(21, 65.0)
+            + _f32(30, 26.0)
+            + _f32(31, 22.0)
+        )
         parsed = parse_ocean2_proto_message(_module(1, body))
         assert parsed is not None
         assert parsed["module1_cell_temp_c"] == pytest.approx(24.0)
         assert parsed["module1_cell_temp_max_c"] == pytest.approx(26.0)
         assert parsed["module1_cell_temp_min_c"] == pytest.approx(22.0)
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(65.0)
+
+    @pytest.mark.parametrize(
+        ("cells", "expected"),
+        [
+            ([9.0, 9.0, 8.0, 7.0, 8.0], 8.2),
+            ([14.0, 15.0, 15.0, 16.0, 16.0, 16.0, 17.0, 17.0, 18.0], 144.0 / 9),
+        ],
+    )
+    def test_averages_packed_cell_temperatures_separately_from_ptc_heater(
+        self, cells: list[float], expected: float
+    ) -> None:
+        body = _packed_f32(5, cells) + _f32(21, 72.5)
+        parsed = parse_ocean2_proto_message(_module(1, body))
+        assert parsed is not None
+        assert parsed["module1_cell_temp_c"] == pytest.approx(expected)
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(72.5)
+
+    def test_averages_unpacked_repeated_cell_temperatures(self) -> None:
+        body = _f32(5, 10.0) + _f32(5, 12.0) + _f32(5, 14.0) + _f32(21, 68.0)
+        parsed = parse_ocean2_proto_message(_module(1, body))
+        assert parsed is not None
+        assert parsed["module1_cell_temp_c"] == pytest.approx(12.0)
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(68.0)
+
+    @pytest.mark.parametrize("extra", [b"", _msg(5, b"")])
+    def test_omits_cell_temp_when_array_absent_or_empty_without_falling_back_to_ptc(
+        self, extra: bytes
+    ) -> None:
+        body = extra + _f32(21, 67.0) + _f32(30, 17.0) + _f32(31, 15.0)
+        parsed = parse_ocean2_proto_message(_module(1, body))
+        assert parsed is not None
+        assert "module1_cell_temp_c" not in parsed
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(67.0)
+
+    @pytest.mark.parametrize("bad_bytes", [b"\x00\x01\x02", b"\x00\x01\x02\x03\x04"])
+    def test_omits_cell_temp_on_malformed_packed_length_and_keeps_siblings(
+        self, bad_bytes: bytes
+    ) -> None:
+        body = (
+            _msg(5, bad_bytes)
+            + _f32(21, 61.0)
+            + _f32(30, 17.0)
+            + _f32(31, 15.0)
+            + _f32(38, 82.5)
+        )
+        parsed = parse_ocean2_proto_message(_module(1, body))
+        assert parsed is not None
+        assert "module1_cell_temp_c" not in parsed
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(61.0)
+        assert parsed["module1_cell_temp_max_c"] == pytest.approx(17.0)
+        assert parsed["module1_cell_temp_min_c"] == pytest.approx(15.0)
+        assert parsed["module1_soc_pct"] == pytest.approx(82.5)
+
+    def test_filters_non_finite_cell_and_ptc_temperatures(self) -> None:
+        # Mixed finite/non-finite 5.5 averages the finite readings.
+        mixed = _packed_f32(5, [20.0, float("nan"), 22.0, float("inf")]) + _f32(
+            21, float("nan")
+        )
+        parsed_mixed = parse_ocean2_proto_message(_module(1, mixed))
+        assert parsed_mixed is not None
+        assert parsed_mixed["module1_cell_temp_c"] == pytest.approx(21.0)
+        assert "module1_ptc_temp_c" not in parsed_mixed
+
+        # All non-finite 5.5 omits cell_temp_c while keeping finite ptc_temp_c.
+        all_bad = _packed_f32(5, [float("nan"), float("-inf")]) + _f32(21, 31.0)
+        parsed_bad = parse_ocean2_proto_message(_module(1, all_bad))
+        assert parsed_bad is not None
+        assert "module1_cell_temp_c" not in parsed_bad
+        assert parsed_bad["module1_ptc_temp_c"] == pytest.approx(31.0)
+
+        # Unpacked wire-type-5 non-finite entries are filtered from the mean.
+        unpacked_mixed = _f32(5, 18.0) + _f32(5, float("nan")) + _f32(5, 22.0)
+        parsed_unpacked = parse_ocean2_proto_message(_module(1, unpacked_mixed))
+        assert parsed_unpacked is not None
+        assert parsed_unpacked["module1_cell_temp_c"] == pytest.approx(20.0)
+
+    def test_omits_cell_temp_on_unexpected_wire_type_and_keeps_siblings(self) -> None:
+        body = _vint(5, 42) + _f32(21, 61.0) + _f32(30, 17.0) + _f32(31, 15.0)
+        parsed = parse_ocean2_proto_message(_module(1, body))
+        assert parsed is not None
+        assert "module1_cell_temp_c" not in parsed
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(61.0)
+        assert parsed["module1_cell_temp_max_c"] == pytest.approx(17.0)
+        assert parsed["module1_cell_temp_min_c"] == pytest.approx(15.0)
 
     def test_drops_a_module_without_a_number(self) -> None:
         # Without 5.15 there is nothing to attach the readings to, and
@@ -770,6 +866,23 @@ class TestRealModuleFrames:
         assert parsed["module1_soh_pct"] == pytest.approx(100.0)
         assert parsed["module1_remaining_wh"] == pytest.approx(5023.9, abs=0.1)
         assert parsed["module1_cycles"] == 35
+        assert parsed["module1_cell_temp_c"] == pytest.approx(28.0)
+        assert parsed["module1_ptc_temp_c"] == pytest.approx(28.0)
+
+    def test_real_frames_separate_cell_average_from_ptc_heater_temp(self) -> None:
+        m2 = parse_ocean2_proto_message(_frame(bytes.fromhex(self.MODULE_2), cmd_id=46))
+        assert m2 is not None
+        assert m2["module2_cell_temp_c"] == pytest.approx(26.6)
+        assert m2["module2_ptc_temp_c"] == pytest.approx(27.0)
+
+        # Under ~2.3 kW load, field 5.21 (30.0) sits outside [32.0, 33.0] while
+        # the cell array average (32.4) stays strictly inside [min, max].
+        m3 = parse_ocean2_proto_message(_frame(bytes.fromhex(self.MODULE_3), cmd_id=46))
+        assert m3 is not None
+        assert m3["module1_cell_temp_min_c"] == pytest.approx(32.0)
+        assert m3["module1_cell_temp_max_c"] == pytest.approx(33.0)
+        assert m3["module1_cell_temp_c"] == pytest.approx(32.4)
+        assert m3["module1_ptc_temp_c"] == pytest.approx(30.0)
 
     def test_the_cell_voltage_is_millivolts(self) -> None:
         # 3437 mV, not 3437 V. Five cells in series at 3.437 V make 17.19 V
